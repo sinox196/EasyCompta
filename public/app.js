@@ -70,11 +70,59 @@ function bindAccountAC(scope) {
   scope.querySelectorAll('input[name=account]').forEach((inp) => autocomplete(inp, {
     source: () => accountItems(true),
     onPick: () => {
-      const lbl = inp.closest('tr')?.querySelector('.acc-label');
-      if (lbl) lbl.textContent = accountLabelOf(inp.value);
-      inp.closest('tr')?.querySelector('[name=label]')?.focus();
+      const tr = inp.closest('tr');
+      if (tr) setAccLabel(tr);
+      tr?.querySelector('[name=label]')?.focus();
     },
   }));
+}
+
+// Champ « intitulé du compte » sous le libellé d'une ligne d'écriture. Compte connu :
+// son intitulé du plan (modifiable : il sera renommé dans le plan). Compte inconnu :
+// champ vide à remplir pour créer le compte dans le plan comptable.
+function accLabelInput(l = {}) {
+  const code = String(l.account || '').trim();
+  const known = state.plan?.accounts?.[code];
+  const value = l.account_label || known || '';
+  return `<input class="acc-label" name="account_label" value="${esc(value)}" placeholder="${code && !known ? `Nouveau compte ${esc(code)} : son intitulé` : 'Intitulé du compte'}" aria-label="Intitulé du compte dans le plan comptable" title="Intitulé du compte dans le plan comptable (modifiable)">`;
+}
+function setAccLabel(tr) {
+  const code = tr.querySelector('[name=account]').value.trim();
+  const inp = tr.querySelector('.acc-label');
+  if (!inp) return;
+  const known = state.plan?.accounts?.[code];
+  inp.value = known || '';
+  inp.placeholder = code && !known ? `Nouveau compte ${code} : son intitulé` : 'Intitulé du compte';
+  markAccLabel(tr);
+}
+function markAccLabel(tr) {
+  const code = tr.querySelector('[name=account]').value.trim();
+  const inp = tr.querySelector('.acc-label');
+  const known = state.plan?.accounts?.[code];
+  tr.classList.toggle('new-account', Boolean(code) && !known && /^\d{4,}$/.test(code));
+  tr.classList.toggle('renamed-account', Boolean(known) && inp.value.trim() !== '' && inp.value.trim() !== known);
+}
+// Après un enregistrement : comptes créés ou renommés -> plan rechargé.
+async function afterAccountsSync(r) {
+  const a = r?.accounts;
+  if (!a || (!a.created?.length && !a.renamed?.length)) return;
+  await loadPlan(true);
+  const parts = [];
+  if (a.created.length) parts.push(`compte${a.created.length > 1 ? 's' : ''} ${a.created.join(', ')} ajouté${a.created.length > 1 ? 's' : ''} au plan comptable`);
+  if (a.renamed.length) parts.push(`intitulé${a.renamed.length > 1 ? 's' : ''} du plan mis à jour (${a.renamed.join(', ')})`);
+  toast(parts.join(' ; '));
+}
+
+// Écriture validée par une personne (bouton « Enregistrer et valider », saisie
+// manuelle, « Tout valider ») : affichée en vert. Validée seule par l'IA : neutre.
+function isHumanValidated(e) {
+  return e.status === 'validated' && Boolean(e.validated_by || (!e.document_id && e.opening !== 'auto'));
+}
+function entryBadge(e) {
+  if (isHumanValidated(e)) return '<span class="badge human" title="Validée par le cabinet">Validée ✓</span>';
+  if (e.status === 'validated' && e.opening === 'auto') return '<span class="badge auto" title="À-nouveaux calculés automatiquement">Auto</span>';
+  if (e.status === 'validated') return '<span class="badge auto" title="Validée automatiquement par l\'IA, pas encore revue">Auto (IA)</span>';
+  return badge(e.status);
 }
 
 window.addEventListener('hashchange', () => state.user && route());
@@ -614,14 +662,14 @@ async function viewDocument(id) {
   const [{ document: doc, pages, entries }, plan] = [data, await loadPlan()];
   const notes = (doc.warnings || []).filter((w) => w.startsWith('Note IA'));
   const warnings = (doc.warnings || []).filter((w) => !w.startsWith('Note IA'));
-  const preview = pages
+  const preview = previewTools(pages) + pages
     .map((p) => (p.mime === 'application/pdf' || isSheetMime(p.mime)
-      ? `<iframe src="/api/documents/${doc.id}/pages/${p.page_no}" title="Page ${p.page_no}"></iframe>${isSheetMime(p.mime) ? `<a class="btn small" href="/api/documents/${doc.id}/pages/${p.page_no}?download=1">⬇ Fichier d'origine</a>` : ''}`
-      : `<a href="/api/documents/${doc.id}/pages/${p.page_no}" target="_blank"><img src="/api/documents/${doc.id}/pages/${p.page_no}" alt="Page ${p.page_no}" loading="lazy"></a>`))
+      ? `<div class="page-wrap"><iframe src="/api/documents/${doc.id}/pages/${p.page_no}" title="Page ${p.page_no}"></iframe></div>${isSheetMime(p.mime) ? `<a class="btn small" href="/api/documents/${doc.id}/pages/${p.page_no}?download=1">⬇ Fichier d'origine</a>` : ''}`
+      : `<div class="page-wrap"><a href="/api/documents/${doc.id}/pages/${p.page_no}" target="_blank"><img src="/api/documents/${doc.id}/pages/${p.page_no}" alt="Page ${p.page_no}" loading="lazy"></a></div>`))
     .join('');
 
   main().innerHTML = `
-    <div class="page-head">
+    <div class="page-head sticky-head">
       <a href="#/documents" class="btn">← Documents</a>
       <h1>${esc(doc.summary || doc.original_name)}</h1>
       ${badge(doc.status)}
@@ -638,6 +686,7 @@ async function viewDocument(id) {
         ${doc.error ? `<div class="alert ${doc.status === 'pending' ? 'info' : 'error'}">${doc.status === 'pending' ? '⏳ Nouvel essai automatique dans quelques minutes : ' : ''}${esc(doc.error)}</div>` : ''}
         ${notes.map((n) => `<div class="alert info">${esc(n)}</div>`).join('')}
         ${warnings.length ? `<div class="alert warn"><b>Points à vérifier</b><ul>${warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
+        ${fxCard(doc)}
         ${doc.extracted ? `<div class="card" style="margin-bottom:14px">
           <h2>Ce que l'IA a lu</h2>
           ${extractedDetails(doc.extracted)}
@@ -665,6 +714,15 @@ async function viewDocument(id) {
     </div>`;
 
   main().querySelectorAll('.entry-card').forEach(bindEntryEditor);
+  bindRotation(main().querySelector('.preview'), doc.id);
+  main().querySelector('#fx-apply')?.addEventListener('click', async () => {
+    const rate = main().querySelector('#fx-rate').value;
+    try {
+      await api(`/documents/${doc.id}/fx`, { method: 'POST', body: { rate } });
+      toast('Écritures recalculées en dinars avec ce taux');
+      viewDocument(id);
+    } catch (err) { toast(err.message, 'error'); }
+  });
   main().querySelector('#compare-side')?.addEventListener('click', () => openPeek());
   main().querySelector('#validate-all')?.addEventListener('click', async () => {
     await api(`/documents/${doc.id}/validate`, { method: 'POST' });
@@ -700,6 +758,71 @@ async function viewDocument(id) {
   }
 }
 
+// Rotation de l'aperçu (photo prise de travers) : mémorisée pour ce document.
+function previewTools(pages) {
+  if (!pages.some((p) => !isSheetMime(p.mime))) return '';
+  return `<div class="preview-tools no-print">
+    <button class="ghost small" data-rot="-90" title="Pivoter à gauche">↺ Pivoter à gauche</button>
+    <button class="ghost small" data-rot="90" title="Pivoter à droite">↻ Pivoter à droite</button>
+  </div>`;
+}
+function bindRotation(box, docId) {
+  if (!box) return;
+  const key = `ec_rot_${docId}`;
+  let deg = Number(store(key)) || 0;
+  const apply = () => box.querySelectorAll('.page-wrap').forEach((w) => rotatePage(w, deg));
+  box.querySelectorAll('[data-rot]').forEach((b) => b.addEventListener('click', () => {
+    deg = (((deg + Number(b.dataset.rot)) % 360) + 360) % 360;
+    store(key, String(deg));
+    apply();
+  }));
+  box.querySelectorAll('.page-wrap img').forEach((img) => img.addEventListener('load', apply));
+  apply();
+}
+function rotatePage(wrap, deg) {
+  const el = wrap.querySelector('img, iframe');
+  if (!el) return;
+  Object.assign(el.style, { position: '', left: '', top: '', width: '', height: '', maxWidth: '', transform: '' });
+  wrap.style.height = '';
+  wrap.classList.toggle('rotated', deg !== 0);
+  if (!deg) return;
+  if (deg === 180) { el.style.transform = 'rotate(180deg)'; return; }
+  // Quart de tour : l'élément est tourné autour de son centre et dimensionné pour
+  // que sa largeur une fois tourné soit celle de l'aperçu.
+  const W = wrap.clientWidth;
+  let w, h;
+  if (el.tagName === 'IMG') {
+    const ratio = el.naturalWidth ? el.naturalHeight / el.naturalWidth : 1.414;
+    w = W / ratio;
+    h = W;
+  } else {
+    w = Math.round(window.innerHeight * 0.75);
+    h = W;
+  }
+  Object.assign(el.style, { position: 'absolute', left: '50%', top: '50%', width: `${w}px`, height: el.tagName === 'IMG' ? 'auto' : `${h}px`, maxWidth: 'none', transform: `translate(-50%, -50%) rotate(${deg}deg)` });
+  wrap.style.height = `${w}px`;
+}
+
+// Facture en devise : taux de conversion en dinars, modifiable.
+function fxCard(doc) {
+  const inv = doc.extracted?.invoice;
+  const cur = String(inv?.currency || '').trim().toUpperCase();
+  if (!inv || ['', 'TND', 'DT', 'DTN', 'TD'].includes(cur)) return '';
+  const fx = inv.fx || {};
+  const rate = Number(fx.rate) || 0;
+  return `<div class="card fx-card" style="margin-bottom:14px">
+    <h2 style="margin-bottom:6px">Facture en ${esc(cur)}</h2>
+    <p class="small muted" style="margin-top:0">${rate
+      ? `Convertie en dinars au taux de <b>${rate}</b> DT pour 1 ${esc(cur)} (${esc(fx.source || 'taux')}${fx.date ? ` du ${fmtDate(fx.date)}` : ''}). Total ${money(inv.total_ttc)} ${esc(cur)} = <b>${money(Number(inv.total_ttc || 0) * rate)} DT</b>.`
+      : `Taux de change introuvable pour le ${fmtDate(inv.date)} : saisissez-le pour convertir les écritures en dinars.`}</p>
+    <div class="row">
+      <div><label for="fx-rate">1 ${esc(cur)} =</label><input id="fx-rate" inputmode="decimal" value="${rate || ''}" placeholder="ex. 3,4210" style="width:140px"></div>
+      <span class="small muted" style="align-self:end;padding-bottom:10px">DT</span>
+      <button class="primary" id="fx-apply" style="align-self:end">Recalculer en dinars</button>
+    </div>
+  </div>`;
+}
+
 // Résumé de ce que l'IA a lu (page du document et panneau « à côté »).
 function extractedDetails(x = {}) {
   const inv = x.invoice || {};
@@ -714,7 +837,7 @@ function extractedDetails(x = {}) {
       <dt>Fournisseur</dt><dd>${esc(inv.supplier_name)} <span class="muted small">${esc(inv.supplier_tax_id)}</span></dd>
       <dt>Client</dt><dd>${esc(inv.customer_name)} <span class="muted small">${esc(inv.customer_tax_id)}</span></dd>
       <dt>N° / date</dt><dd>${esc(inv.number)} — ${fmtDate(inv.date)}</dd>
-      <dt>HT / TVA / TTC</dt><dd class="mono">${money(inv.total_ht)} / ${money(inv.total_vat)} / ${money(inv.total_ttc)}</dd>
+      <dt>HT / TVA / TTC</dt><dd class="mono">${money(inv.total_ht)} / ${money(inv.total_vat)} / ${money(inv.total_ttc)}${inv.currency && !['TND', 'DT', 'DTN', 'TD'].includes(String(inv.currency).toUpperCase()) ? ` ${esc(inv.currency)}` : ''}</dd>
       ${inv.stamp_duty ? `<dt>Timbre</dt><dd class="mono">${money(inv.stamp_duty)}</dd>` : ''}
       ${inv.fodec ? `<dt>FODEC</dt><dd class="mono">${money(inv.fodec)}</dd>` : ''}
       ${inv.withholding_tax ? `<dt>Retenue à la source</dt><dd class="mono">${money(inv.withholding_tax)}</dd>` : ''}
@@ -992,18 +1115,18 @@ function entryEditor(e) {
   const lineRow = (l = {}) => `
     <tr>
       <td style="width:110px"><input class="mono" name="account" value="${esc(l.account)}" aria-label="Compte"></td>
-      <td><input name="label" value="${esc(l.label)}" aria-label="Libellé"><div class="small muted acc-label">${esc(l.account_label)}</div></td>
+      <td><input name="label" value="${esc(l.label)}" aria-label="Libellé">${accLabelInput(l)}</td>
       <td style="width:120px"><input class="num" name="debit" inputmode="decimal" value="${Number(l.debit) ? Number(l.debit).toFixed(3) : ''}" aria-label="Débit"></td>
       <td style="width:120px"><input class="num" name="credit" inputmode="decimal" value="${Number(l.credit) ? Number(l.credit).toFixed(3) : ''}" aria-label="Crédit"></td>
       <td style="width:36px"><button class="ghost small" data-remove title="Supprimer la ligne">✕</button></td>
     </tr>`;
   return `
-  <div class="entry-card" data-entry="${e.id}">
+  <div class="entry-card ${isHumanValidated(e) ? 'human' : ''}" data-entry="${e.id}">
     <div class="head">
       <select name="journal" style="width:auto">${Object.entries(journals).map(([k, l]) => `<option value="${k}" ${k === e.journal ? 'selected' : ''} title="${esc(l)}">${k}</option>`).join('')}</select>
       <input type="date" name="entry_date" value="${esc(e.entry_date)}">
       <input name="label" value="${esc(e.label)}" style="flex:1;min-width:160px" aria-label="Libellé de l'écriture">
-      ${badge(e.status)}
+      ${entryBadge(e)}
     </div>
     <div class="table-wrap"><table>
       <thead><tr><th>Compte</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th></th></tr></thead>
@@ -1037,9 +1160,9 @@ function bindEntryEditor(card) {
     tr.querySelector('[data-remove]').addEventListener('click', () => { tr.remove(); recompute(); });
     tr.querySelectorAll('input').forEach((i) => i.addEventListener('input', recompute));
     bindAccountAC(tr);
-    tr.querySelector('[name=account]').addEventListener('change', (ev) => {
-      tr.querySelector('.acc-label').textContent = accountLabelOf(ev.target.value);
-    });
+    tr.querySelector('[name=account]').addEventListener('change', () => setAccLabel(tr));
+    tr.querySelector('.acc-label').addEventListener('input', () => markAccLabel(tr));
+    markAccLabel(tr);
   };
   card.querySelectorAll('tbody tr').forEach(bindRow);
   card.querySelector('[data-add]').addEventListener('click', () => {
@@ -1056,12 +1179,12 @@ function bindEntryEditor(card) {
     const lines = [...card.querySelectorAll('tbody tr')].map((tr) => ({
       account: tr.querySelector('[name=account]').value,
       label: tr.querySelector('[name=label]').value,
-      account_label: tr.querySelector('.acc-label').textContent,
+      account_label: tr.querySelector('.acc-label').value.trim(),
       debit: tr.querySelector('[name=debit]').value.replace(',', '.'),
       credit: tr.querySelector('[name=credit]').value.replace(',', '.'),
     }));
     try {
-      await api(`/entries/${id}`, {
+      const r = await api(`/entries/${id}`, {
         method: 'PUT',
         body: {
           journal: card.querySelector('[name=journal]').value,
@@ -1072,7 +1195,10 @@ function bindEntryEditor(card) {
         },
       });
       toast('Écriture enregistrée. Le compte choisi sera retenu pour ce tiers.');
-      card.querySelector('.head .badge').outerHTML = badge('validated');
+      card.querySelector('.head .badge').outerHTML = entryBadge(r.entry || { status: 'validated', validated_by: state.user.id });
+      card.classList.add('human');
+      card.querySelectorAll('tbody tr').forEach((tr) => tr.classList.remove('new-account', 'renamed-account'));
+      await afterAccountsSync(r);
       refreshCompanyCounts();
     } catch (err) {
       toast(err.message, 'error');
@@ -1159,10 +1285,10 @@ async function viewJournal() {
   const rows = shown.map((e) => {
     const lines = e.lines.map((l) => {
       td += Number(l.debit); tc += Number(l.credit);
-      return `<tr><td></td><td class="mono">${esc(l.account)}</td><td>${esc(l.label)}<div class="small muted">${esc(l.account_label)}${l.third_party ? ` · ${esc(l.third_party)}` : ''}</div></td><td class="num">${Number(l.debit) ? money(l.debit) : ''}</td><td class="num">${Number(l.credit) ? money(l.credit) : ''}</td></tr>`;
+      return `<tr class="${isHumanValidated(e) ? 'human' : ''}"><td></td><td class="mono">${esc(l.account)}</td><td>${esc(l.label)}<div class="small muted">${esc(l.account_label)}${l.third_party ? ` · ${esc(l.third_party)}` : ''}</div></td><td class="num">${Number(l.debit) ? money(l.debit) : ''}</td><td class="num">${Number(l.credit) ? money(l.credit) : ''}</td></tr>`;
     }).join('');
-    return `<tr class="entry-head"><td>${fmtDate(e.entry_date)}</td><td>${e.journal}</td><td>${esc(e.label)}${e.piece_ref ? ` <span class="muted small">· ${esc(e.piece_ref)}</span>` : ''} ${e.document_id ? `<a href="#/documents/${e.document_id}" class="small">pièce</a>` : '<span class="small muted">· saisie manuelle</span>'}</td>
-      <td colspan="2" style="text-align:right">${badge(e.status)} <button class="ghost small" data-edit="${e.id}" title="Modifier">✎ Modifier</button></td></tr>${lines}`;
+    return `<tr class="entry-head ${isHumanValidated(e) ? 'human' : ''}"><td>${fmtDate(e.entry_date)}</td><td>${e.journal}</td><td>${esc(e.label)}${e.piece_ref ? ` <span class="muted small">· ${esc(e.piece_ref)}</span>` : ''} ${e.document_id ? `<a href="#/documents/${e.document_id}" class="small">pièce</a>` : '<span class="small muted">· saisie manuelle</span>'}</td>
+      <td colspan="2" style="text-align:right">${entryBadge(e)} <button class="ghost small" data-edit="${e.id}" title="Modifier">✎ Modifier</button></td></tr>${lines}`;
   }).join('');
   main().innerHTML = `
     <div class="page-head"><h1>Écritures comptables</h1><span class="spacer"></span>
@@ -1201,7 +1327,7 @@ function openEntryModal(entry, onSaved, defaults = {}) {
   const lineRow = (l = {}) => `
     <tr>
       <td style="width:120px"><input class="mono" name="account" value="${esc(l.account)}" placeholder="ex. 626" aria-label="Compte"></td>
-      <td><input name="label" value="${esc(l.label)}" placeholder="Libellé" aria-label="Libellé"><div class="small muted acc-label">${esc(l.account_label || accountLabelOf(l.account || ''))}</div></td>
+      <td><input name="label" value="${esc(l.label)}" placeholder="Libellé" aria-label="Libellé">${accLabelInput(l)}</td>
       <td style="width:150px"><input name="third_party" value="${esc(l.third_party)}" placeholder="Tiers" aria-label="Tiers"></td>
       <td style="width:120px"><input class="num" name="debit" inputmode="decimal" value="${Number(l.debit) ? Number(l.debit).toFixed(3) : ''}" aria-label="Débit"></td>
       <td style="width:120px"><input class="num" name="credit" inputmode="decimal" value="${Number(l.credit) ? Number(l.credit).toFixed(3) : ''}" aria-label="Crédit"></td>
@@ -1254,7 +1380,9 @@ function openEntryModal(entry, onSaved, defaults = {}) {
     tr.querySelector('[data-remove]').addEventListener('click', () => { tr.remove(); recompute(); });
     tr.querySelectorAll('input').forEach((i) => i.addEventListener('input', recompute));
     bindAccountAC(tr);
-    tr.querySelector('[name=account]').addEventListener('input', (ev) => { tr.querySelector('.acc-label').textContent = accountLabelOf(ev.target.value); });
+    tr.querySelector('[name=account]').addEventListener('input', () => setAccLabel(tr));
+    tr.querySelector('.acc-label').addEventListener('input', () => markAccLabel(tr));
+    markAccLabel(tr);
   };
   tbody.querySelectorAll('tr').forEach(bindRow);
   const close = () => wrap.remove();
@@ -1287,7 +1415,7 @@ function openEntryModal(entry, onSaved, defaults = {}) {
       account: tr.querySelector('[name=account]').value.trim(),
       label: tr.querySelector('[name=label]').value,
       third_party: tr.querySelector('[name=third_party]').value,
-      account_label: tr.querySelector('.acc-label').textContent,
+      account_label: tr.querySelector('.acc-label').value.trim(),
       debit: tr.querySelector('[name=debit]').value.replace(',', '.'),
       credit: tr.querySelector('[name=credit]').value.replace(',', '.'),
     })).filter((l) => l.account || Number(l.debit) || Number(l.credit));
@@ -1300,9 +1428,11 @@ function openEntryModal(entry, onSaved, defaults = {}) {
       validate: true,
     };
     try {
-      if (isNew) await api(`/companies/${state.companyId}/entries`, { method: 'POST', body });
-      else await api(`/entries/${e.id}`, { method: 'PUT', body });
+      const r = isNew
+        ? await api(`/companies/${state.companyId}/entries`, { method: 'POST', body })
+        : await api(`/entries/${e.id}`, { method: 'PUT', body });
       toast(isNew ? 'Écriture enregistrée' : 'Écriture modifiée');
+      await afterAccountsSync(r);
       close();
       onSaved?.();
     } catch (err) {

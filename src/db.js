@@ -141,6 +141,9 @@ MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS documents_hash_idx ON documents(comp
 // Document séparé automatiquement d'un envoi qui en contenait plusieurs.
 // À-nouveaux : 'auto' (calculés) ou 'manual' (balance d'ouverture saisie ou importée).
 MIGRATIONS.push(`ALTER TABLE entries ADD COLUMN IF NOT EXISTS opening TEXT`);
+// Validation humaine : qui a validé l'écriture (bouton « Enregistrer et valider », saisie manuelle).
+MIGRATIONS.push(`ALTER TABLE entries ADD COLUMN IF NOT EXISTS validated_by INTEGER REFERENCES users(id) ON DELETE SET NULL`);
+MIGRATIONS.push(`ALTER TABLE entries ADD COLUMN IF NOT EXISTS validated_at TIMESTAMPTZ`);
 MIGRATIONS.push(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS parent_id INTEGER REFERENCES documents(id) ON DELETE SET NULL`);
 // Plan comptable propre à chaque société (initialisé avec le plan tunisien).
 MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS accounts (

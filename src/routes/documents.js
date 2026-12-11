@@ -4,7 +4,8 @@ import crypto from 'node:crypto';
 import { sheetMimeOf, isSheet, sheetToHtml } from '../ai/sheet.js';
 import { query, withTransaction } from '../db.js';
 import { requireAuth, loadCompany } from '../auth.js';
-import { kickWorker, afterChange } from '../worker.js';
+import { kickWorker, afterChange, rebuildDocument } from '../worker.js';
+import { isForeignCurrency } from '../accounting/entries.js';
 import { ensurePlan } from '../accounting/plan.js';
 import { aiConfigured } from '../ai/extract.js';
 
@@ -261,9 +262,22 @@ documentsRouter.post('/documents/:id/not-duplicate', loadDocument, async (req, r
   res.json({ ok: true });
 });
 
+// Taux de change d'une facture en devise, corrigé par l'utilisateur : les écritures
+// sont recalculées en dinars (sans relancer l'IA).
+documentsRouter.post('/documents/:id/fx', loadDocument, async (req, res) => {
+  const rate = Number(String(req.body?.rate ?? '').replace(',', '.'));
+  const extracted = req.doc.extracted;
+  const inv = extracted?.invoice;
+  if (!inv || !isForeignCurrency(inv.currency)) return res.status(400).json({ error: 'Ce document n\'est pas une facture en devise' });
+  if (!(rate > 0 && rate < 100000)) return res.status(400).json({ error: 'Taux invalide' });
+  inv.fx = { ...(inv.fx || {}), currency: String(inv.currency).trim().toUpperCase(), rate, source: 'taux saisi' };
+  await rebuildDocument(req.doc, extracted);
+  res.json({ ok: true });
+});
+
 documentsRouter.post('/documents/:id/validate', loadDocument, async (req, res) => {
   await withTransaction(async (client) => {
-    await client.query(`UPDATE entries SET status = 'validated' WHERE document_id = $1`, [req.doc.id]);
+    await client.query(`UPDATE entries SET status = 'validated', validated_by = $2, validated_at = now() WHERE document_id = $1`, [req.doc.id, req.user.id]);
     await client.query(`UPDATE documents SET status = 'done' WHERE id = $1`, [req.doc.id]);
   });
   res.json({ ok: true });

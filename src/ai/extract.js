@@ -57,6 +57,7 @@ export const DOC_SCHEMA = obj({
     customer_name: str,
     customer_tax_id: str,
     currency: str,
+    exchange_rate: num,
     vat_breakdown: { type: 'array', items: obj({ rate: num, base_ht: num, vat: num }) },
     fodec: num,
     stamp_duty: num,
@@ -129,6 +130,7 @@ Règles :
 - Pour savoir si c'est un achat ou une vente : la société pour laquelle on travaille est "{{COMPANY}}"{{MF}}. Si elle est le client, c'est un achat ; si elle est l'émetteur, c'est une vente. Si tu ne peux pas trancher, un document reçu est en général un achat.
 - vat_breakdown : une ligne par taux de TVA (base HT et montant de TVA). Si la facture n'affiche qu'un total, déduis-le.
 - total_ttc = montant net à payer, timbre inclus.
+- currency : code ISO de la devise de la facture (TND, EUR, USD…). Les montants restent dans la devise du document. exchange_rate = taux de conversion en dinars s'il est imprimé sur le document (1 unité de devise = X TND), sinon 0.
 - Un ticket de caisse ou reçu payé comptant : doc_type = ticket_caisse et paid_in_cash = true.
 - expense_category (achats uniquement) : choisis parmi :
 {{EXPENSE_CATEGORIES}}
@@ -265,7 +267,7 @@ function mockExtraction(typeHint, pageCount = 1) {
 function mockOne(typeHint) {
   const emptyInvoice = {
     number: '', date: '', due_date: '', supplier_name: '', supplier_tax_id: '', customer_name: '',
-    customer_tax_id: '', currency: '', vat_breakdown: [], fodec: 0, stamp_duty: 0, total_ht: 0,
+    customer_tax_id: '', currency: '', exchange_rate: 0, vat_breakdown: [], fodec: 0, stamp_duty: 0, total_ht: 0,
     total_vat: 0, total_ttc: 0, withholding_tax: 0, paid_in_cash: false, expense_category: 'autre', description: '',
   };
   const emptyBank = {
@@ -342,11 +344,12 @@ async function askClaude(system, messages) {
   return message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
 }
 
-// Au démarrage : vérifie que la clé Claude fonctionne (et qu'il reste des crédits), pour le voir dans les logs.
+// Au démarrage : vérifie que la clé Claude est acceptée, pour le voir dans les logs.
+// Lecture de la fiche du modèle : aucun token consommé, aucun crédit dépensé.
 export async function checkAI() {
   if (process.env.AI_MOCK === '1' || PROVIDER !== 'claude' || !aiConfigured()) return;
   try {
-    await getClient().messages.create({ model: MODEL, max_tokens: 64, output_config: { effort: 'low' }, messages: [{ role: 'user', content: 'Réponds OK.' }] });
+    await getClient().models.retrieve(MODEL);
     console.log(`[ia] Claude prêt (${MODEL}).`);
   } catch (err) {
     console.error(`[ia] Claude indisponible (${MODEL}) : ${err.status || ''} ${err.message}${process.env.GEMINI_API_KEY ? ' — Gemini prendra le relais.' : ''}`);

@@ -70,7 +70,7 @@ async function createAuxiliary(companyId, plan, root, name) {
  * @param {{createAuxiliaries?: boolean}} opts  false pour les relevés bancaires : on
  *   ne crée pas de tiers à partir d'un simple libellé de virement.
  */
-export async function accountFor(companyId, plan, root, thirdParty, { createAuxiliaries = true } = {}) {
+export async function accountFor(companyId, plan, root, thirdParty, { createAuxiliaries = true, labelHint = '' } = {}) {
   if (AUX_BASE[root] && thirdParty) {
     const found = findAuxiliary(plan, root, thirdParty);
     if (found) return found;
@@ -80,7 +80,7 @@ export async function accountFor(companyId, plan, root, thirdParty, { createAuxi
   if (!plan.has(code)) {
     // Racine absente du plan de la société : on crée le compte de détail.
     const parent = [...plan.values()].filter((a) => code.startsWith(a.code)).sort((a, b) => b.code.length - a.code.length)[0];
-    const label = parent?.label || '';
+    const label = labelHint || parent?.label || '';
     await query('INSERT INTO accounts (company_id, code, label) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [companyId, code, label]);
     plan.set(code, { code, label, nature: 'C', sens: '', auxiliary: false });
   }
@@ -92,7 +92,7 @@ export async function mapEntriesToPlan(companyId, entries, opts = {}) {
   const plan = await loadPlan(companyId);
   for (const e of entries) {
     for (const l of e.lines) {
-      const acc = await accountFor(companyId, plan, l.account, l.third_party, opts);
+      const acc = await accountFor(companyId, plan, l.account, l.third_party, { ...opts, labelHint: l.account_label_hint });
       l.account = acc.code;
       l.account_label = acc.label || l.account_label;
     }
