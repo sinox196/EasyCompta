@@ -3,7 +3,7 @@ import multer from 'multer';
 import crypto from 'node:crypto';
 import { sheetMimeOf, isSheet, sheetToHtml } from '../ai/sheet.js';
 import { query, withTransaction } from '../db.js';
-import { requireAuth, loadCompany } from '../auth.js';
+import { requireAuth, loadCompany, accessSql } from '../auth.js';
 import { kickWorker, afterChange, rebuildDocument, rebuildCompanyDocuments } from '../worker.js';
 import { isForeignCurrency, partnerKey, bankLabelKey } from '../accounting/entries.js';
 import { loadPlan } from '../accounting/plan.js';
@@ -31,8 +31,9 @@ const upload = multer({
 // Dossiers accessibles : ceux du cabinet (créés par l'utilisateur) et ceux où il a
 // été invité (collaborateur ou client), avec un résumé pour la vue « Mes clients ».
 documentsRouter.get('/companies', async (req, res) => {
+  const access = accessSql('c', '$1');
   const { rows } = await query(
-    `SELECT c.*, CASE WHEN c.user_id = $1 THEN 'owner' ELSE m.role END AS role,
+    `SELECT c.*, ${access.role} AS role,
             (SELECT count(*) FROM documents d WHERE d.company_id = c.id)::int AS documents,
             (SELECT count(*) FROM documents d WHERE d.company_id = c.id AND d.status = 'review')::int AS to_review,
             (SELECT count(*) FROM documents d WHERE d.company_id = c.id AND d.status IN ('pending', 'processing'))::int AS in_progress,
@@ -40,8 +41,8 @@ documentsRouter.get('/companies', async (req, res) => {
             (SELECT max(created_at) FROM documents d WHERE d.company_id = c.id) AS last_document,
             (SELECT count(*) FROM documents d WHERE d.company_id = c.id AND d.created_at > now() - interval '30 days')::int AS last_30_days,
             (SELECT count(*) FROM company_members cm WHERE cm.company_id = c.id AND cm.role = 'client')::int AS client_users
-       FROM companies c LEFT JOIN company_members m ON m.company_id = c.id AND m.user_id = $1
-      WHERE c.user_id = $1 OR m.user_id IS NOT NULL
+       FROM companies c
+      WHERE ${access.where}
       ORDER BY c.name`,
     [req.user.id]
   );
@@ -63,7 +64,8 @@ documentsRouter.post('/companies', async (req, res) => {
   const f = companyFields(req.body);
   if (!f.name) return res.status(400).json({ error: 'Nom de la société obligatoire' });
   const { rows } = await query(
-    `INSERT INTO companies (user_id, name, matricule_fiscal, activity, sales_type) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+    `INSERT INTO companies (user_id, name, matricule_fiscal, activity, sales_type, cabinet_id)
+     VALUES ($1, $2, $3, $4, $5, (SELECT cabinet_id FROM users WHERE id = $1)) RETURNING *`,
     [req.user.id, f.name, f.matricule_fiscal, f.activity, f.sales_type]
   );
   await ensurePlan(rows[0].id);
@@ -81,7 +83,7 @@ documentsRouter.put('/companies/:companyId', loadCompany, async (req, res) => {
 });
 
 documentsRouter.delete('/companies/:companyId', loadCompany, async (req, res) => {
-  if (req.role !== 'owner') return res.status(403).json({ error: 'Seul le cabinet qui a créé ce dossier peut le supprimer' });
+  if (req.role !== 'owner') return res.status(403).json({ error: 'Seuls le créateur du dossier et les administrateurs du cabinet peuvent le supprimer' });
   await query('DELETE FROM companies WHERE id = $1', [req.company.id]);
   res.json({ ok: true });
 });
@@ -164,6 +166,7 @@ documentsRouter.get('/companies/:companyId/documents', loadCompany, async (req, 
   const limit = Math.min(Number(req.query.limit) || 100, 500);
   const { rows } = await query(
     `SELECT id, source, type_hint, doc_type, status, original_name, page_count, error, warnings, summary,
+            (SELECT COALESCE(NULLIF(u.name, ''), u.email) FROM users u WHERE u.id = documents.user_id) AS user_name,
             created_at, processed_at
        FROM documents WHERE ${where} ORDER BY created_at DESC LIMIT ${limit}`,
     params
@@ -192,11 +195,11 @@ documentsRouter.post('/companies/:companyId/documents/retry-errors', loadCompany
 // Accès à un document : cabinet (propriétaire ou collaborateur) en lecture et
 // écriture ; client en lecture seule (consulter le document et son traitement).
 async function loadDocument(req, res, next) {
+  const access = accessSql('c', '$2');
   const { rows } = await query(
-    `SELECT d.*, CASE WHEN c.user_id = $2 THEN 'owner' ELSE m.role END AS access_role
+    `SELECT d.*, ${access.role} AS access_role
        FROM documents d JOIN companies c ON c.id = d.company_id
-       LEFT JOIN company_members m ON m.company_id = c.id AND m.user_id = $2
-      WHERE d.id = $1 AND (c.user_id = $2 OR m.user_id IS NOT NULL)`,
+      WHERE d.id = $1 AND ${access.where}`,
     [Number(req.params.id), req.user.id]
   );
   if (!rows[0]) return res.status(404).json({ error: 'Document introuvable' });
@@ -208,7 +211,9 @@ async function loadDocument(req, res, next) {
 
 export async function entriesWithLines(whereSql, params) {
   const { rows: entries } = await query(
-    `SELECT e.*, to_char(e.entry_date, 'YYYY-MM-DD') AS entry_date FROM entries e WHERE ${whereSql}
+    `SELECT e.*, to_char(e.entry_date, 'YYYY-MM-DD') AS entry_date,
+            (SELECT COALESCE(NULLIF(u.name, ''), u.email) FROM users u WHERE u.id = e.validated_by) AS validated_by_name
+       FROM entries e WHERE ${whereSql}
       ORDER BY e.entry_date, e.id`,
     params
   );

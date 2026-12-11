@@ -6,6 +6,7 @@ import { migrate, query } from './db.js';
 import { ensureAllPlans } from './accounting/plan.js';
 import { accountsRouter } from './routes/accounts.js';
 import { membersRouter } from './routes/members.js';
+import { cabinetRouter } from './routes/cabinet.js';
 import { openingsRouter } from './routes/openings.js';
 import { startWorker } from './worker.js';
 import { aiConfigured, aiDescription, checkAI } from './ai/extract.js';
@@ -34,6 +35,7 @@ app.get('/api/health', async (req, res) => {
 
 app.use('/api', authRouter);
 app.use('/api', membersRouter);
+app.use('/api', cabinetRouter);
 app.use('/api', entriesRouter);
 app.use('/api', documentsRouter);
 app.use('/api', analyseRouter);

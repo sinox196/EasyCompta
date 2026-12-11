@@ -132,7 +132,10 @@ function isHumanValidated(e) {
   return e.status === 'validated' && Boolean(e.validated_by || (!e.document_id && e.opening !== 'auto'));
 }
 function entryBadge(e) {
-  if (isHumanValidated(e)) return '<span class="badge human" title="Validée par le cabinet">Validée ✓</span>';
+  if (isHumanValidated(e)) {
+    const who = e.validated_by_name ? ` · ${esc(e.validated_by_name.split('@')[0])}` : '';
+    return `<span class="badge human" title="Validée par ${esc(e.validated_by_name || 'le cabinet')}${e.validated_at ? ` le ${fmtDateTime(e.validated_at)}` : ''}">Validée ✓${who}</span>`;
+  }
   if (e.status === 'validated' && e.opening === 'auto') return '<span class="badge auto" title="À-nouveaux calculés automatiquement">Auto</span>';
   if (e.status === 'validated') return '<span class="badge auto" title="Validée automatiquement par l\'IA, pas encore revue">Auto (IA)</span>';
   return badge(e.status);
@@ -172,7 +175,8 @@ function renderAuth(mode = 'login') {
       <form id="auth-form">
         ${mode === 'register' ? `
           <div class="field"><label for="f-name">Votre nom</label><input id="f-name" name="name" autocomplete="name"></div>
-          <div class="field"><label for="f-company">Nom de votre société (ou cabinet)</label><input id="f-company" name="company_name" required></div>` : ''}
+          <div class="field"><label for="f-cabinet">Nom de votre cabinet (ou de votre société)</label><input id="f-cabinet" name="cabinet_name" required></div>
+          <div class="field"><label for="f-company">Premier dossier client <span class="muted">(facultatif)</span></label><input id="f-company" name="company_name" placeholder="Vous pourrez en ajouter d'autres ensuite"></div>` : ''}
         <div class="field"><label for="f-email">Email</label><input id="f-email" name="email" type="email" autocomplete="email" required></div>
         <div class="field"><label for="f-pass">Mot de passe</label><input id="f-pass" name="password" type="password" minlength="8" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" required></div>
         <div id="auth-error" class="alert error hidden"></div>
@@ -210,6 +214,7 @@ const navItems = () => (isClient() ? CLIENT_NAV : NAV);
 
 const NAV = [
   ['clients', '👥 Mes clients'],
+  ['cabinet', '🏢 Mon cabinet'],
   ['dashboard', 'Tableau de bord'],
   ['documents', 'Documents'],
   ['journal', 'Écritures'],
@@ -249,6 +254,7 @@ function renderShell() {
       </div>
       <nav class="nav" id="nav"></nav>
       <div class="spacer"></div>
+      ${state.user.cabinet_name && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="#/cabinet" title="Mon cabinet">🏢 ${esc(state.user.cabinet_name)}</a>` : ''}
       <div class="small muted">${esc(state.user.email)}</div>
       <button class="ghost small" id="logout">Se déconnecter</button>
     </aside>
@@ -363,11 +369,11 @@ async function route() {
   // Page d'accueil : « Mes clients » pour un cabinet qui suit plusieurs dossiers.
   if (!page) page = !isClient() && state.companies.filter((c) => c.role !== 'client').length > 1 ? 'clients' : 'dashboard';
   renderSidebar();
-  if (!state.companyId && !['clients', 'dossiers', 'aide'].includes(page)) return viewNoCompany();
+  if (!state.companyId && !['clients', 'dossiers', 'aide', 'cabinet'].includes(page)) return viewNoCompany();
   if (isClient() && !CLIENT_NAV.some(([id]) => id === page) && page !== 'documents') { location.hash = '#/dashboard'; return; }
   const loader = root.querySelector('#top-loader');
   loader?.classList.add('on');
-  const views = { dashboard: viewDashboard, documents: arg ? () => viewDocument(Number(arg)) : viewDocuments, journal: viewJournal, balance: viewBalance, ledger: () => viewLedger(arg), tva: viewTva, declaration: viewDeclaration, assistant: () => { openAssistant(); return viewDashboard(); }, echeancier: viewEcheancier, etats: viewEtats, immobilisations: viewImmobilisations, controles: viewControles, plan: viewPlanComptable, ouverture: viewOuverture, telephone: viewPhone, clients: viewClients, dossiers: viewClients, aide: viewHelp };
+  const views = { dashboard: viewDashboard, documents: arg ? () => viewDocument(Number(arg)) : viewDocuments, journal: viewJournal, balance: viewBalance, ledger: () => viewLedger(arg), tva: viewTva, declaration: viewDeclaration, assistant: () => { openAssistant(); return viewDashboard(); }, echeancier: viewEcheancier, etats: viewEtats, immobilisations: viewImmobilisations, controles: viewControles, plan: viewPlanComptable, ouverture: viewOuverture, telephone: viewPhone, clients: viewClients, dossiers: viewClients, cabinet: viewCabinet, aide: viewHelp };
   try {
     await (views[page] || viewDashboard)();
   } catch (err) {
@@ -623,7 +629,7 @@ function documentsTable(documents) {
     <thead><tr><th>Reçu le</th><th>Document</th><th>Type</th><th>Statut</th></tr></thead>
     <tbody>${documents.map((d) => `
       <tr class="clickable" data-doc="${d.id}">
-        <td class="small">${fmtDateTime(d.created_at)}<br><span class="muted">${d.source === 'mobile' ? '📱 téléphone' : '💻 web'}</span></td>
+        <td class="small">${fmtDateTime(d.created_at)}<br><span class="muted">${d.source === 'mobile' ? '📱 téléphone' : '💻 web'}${d.user_name ? ` · ${esc(d.user_name)}` : ''}</span></td>
         <td>${esc(d.summary || d.original_name)}${d.error ? (d.status === 'pending'
           ? `<div class="small muted">⏳ Nouvel essai automatique dans quelques minutes (${esc(d.error)})</div>`
           : `<div class="small" style="color:var(--danger)">${esc(d.error)}</div>`) : ''}</td>
@@ -703,6 +709,14 @@ async function viewDocuments(seq = routeSeq) {
 
 async function viewDocument(id) {
   const data = await api(`/documents/${id}`);
+  // Lien direct vers un document d'un autre dossier : on passe sur son dossier
+  // (plan comptable, comptes et barre latérale de ce dossier).
+  const docCompany = data.document?.company_id;
+  if (docCompany && docCompany !== state.companyId && state.companies.some((c) => c.id === docCompany)) {
+    state.companyId = docCompany;
+    store('ec_company', String(docCompany));
+    renderSidebar();
+  }
   if (data.role === 'client') return viewClientDocument(data);
   const [{ document: doc, pages, entries }, plan] = [data, await loadPlan()];
   const isBankDoc = doc.extracted?.doc_type === 'releve_bancaire';
@@ -2820,7 +2834,8 @@ async function openAccessModal(c, justCreated = false) {
           <h3>Inviter</h3>
           <div class="field"><label for="inv-role">Qui ?</label><select id="inv-role">
             <option value="client">Le client — envoie ses documents et suit leur traitement</option>
-            <option value="staff">Un collaborateur du cabinet — accès complet au dossier</option></select></div>
+            <option value="staff">Une personne extérieure au cabinet — accès complet à ce dossier seulement</option></select>
+          <p class="small muted" style="margin:6px 0 0">Les collaborateurs du cabinet voient déjà tous les dossiers : invitez-les depuis la page « 🏢 Mon cabinet » du menu.</p></div>
           <div class="field"><label for="inv-label">Nom (facultatif)</label><input id="inv-label" placeholder="ex. M. Ben Salah, gérant"></div>
           <button class="primary" id="inv-create">Créer le lien d'invitation</button>
           <div id="inv-result"></div>
@@ -2952,6 +2967,151 @@ function viewClientDocument({ document: doc, pages }) {
   }
 }
 
+// --- Mon cabinet : équipe, invitations et activité --------------------------------
+// Chaque cabinet est un espace séparé : ses utilisateurs voient tous ses dossiers
+// et le travail des uns et des autres. Un autre cabinet ne voit rien.
+
+const CAB_ROLES = { admin: 'Administrateur', member: 'Collaborateur' };
+let cabinetActivityUser = '';
+
+function activityText(a) {
+  if (a.kind === 'document') return `a importé <b>${esc(a.label)}</b>${a.n > 1 ? ` <span class="muted">(${a.n} pages)</span>` : ''}`;
+  return `a validé <b>${a.n} écriture${a.n > 1 ? 's' : ''}</b> · ${esc(a.label)}`;
+}
+
+async function viewCabinet() {
+  if (state.user.kind === 'client') { location.hash = '#/dashboard'; return; }
+  const seq = routeSeq;
+  const [data, act] = await Promise.all([
+    api('/cabinet'),
+    api(`/cabinet/activity?limit=80${cabinetActivityUser ? `&user=${cabinetActivityUser}` : ''}`),
+  ]);
+  if (seq !== routeSeq) return;
+  const { cabinet, me, members, invitations } = data;
+  const admin = me.role === 'admin';
+  const sum = (k) => members.reduce((a, m) => a + (m[k] || 0), 0);
+  const nameOf = (m) => esc(m.name || m.email);
+  main().innerHTML = `
+    <div class="page-head"><h1>🏢 ${esc(cabinet.name)}</h1><span class="spacer"></span>
+      ${admin ? '<button id="cab-rename">✎ Renommer le cabinet</button>' : ''}</div>
+    <p class="muted" style="margin-top:-6px">Espace privé du cabinet : tous ses utilisateurs voient tous les dossiers et le travail de l'équipe. Aucun autre cabinet n'y a accès.</p>
+    <div class="kpis" style="margin-bottom:16px">
+      <div class="card kpi"><div class="label">Utilisateurs</div><div class="value">${members.length}</div></div>
+      <div class="card kpi"><div class="label">Dossiers clients</div><div class="value">${cabinet.dossiers}</div></div>
+      <div class="card kpi"><div class="label">Documents importés ce mois</div><div class="value">${sum('documents_month')}</div><div class="small muted">${sum('pages_month')} page(s)</div></div>
+      <div class="card kpi"><div class="label">Écritures validées ce mois</div><div class="value">${sum('validated_month')}</div></div>
+    </div>
+    <div class="card" style="margin-bottom:16px">
+      <h2>Équipe</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Utilisateur</th><th>Rôle</th><th class="num">Documents ce mois</th><th class="num">Écritures validées ce mois</th><th>Dernière activité</th><th></th></tr></thead>
+        <tbody>${members.map((m) => `<tr data-member="${m.id}">
+          <td><b>${nameOf(m)}</b>${m.id === me.id ? ' <span class="badge auto">vous</span>' : ''}<div class="small muted">${esc(m.email)}</div></td>
+          <td>${admin && m.id !== me.id
+            ? `<select class="cab-role" aria-label="Rôle de ${nameOf(m)}">${Object.entries(CAB_ROLES).map(([k, l]) => `<option value="${k}" ${m.role === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`
+            : CAB_ROLES[m.role] || m.role}</td>
+          <td class="num">${m.documents_month}<div class="small muted">${m.pages_month} page(s)</div></td>
+          <td class="num">${m.validated_month}</td>
+          <td class="small">${m.last_activity ? fmtDateTime(m.last_activity) : '<span class="muted">—</span>'}</td>
+          <td class="nowrap">
+            <button class="small" data-act-user="${m.id}">Voir son activité</button>
+            ${admin && m.id !== me.id ? `<button class="small danger" data-remove="${m.id}">Retirer</button>` : ''}
+          </td>
+        </tr>`).join('')}</tbody>
+      </table></div>
+    </div>
+    ${admin ? `<div class="card" style="margin-bottom:16px">
+      <h2>Inviter un collaborateur</h2>
+      <p class="small muted">Le collaborateur crée son accès avec le lien (ou le QR code) et voit aussitôt tous les dossiers du cabinet.</p>
+      <div class="row">
+        <input id="cab-inv-label" placeholder="Nom du collaborateur (pour vous repérer)" style="max-width:280px">
+        <select id="cab-inv-role" style="width:auto">${Object.entries(CAB_ROLES).map(([k, l]) => `<option value="${k}" ${k === 'member' ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <button class="primary" id="cab-inv-create">Créer le lien d'invitation</button>
+      </div>
+      <div id="cab-inv-result"></div>
+      ${invitations.length ? `<h3 style="margin-top:16px">Invitations en attente</h3>
+        <div class="table-wrap"><table><tbody>${invitations.map((i) => `<tr>
+          <td>${esc(i.label || 'Sans nom')}<div class="small muted">${CAB_ROLES[i.role]} · expire le ${fmtDateTime(i.expires_at)}</div></td>
+          <td class="nowrap" style="text-align:right"><button class="small" data-copy="${esc(i.url)}">📋 Copier le lien</button>
+            <button class="small danger" data-cancel="${esc(i.token)}">Annuler</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+    </div>` : ''}
+    <div class="card">
+      <div class="row" style="margin-bottom:10px"><h2 style="margin:0">Activité de l'équipe</h2><span class="spacer"></span>
+        <select id="cab-act-user" style="width:auto" aria-label="Filtrer l'activité par utilisateur">
+          <option value="">Toute l'équipe</option>
+          ${members.map((m) => `<option value="${m.id}" ${String(m.id) === String(cabinetActivityUser) ? 'selected' : ''}>${nameOf(m)}</option>`).join('')}
+        </select></div>
+      ${act.activity.length ? `<div class="table-wrap"><table class="activity-table"><tbody>${act.activity.map((a) => `<tr class="${a.document_id ? 'clickable' : ''}" ${a.document_id ? `data-open-doc="${a.document_id}" data-company="${a.company_id}"` : ''}>
+          <td class="small nowrap">${fmtDateTime(a.at)}</td>
+          <td><b>${esc(a.who_name)}</b> ${activityText(a)}</td>
+          <td class="small"><span class="muted">Dossier</span> ${esc(a.company_name)}</td>
+        </tr>`).join('')}</tbody></table></div>` : '<p class="muted">Aucune activité sur les 90 derniers jours.</p>'}
+    </div>`;
+
+  main().querySelector('#cab-rename')?.addEventListener('click', async () => {
+    const name = prompt('Nom du cabinet :', cabinet.name);
+    if (!name || !name.trim()) return;
+    try {
+      await api('/cabinet', { method: 'PUT', body: { name } });
+      state.user.cabinet_name = name.trim();
+      const link = root.querySelector('.cabinet-link');
+      if (link) link.textContent = `🏢 ${name.trim()}`;
+      toast('Cabinet renommé');
+      viewCabinet();
+    } catch (err) { toast(err.message, 'error'); }
+  });
+  main().querySelectorAll('.cab-role').forEach((sel) => sel.addEventListener('change', async () => {
+    const id = sel.closest('tr').dataset.member;
+    try {
+      await api(`/cabinet/members/${id}`, { method: 'PUT', body: { role: sel.value } });
+      toast('Rôle modifié');
+    } catch (err) { toast(err.message, 'error'); viewCabinet(); }
+  }));
+  main().querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', async () => {
+    const m = members.find((x) => String(x.id) === b.dataset.remove);
+    if (!confirm(`Retirer ${m.name || m.email} du cabinet ?\n\nIl perdra l'accès à tous les dossiers du cabinet, y compris ceux qu'il a créés. Son travail (documents, écritures validées) reste dans les dossiers.`)) return;
+    try {
+      await api(`/cabinet/members/${b.dataset.remove}`, { method: 'DELETE' });
+      toast('Utilisateur retiré du cabinet');
+      viewCabinet();
+    } catch (err) { toast(err.message, 'error'); }
+  }));
+  main().querySelectorAll('[data-act-user]').forEach((b) => b.addEventListener('click', () => {
+    cabinetActivityUser = b.dataset.actUser;
+    viewCabinet().then(() => main().querySelector('.activity-table, #cab-act-user')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }));
+  main().querySelector('#cab-act-user').addEventListener('change', (e) => { cabinetActivityUser = e.target.value; viewCabinet(); });
+  main().querySelectorAll('[data-open-doc]').forEach((tr) => tr.addEventListener('click', () => {
+    const id = Number(tr.dataset.company);
+    if (id !== state.companyId) { state.companyId = id; store('ec_company', String(id)); }
+    location.hash = `#/documents/${tr.dataset.openDoc}`;
+  }));
+  main().querySelector('#cab-inv-create')?.addEventListener('click', async () => {
+    try {
+      const label = main().querySelector('#cab-inv-label').value;
+      const r = await api('/cabinet/invitations', { method: 'POST', body: { role: main().querySelector('#cab-inv-role').value, label } });
+      const msg = `Bonjour${label ? ` ${label}` : ''}, voici votre accès au cabinet ${cabinet.name} sur EasyCompta : ${r.url}`;
+      main().querySelector('#cab-inv-result').innerHTML = `
+        <div class="invite-box" style="margin-top:12px">
+          <div class="qr-box">${r.qr}</div>
+          <input readonly value="${esc(r.url)}" aria-label="Lien d'invitation">
+          <div class="row" style="margin-top:8px">
+            <button class="small" id="cab-inv-copy">📋 Copier le lien</button>
+            <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">WhatsApp</a>
+            <a class="btn small" href="mailto:?subject=${encodeURIComponent(`Votre accès au cabinet ${cabinet.name}`)}&body=${encodeURIComponent(msg)}">E-mail</a>
+          </div>
+          <p class="small muted" style="margin:8px 0 0">Lien à usage unique, valable 14 jours.</p>
+        </div>`;
+      main().querySelector('#cab-inv-copy').addEventListener('click', () => copyText(r.url));
+    } catch (err) { toast(err.message, 'error'); }
+  });
+  main().querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => copyText(b.dataset.copy)));
+  main().querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', async () => {
+    await api(`/cabinet/invitations/${encodeURIComponent(b.dataset.cancel)}`, { method: 'DELETE' });
+    viewCabinet();
+  }));
+}
+
 // --- Invitation (lien reçu par le client ou un collaborateur) --------------------------------
 
 async function renderInvite(token, mode = 'new', error = '') {
@@ -2962,8 +3122,12 @@ async function renderInvite(token, mode = 'new', error = '') {
     <section class="auth-hero">
       <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
       ${logo('', true)}
-      <h1>${info.error ? 'Invitation' : `${esc(info.inviter_name || 'Votre comptable')} vous invite sur EasyCompta`}</h1>
-      <p class="lead">${info.error ? '' : info.role === 'client'
+      <h1>${info.error ? 'Invitation' : info.kind === 'cabinet'
+        ? `${esc(info.inviter_name || 'Votre cabinet')} vous invite à rejoindre le cabinet ${esc(info.cabinet_name)}`
+        : `${esc(info.inviter_name || 'Votre comptable')} vous invite sur EasyCompta`}</h1>
+      <p class="lead">${info.error ? '' : info.kind === 'cabinet'
+        ? `En tant que <b>${esc((info.role_label || '').toLowerCase())}</b>, vous verrez tous les dossiers du cabinet et le travail de l'équipe.`
+        : info.role === 'client'
         ? `Envoyez vos factures et relevés bancaires de <b>${esc(info.company_name)}</b> en les photographiant : votre comptable les reçoit tout de suite.`
         : `Accès complet au dossier <b>${esc(info.company_name)}</b>.`}</p>
     </section>
@@ -2988,8 +3152,13 @@ async function renderInvite(token, mode = 'new', error = '') {
     e.preventDefault();
     try {
       const r = await api(`/invitations/${encodeURIComponent(token)}/accept`, { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
-      store('ec_company', String(r.company_id));
-      location.href = '/#/dashboard';
+      if (r.cabinet) {
+        try { localStorage.removeItem('ec_company'); } catch { /* stockage indisponible */ }
+        location.href = '/#/cabinet';
+      } else {
+        store('ec_company', String(r.company_id));
+        location.href = '/#/dashboard';
+      }
     } catch (err) {
       renderInvite(token, mode, err.message);
     }

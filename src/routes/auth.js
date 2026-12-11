@@ -2,7 +2,8 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import QRCode from 'qrcode';
-import { query } from '../db.js';
+import { query, withTransaction } from '../db.js';
+import { createCabinetFor } from './cabinet.js';
 import { setSession, clearSession, requireAuth, companyRole } from '../auth.js';
 import { ensurePlan } from '../accounting/plan.js';
 
@@ -19,18 +20,25 @@ authRouter.post('/auth/register', async (req, res) => {
   const exists = await query('SELECT 1 FROM users WHERE email = $1', [email]);
   if (exists.rows.length) return res.status(409).json({ error: 'Un compte existe déjà avec cet email' });
 
+  const cabinetName = String(req.body?.cabinet_name || '').trim() || companyName || name || email;
   const hash = await bcrypt.hash(password, 10);
-  const { rows } = await query('INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id, email, name', [
-    email,
-    name,
-    hash,
-  ]);
-  if (companyName) {
-    const { rows: comp } = await query('INSERT INTO companies (user_id, name) VALUES ($1, $2) RETURNING id', [rows[0].id, companyName]);
-    await ensurePlan(comp[0].id);
-  }
+  const rows = await withTransaction(async (client) => {
+    const { rows: u } = await client.query('INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id, email, name', [
+      email,
+      name,
+      hash,
+    ]);
+    // Chaque inscription crée l'espace du cabinet, dont ce compte est administrateur.
+    const cabinetId = await createCabinetFor(client, u[0].id, cabinetName);
+    if (companyName) {
+      const { rows: comp } = await client.query('INSERT INTO companies (user_id, name, cabinet_id) VALUES ($1, $2, $3) RETURNING id', [u[0].id, companyName, cabinetId]);
+      u[0].company_id = comp[0].id;
+    }
+    return u;
+  });
+  if (rows[0].company_id) await ensurePlan(rows[0].company_id);
   setSession(res, rows[0]);
-  res.json({ user: rows[0] });
+  res.json({ user: { id: rows[0].id, email: rows[0].email, name: rows[0].name } });
 });
 
 authRouter.post('/auth/login', async (req, res) => {
