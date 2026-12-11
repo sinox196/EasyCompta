@@ -637,18 +637,38 @@ function bindDocRows() {
 }
 
 let docFilter = '';
+// Compteur des documents importés du dossier : total, par type, ce mois-ci.
+function docCounters(counts) {
+  const sum = (f, k = 'n') => counts.filter(f).reduce((a, x) => a + x[k], 0);
+  const total = sum(() => true);
+  const kpi = (label, n, sub = '') => `<div class="card kpi"><div class="label">${label}</div><div class="value">${n}</div>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
+  const ofType = (...types) => sum((x) => types.includes(x.doc_type));
+  const others = total - ofType('facture_achat', 'avoir_achat', 'facture_vente', 'avoir_vente', 'releve_bancaire');
+  return `<div class="kpis doc-counters" style="margin-bottom:16px">
+    ${kpi('Documents importés', total, `${sum(() => true, 'pages')} page(s) · ${sum(() => true, 'month')} ce mois-ci`)}
+    ${kpi('Achats', ofType('facture_achat', 'avoir_achat'), 'factures et avoirs fournisseurs')}
+    ${kpi('Ventes', ofType('facture_vente', 'avoir_vente'), 'factures et avoirs clients')}
+    ${kpi('Relevés bancaires', ofType('releve_bancaire'))}
+    ${kpi('Autres', others, sum((x) => ['pending', 'processing'].includes(x.status)) ? `${sum((x) => ['pending', 'processing'].includes(x.status))} en cours de lecture` : 'tickets, non lus…')}
+  </div>`;
+}
+
 async function viewDocuments(seq = routeSeq) {
   const c = company();
-  const { documents } = await api(`/companies/${c.id}/documents?limit=300${docFilter ? `&status=${docFilter}` : ''}`);
+  const { documents, counts = [] } = await api(`/companies/${c.id}/documents?limit=300${docFilter ? `&status=${docFilter}` : ''}`);
   const filters = [['', 'Tous'], ['review', 'À vérifier'], ['pending', 'En attente'], ['processing', 'En cours'], ['done', 'Comptabilisés'], ['duplicate', 'Doublons'], ['error', 'Erreurs']];
   if (seq !== routeSeq) return;
   main().innerHTML = `
     <div class="page-head"><h1>Documents</h1><span class="spacer"></span>
       ${isClient() ? '' : '<button id="docs-rebuild" title="Recalcule les écritures des documents déjà lus avec les règles actuelles (libellé unique, retenues à la source, devises…), sans relancer l\'IA. Les écritures validées par le cabinet ne sont pas touchées.">↻ Appliquer les règles actuelles</button>'}
       <button id="docs-export">⬇ Exporter la liste</button></div>
+    ${docCounters(counts)}
     ${uploadCard()}
     <div class="card" style="margin-top:16px">
-      <div class="row" style="margin-bottom:10px">${filters.map(([v, l]) => `<button class="${docFilter === v ? 'primary' : ''}" data-filter="${v}">${l}</button>`).join('')}
+      <div class="row" style="margin-bottom:10px">${filters.map(([v, l]) => {
+        const n = counts.filter((x) => !v || x.status === v).reduce((a, x) => a + x.n, 0);
+        return `<button class="${docFilter === v ? 'primary' : ''}" data-filter="${v}">${l} <span class="count-chip">${n}</span></button>`;
+      }).join('')}
         ${!isClient() && documents.some((d) => d.status === 'error') ? '<span class="spacer"></span><button id="retry-errors">↻ Relancer les documents en erreur</button>' : ''}</div>
       ${documentsTable(documents)}
     </div>`;
