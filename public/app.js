@@ -240,7 +240,8 @@ function renderForgot(email = '') {
       box.innerHTML = r.mail
         ? `<div class="alert info">Si un compte existe pour cette adresse, un e-mail vient de lui être envoyé avec un lien valable 1 heure. Pensez à regarder dans les spams.</div>
            <p class="small muted">Rien reçu ? L'administrateur de votre cabinet peut aussi vous créer un lien depuis « 🏢 Mon cabinet ».</p>`
-        : `<div class="alert warn">L'envoi d'e-mails n'est pas encore activé. Demandez à l'administrateur de votre cabinet de vous créer un lien de réinitialisation : menu « 🏢 Mon cabinet » → bouton « 🔑 Mot de passe » à côté de votre nom.</div>
+        : `<div class="alert warn">L'envoi d'e-mails n'est pas encore activé. Demandez à un administrateur de votre cabinet de vous créer un lien : menu « 🏢 Mon cabinet » → bouton « 🔑 Mot de passe » à côté de votre nom.</div>
+           <p class="small muted"><b>Vous êtes l'administrateur ?</b> Un autre administrateur du cabinet peut vous créer le lien. Seul administrateur : contactez le support EasyCompta.</p>
            <p class="small muted">Client d'un cabinet ? Contactez votre comptable.</p>`;
     } catch (err) {
       box.innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
@@ -3102,6 +3103,7 @@ async function viewCabinet() {
           <td class="small">${m.last_activity ? fmtDateTime(m.last_activity) : '<span class="muted">—</span>'}</td>
           <td class="nowrap">
             <button class="small" data-act-user="${m.id}">Voir son activité</button>
+            ${m.id === me.id ? '<button class="small" id="my-password">🔑 Changer mon mot de passe</button>' : ''}
             ${admin && m.id !== me.id ? `<button class="small" data-reset="${m.id}" title="Créer un lien pour choisir un nouveau mot de passe">🔑 Mot de passe</button>
               <button class="small danger" data-remove="${m.id}">Retirer</button>` : ''}
           </td>
@@ -3164,6 +3166,7 @@ async function viewCabinet() {
       viewCabinet();
     } catch (err) { toast(err.message, 'error'); }
   }));
+  main().querySelector('#my-password')?.addEventListener('click', openPasswordModal);
   main().querySelectorAll('[data-reset]').forEach((b) => b.addEventListener('click', async () => {
     const m = members.find((x) => String(x.id) === b.dataset.reset);
     if (!confirm(`Créer un lien de réinitialisation du mot de passe pour ${m.name || m.email} ?\n\nTransmettez-le uniquement à cette personne : il permet d'entrer dans son compte.`)) return;
@@ -3216,6 +3219,36 @@ async function viewCabinet() {
     await api(`/cabinet/invitations/${encodeURIComponent(b.dataset.cancel)}`, { method: 'DELETE' });
     viewCabinet();
   }));
+}
+
+function openPasswordModal() {
+  const { el, close } = openModal('Changer mon mot de passe', `<form id="pw-form" style="padding:18px 20px">
+      <div class="field"><label for="pw-cur">Mot de passe actuel</label><input id="pw-cur" type="password" autocomplete="current-password" required></div>
+      <div class="field"><label for="pw-new">Nouveau mot de passe</label><input id="pw-new" type="password" minlength="8" autocomplete="new-password" required></div>
+      <div class="field"><label for="pw-new2">Confirmez le nouveau mot de passe</label><input id="pw-new2" type="password" minlength="8" autocomplete="new-password" required></div>
+      <p class="small muted" style="margin-top:-4px">8 caractères minimum. Vos autres appareils connectés (téléphone…) devront se reconnecter.</p>
+      <div id="pw-error" class="alert error hidden"></div>
+      <div class="row"><span class="spacer"></span><button type="button" data-close>Annuler</button><button class="primary">Enregistrer</button></div>
+    </form>`, { width: 480 });
+  el.querySelector('#pw-cur').focus();
+  el.querySelector('#pw-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = el.querySelector('#pw-error');
+    const password = el.querySelector('#pw-new').value;
+    if (password !== el.querySelector('#pw-new2').value) {
+      err.textContent = 'Les deux nouveaux mots de passe ne sont pas identiques.';
+      err.classList.remove('hidden');
+      return;
+    }
+    try {
+      await api('/auth/password', { method: 'POST', body: { current: el.querySelector('#pw-cur').value, password } });
+      close();
+      toast('Mot de passe modifié ✓');
+    } catch (ex) {
+      err.textContent = ex.message;
+      err.classList.remove('hidden');
+    }
+  });
 }
 
 // --- Invitation (lien reçu par le client ou un collaborateur) --------------------------------

@@ -213,6 +213,23 @@ authRouter.post('/auth/reset/:token', async (req, res) => {
   res.json({ user });
 });
 
+// Changer son mot de passe une fois connecté (mot de passe actuel demandé).
+authRouter.post('/auth/password', requireAuth, async (req, res) => {
+  const current = String(req.body?.current || '');
+  const password = String(req.body?.password || '');
+  if (password.length < 8) return res.status(400).json({ error: 'Nouveau mot de passe : 8 caractères minimum' });
+  const { rows } = await query('SELECT password_hash FROM users WHERE id = $1', [req.user.id]);
+  if (!rows[0] || !(await bcrypt.compare(current, rows[0].password_hash))) {
+    return res.status(400).json({ error: 'Mot de passe actuel incorrect' });
+  }
+  const hash = await bcrypt.hash(password, 10);
+  await query(`UPDATE users SET password_hash = $2, password_changed_at = date_trunc('second', now()) WHERE id = $1`, [req.user.id, hash]);
+  await query('UPDATE password_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [req.user.id]);
+  // Les autres appareils sont déconnectés ; celui-ci reçoit une nouvelle session.
+  setSession(res, req.user, req.device === 'mobile' ? { days: 180, device: 'mobile' } : undefined);
+  res.json({ ok: true });
+});
+
 function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
