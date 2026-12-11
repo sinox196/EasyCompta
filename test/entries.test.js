@@ -23,8 +23,49 @@ test('facture d\'achat : charge + TVA déductible + timbre / fournisseur', () =>
   assert.equal(a['626'].debit, 1000000);
   assert.equal(a['43666'].debit, 190000);
   assert.equal(a['6654'].debit, 1000);
-  assert.equal(a['401'].credit, 1191000);
+  // TTC ≥ 1 000 DT : retenue à la source de 1 % (43241), le fournisseur reçoit le reste.
+  assert.equal(a['43241'].credit, 11910);
+  assert.equal(a['401'].credit, 1179090);
   assert.equal(r.needsReview, false);
+  // Même libellé sur toutes les lignes.
+  assert.ok(e.lines.every((l) => l.label === e.label));
+});
+
+test('achat sous 1 000 DT TTC : pas de retenue', () => {
+  const inv = { ...baseInvoice, vat_breakdown: [{ rate: 19, base_ht: 500, vat: 95 }], total_ht: 500, total_vat: 95, total_ttc: 596 };
+  const a = byAccount(buildEntries(doc('facture_achat', inv), {}).entries[0].lines);
+  assert.equal(a['43241'], undefined);
+  assert.equal(a['401'].credit, 596000);
+});
+
+test('honoraires : retenue de 3 % quel que soit le montant (43231)', () => {
+  const inv = { ...baseInvoice, expense_category: 'honoraires', vat_breakdown: [{ rate: 19, base_ht: 200, vat: 38 }], total_ht: 200, total_vat: 38, total_ttc: 239 };
+  const e = buildEntries(doc('facture_achat', inv), {}).entries[0];
+  const a = byAccount(e.lines);
+  assert.equal(a['43231'].credit, 7170);
+  assert.equal(a['401'].credit, 231830);
+  assert.ok(isBalanced(e.lines));
+});
+
+test('avoir d\'achat et ticket de caisse : pas de retenue', () => {
+  assert.equal(byAccount(buildEntries(doc('avoir_achat'), {}).entries[0].lines)['43241'], undefined);
+  const t = buildEntries(doc('ticket_caisse', { ...baseInvoice, total_ttc: 1191 }), {}).entries[0];
+  assert.equal(byAccount(t.lines)['43241'], undefined);
+});
+
+test('facture en devise : convertie en dinars avec le taux du document', () => {
+  const inv = { ...baseInvoice, currency: 'EUR', vat_breakdown: [], total_ht: 100, total_vat: 0, stamp_duty: 0, total_ttc: 100, fx: { rate: 3.4, date: '2026-10-15', source: 'test' } };
+  const r = buildEntries(doc('facture_achat', inv), {});
+  const a = byAccount(r.entries[0].lines);
+  assert.equal(a['626'].debit, 340000);
+  assert.equal(a['401'].credit, 340000);
+  assert.ok(r.warnings.some((w) => w.includes('3.4')));
+});
+
+test('facture en devise sans taux : signalée', () => {
+  const r = buildEntries(doc('facture_achat', { ...baseInvoice, currency: 'USD' }), {});
+  assert.equal(r.needsReview, true);
+  assert.ok(r.warnings.some((w) => w.includes('taux de change introuvable')));
 });
 
 test('facture de vente : client / produit + TVA collectée + timbre', () => {
@@ -50,7 +91,8 @@ test('immobilisation : fournisseur d\'immobilisations 404', () => {
   const a = byAccount(r.entries[0].lines);
   assert.ok(a['2283']);
   assert.ok(a['43662']); // TVA sur immobilisations
-  assert.equal(a['404'].credit, 1191000);
+  assert.equal(a['404'].credit, 1179090);
+  assert.equal(a['43241'].credit, 11910);
 });
 
 test('ticket de caisse : journal caisse, crédit 541', () => {

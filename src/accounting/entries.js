@@ -7,6 +7,19 @@ import { EXPENSE_CATEGORIES, BANK_CATEGORIES, accountLabel, salesAccount, DOC_TY
 
 const MIN_CONFIDENCE = Number(process.env.AI_MIN_CONFIDENCE || 0.75);
 
+// Retenues à la source sur les achats (règles du cabinet, modifiables dans l'écriture) :
+// 1 % des factures d'achat ou de service dont le TTC atteint 1 000 DT, 3 % des honoraires
+// quel que soit le montant.
+export const WITHHOLDING = {
+  standard: { rate: 0.01, threshold: 1000000, account: '43241', label: 'Retenue à la source 1 % (achats ≥ 1 000 DT)' },
+  honoraires: { rate: 0.03, threshold: 0, account: '43231', label: 'Retenue à la source 3 % (honoraires)' },
+};
+
+const LOCAL_CURRENCIES = ['', 'TND', 'DT', 'DTN', 'TD'];
+export function isForeignCurrency(currency) {
+  return !LOCAL_CURRENCIES.includes(String(currency || '').trim().toUpperCase());
+}
+
 export function partnerKey(scope, name) {
   const norm = String(name || '')
     .toLowerCase()
@@ -27,6 +40,8 @@ function line(account, label, thirdParty, debit, credit, accountLabelOverride) {
   return {
     account,
     account_label: accountLabelOverride || accountLabel(account),
+    // Intitulé à donner au compte s'il faut le créer dans le plan de la société.
+    account_label_hint: accountLabelOverride || '',
     label: String(label || '').slice(0, 250),
     third_party: String(thirdParty || '').slice(0, 200),
     debit: Math.max(0, debit),
@@ -98,15 +113,30 @@ export function buildEntries(data, company, rules = new Map()) {
   return { entries: result.entries, warnings, needsReview, summary: result.summary };
 }
 
+// Taux de conversion d'une facture en devise (inv.fx = { currency, rate, date, source }).
+function fxRate(inv, flag) {
+  const currency = String(inv.currency || '').trim().toUpperCase();
+  if (!isForeignCurrency(currency)) return 1;
+  const rate = Number(inv.fx?.rate) || 0;
+  if (rate > 0) {
+    flag(`Facture en ${currency} convertie en dinars au taux de ${rate} (${inv.fx?.source || 'taux saisi'}${inv.fx?.date ? ` du ${inv.fx.date}` : ''}) : vérifiez le taux, il est modifiable.`);
+    return rate;
+  }
+  flag(`Facture en devise (${currency}) : taux de change introuvable, saisissez-le pour convertir en dinars.`);
+  return 1;
+}
+
 function invoiceAmounts(inv, flag) {
+  const rate = fxRate(inv, flag);
+  const tnd = (v) => toMillimes(Number(v || 0) * rate);
   const breakdown = Array.isArray(inv.vat_breakdown) ? inv.vat_breakdown : [];
-  let ht = sumMillimes(breakdown.map((b) => toMillimes(b.base_ht)));
-  let vat = sumMillimes(breakdown.map((b) => toMillimes(b.vat)));
-  if (ht === 0) ht = toMillimes(inv.total_ht);
-  if (vat === 0) vat = toMillimes(inv.total_vat);
-  const fodec = toMillimes(inv.fodec);
-  const stamp = toMillimes(inv.stamp_duty);
-  let ttc = toMillimes(inv.total_ttc);
+  let ht = sumMillimes(breakdown.map((b) => tnd(b.base_ht)));
+  let vat = sumMillimes(breakdown.map((b) => tnd(b.vat)));
+  if (ht === 0) ht = tnd(inv.total_ht);
+  if (vat === 0) vat = tnd(inv.total_vat);
+  const fodec = tnd(inv.fodec);
+  const stamp = tnd(inv.stamp_duty);
+  let ttc = tnd(inv.total_ttc);
   const computed = ht + fodec + vat + stamp;
 
   if (ttc === 0 && computed === 0) {
@@ -122,16 +152,11 @@ function invoiceAmounts(inv, flag) {
   // Écart d'arrondi entre le total imprimé et la somme des composants.
   const gap = ttc - (ht + fodec + vat + stamp);
   if (gap !== 0) {
-    const big = Math.abs(gap) > 1000;
+    const big = Math.abs(gap) > 1000 * Math.max(1, Math.ceil(rate));
     flag(`Écart de ${fromMillimes(gap)} DT entre le TTC et HT + TVA + taxes ; reporté sur le HT.`, big);
     ht += gap;
   }
-
-  const currency = String(inv.currency || 'TND').toUpperCase();
-  if (currency && !['TND', 'DT', 'DTN', ''].includes(currency)) {
-    flag(`Facture en devise (${currency}) : convertissez en dinars au taux du jour.`);
-  }
-  return { ht, vat, fodec, stamp, ttc };
+  return { ht, vat, fodec, stamp, ttc, rate };
 }
 
 function entryDate(inv, flag) {
@@ -163,25 +188,38 @@ function buildPurchase(data, rules, flag) {
   const piece = inv.number || '';
   const label = `${isCredit ? 'Avoir' : isCash ? 'Ticket' : 'Fact.'} ${supplier}${piece ? ` n° ${piece}` : ''}`.trim();
 
+  // Retenue à la source : retenue par la société sur le paiement du fournisseur,
+  // qui ne reçoit que TTC - retenue ; la retenue est due à l'État (déclaration mensuelle).
+  const rs = isCredit || data.doc_type === 'ticket_caisse' ? null : withholdingFor(inv, ttc, flag);
+  const rsAmount = rs?.amount || 0;
+
+  // Même libellé sur toutes les lignes de la facture.
   let lines = compact([
     // Le FODEC payé à l'achat n'est pas récupérable : il s'ajoute au coût.
-    line(chargeAccount, inv.description || label, supplier, ht + fodec, 0, chargeLabel),
+    line(chargeAccount, label, supplier, ht + fodec, 0, chargeLabel),
     // TVA sur immobilisations (43662) ou sur autres biens et services (43666).
-    line(isAsset ? '43662' : '43666', `TVA déductible - ${supplier}`, supplier, vat, 0),
-    line('6654', `Droit de timbre - ${supplier}`, supplier, stamp, 0),
-    line(counterAccount, label, supplier, 0, ttc),
+    line(isAsset ? '43662' : '43666', label, supplier, vat, 0),
+    line('6654', label, supplier, stamp, 0),
+    line(counterAccount, label, supplier, 0, ttc - rsAmount),
+    line(rs?.account || '43241', label, supplier, 0, rsAmount, rs?.label),
   ]);
   if (isCredit) lines = reverse(lines);
-
-  const withholding = toMillimes(inv.withholding_tax);
-  if (withholding > 0) {
-    flag(`Retenue à la source de ${fromMillimes(withholding)} DT mentionnée : à déduire lors du paiement et à déclarer.`, false);
-  }
 
   return {
     entries: [{ journal, date, piece_ref: piece, label, lines, partner: supplier, partner_scope: 'achat' }],
     summary: `${label} — ${fromMillimes(ttc)} DT TTC`,
   };
+}
+
+function withholdingFor(inv, ttc, flag) {
+  const rule = inv.expense_category === 'honoraires' ? WITHHOLDING.honoraires : WITHHOLDING.standard;
+  if (ttc <= 0 || ttc < rule.threshold) return null;
+  const computed = Math.round(ttc * rule.rate);
+  const printed = toMillimes(Number(inv.withholding_tax || 0) * (Number(inv.fx?.rate) || 1));
+  // Montant imprimé sur la facture s'il est plausible, sinon le taux du cabinet.
+  const amount = printed > 0 && printed < ttc ? printed : computed;
+  flag(`Retenue à la source de ${fromMillimes(amount)} DT (${Math.round(rule.rate * 100)} % du TTC) au compte ${rule.account} : le fournisseur sera payé ${fromMillimes(ttc - amount)} DT. Ligne modifiable.`, false);
+  return { amount, account: rule.account, label: rule.label };
 }
 
 function buildSale(data, company, rules, flag) {
@@ -195,12 +233,13 @@ function buildSale(data, company, rules, flag) {
   const piece = inv.number || '';
   const label = `${isCredit ? 'Avoir' : 'Fact.'} ${customer}${piece ? ` n° ${piece}` : ''}`.trim();
 
+  // Même libellé sur toutes les lignes de la facture.
   let lines = compact([
     line('411', label, customer, ttc, 0),
-    line(revenueAccount, inv.description || label, customer, 0, ht, learned?.account_label),
-    line('43671', `TVA collectée - ${customer}`, customer, 0, vat),
-    line('4468', `FODEC - ${customer}`, customer, 0, fodec),
-    line('43678', `Droit de timbre - ${customer}`, customer, 0, stamp),
+    line(revenueAccount, label, customer, 0, ht, learned?.account_label),
+    line('43671', label, customer, 0, vat),
+    line('4468', label, customer, 0, fodec),
+    line('43678', label, customer, 0, stamp),
   ]);
   if (isCredit) lines = reverse(lines);
 

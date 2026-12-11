@@ -1,6 +1,7 @@
 import { query, withTransaction } from './db.js';
 import { extractDocument, isRetryable, aiConfigured } from './ai/extract.js';
-import { buildEntries } from './accounting/entries.js';
+import { buildEntries, isForeignCurrency } from './accounting/entries.js';
+import { attachFx } from './accounting/fx.js';
 import { fromMillimes } from './accounting/money.js';
 import { runLettrage, syncImmobilisations, findDuplicate } from './accounting/automation.js';
 import { ensurePlan, mapEntriesToPlan } from './accounting/plan.js';
@@ -107,6 +108,7 @@ async function createSplitDocument(parent, part, index, total, pageCount) {
 }
 
 async function saveExtraction(doc, company, extracted, rules, splitNote) {
+  await attachFx(extracted, isForeignCurrency);
   const built = buildEntries(extracted, company, rules);
   const { entries, summary } = built;
   const warnings = splitNote ? [splitNote, ...built.warnings] : built.warnings;
@@ -143,6 +145,23 @@ async function saveExtraction(doc, company, extracted, rules, splitNote) {
       [doc.id, docStatus, extracted.doc_type, JSON.stringify(extracted), JSON.stringify(warnings), summary]
     );
   });
+}
+
+// Recalcule les écritures d'un document à partir de ce que l'IA a lu, sans la rappeler
+// (nouveau taux de change par exemple). Les écritures repassent « à vérifier ».
+export async function rebuildDocument(doc, extracted) {
+  const { rows } = await query('SELECT * FROM companies WHERE id = $1', [doc.company_id]);
+  await ensurePlan(doc.company_id);
+  const built = buildEntries(extracted, rows[0], await loadRules(doc.company_id));
+  await mapEntriesToPlan(doc.company_id, built.entries, { createAuxiliaries: extracted.doc_type !== 'releve_bancaire' });
+  await withTransaction(async (client) => {
+    await saveEntries(client, doc, built.entries, 'draft');
+    await client.query(
+      `UPDATE documents SET status = 'review', extracted = $2, warnings = $3, summary = $4, error = NULL WHERE id = $1`,
+      [doc.id, JSON.stringify(extracted), JSON.stringify(built.warnings), built.summary]
+    );
+  });
+  await afterChange(doc.company_id);
 }
 
 // Après chaque changement d'écritures : lettrage et immobilisations automatiques.

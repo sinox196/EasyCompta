@@ -7,6 +7,7 @@ import { partnerKey } from '../accounting/entries.js';
 import { computeDeclaration } from '../accounting/declaration.js';
 import { afterChange } from '../worker.js';
 import { loadPlan } from '../accounting/plan.js';
+import { isAuxiliary } from '../accounting/plan-resolve.js';
 import { openingFilter } from '../accounting/opening.js';
 import { ACCOUNTS, JOURNALS, DOC_TYPES, EXPENSE_CATEGORIES, BANK_CATEGORIES, accountLabel } from '../accounting/plan-comptable.js';
 
@@ -51,6 +52,39 @@ entriesRouter.get('/companies/:companyId/entries', loadCompany, async (req, res)
   res.json({ entries: await entriesWithLines(where, params), total_all: all[0].n });
 });
 
+// Plan comptable depuis l'écriture : un compte inconnu saisi avec son intitulé est
+// créé, et l'intitulé modifié d'un compte existant est enregistré dans le plan
+// (toutes les écritures de ce compte prennent le nouvel intitulé).
+async function syncAccounts(companyId, rawLines, plan) {
+  if (!Array.isArray(rawLines)) return { created: [], renamed: [] };
+  const created = [];
+  const renamed = [];
+  for (const l of rawLines) {
+    const code = String(l?.account || '').trim();
+    const label = String(l?.account_label || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (!/^\d{2,10}$/.test(code) || !label) continue;
+    const acc = plan.get(code);
+    if (!acc) {
+      if (!/^[1-7]\d{3,9}$/.test(code)) continue;
+      await query(
+        `INSERT INTO accounts (company_id, code, label, nature, sens, auxiliary) VALUES ($1, $2, $3, 'C', '', $4) ON CONFLICT DO NOTHING`,
+        [companyId, code, label, isAuxiliary(code)]
+      );
+      plan.set(code, { code, label, nature: 'C', sens: '', auxiliary: isAuxiliary(code) });
+      created.push(code);
+    } else if (acc.nature !== 'R' && acc.label !== label) {
+      await query('UPDATE accounts SET label = $3 WHERE company_id = $1 AND code = $2', [companyId, code, label]);
+      await query(
+        `UPDATE entry_lines l SET account_label = $3 FROM entries e WHERE e.id = l.entry_id AND e.company_id = $1 AND l.account = $2`,
+        [companyId, code, label]
+      );
+      acc.label = label;
+      renamed.push(code);
+    }
+  }
+  return { created, renamed };
+}
+
 function validateLines(rawLines, plan) {
   if (!Array.isArray(rawLines) || rawLines.length < 2) return { error: 'Une écriture a au moins 2 lignes' };
   const lines = [];
@@ -58,7 +92,7 @@ function validateLines(rawLines, plan) {
     const account = String(l.account || '').trim();
     if (!/^\d{2,10}$/.test(account)) return { error: `Compte invalide : "${account}"` };
     const acc = plan.get(account);
-    if (!acc) return { error: `Le compte ${account} n'existe pas dans le plan comptable : choisissez un compte proposé ou créez-le dans « Plan comptable ».` };
+    if (!acc) return { error: `Le compte ${account} n'existe pas dans le plan comptable : saisissez son intitulé sous le numéro pour le créer, ou choisissez un compte proposé.` };
     if (acc.nature === 'R') return { error: `Le compte ${account} (${acc.label}) est un compte de regroupement : choisissez un compte de détail (8 chiffres).` };
     l.account_label = acc.label;
     const debit = toMillimes(l.debit);
@@ -114,17 +148,21 @@ async function loadEntry(req, res, next) {
 }
 
 entriesRouter.put('/entries/:id', loadEntry, async (req, res) => {
-  const { lines, error } = validateLines(req.body?.lines, await loadPlan(req.entry.company_id));
-  if (error) return res.status(400).json({ error });
+  const plan = await loadPlan(req.entry.company_id);
+  const accounts = await syncAccounts(req.entry.company_id, req.body?.lines, plan);
+  const { lines, error } = validateLines(req.body?.lines, plan);
+  if (error) return res.status(400).json({ error, accounts });
   const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.entry_date || '') ? req.body.entry_date : null;
   const journal = JOURNALS[req.body?.journal] ? req.body.journal : req.entry.journal;
   const status = req.body?.validate ? 'validated' : req.entry.status;
+  const human = Boolean(req.body?.validate);
 
   await withTransaction(async (client) => {
     await client.query(
-      `UPDATE entries SET journal = $2, entry_date = COALESCE($3::date, entry_date), label = $4, piece_ref = $5, status = $6
+      `UPDATE entries SET journal = $2, entry_date = COALESCE($3::date, entry_date), label = $4, piece_ref = $5, status = $6,
+              validated_by = CASE WHEN $7 THEN $8::int ELSE validated_by END, validated_at = CASE WHEN $7 THEN now() ELSE validated_at END
         WHERE id = $1`,
-      [req.entry.id, journal, date, String(req.body?.label ?? req.entry.label).slice(0, 250), String(req.body?.piece_ref ?? req.entry.piece_ref).slice(0, 100), status]
+      [req.entry.id, journal, date, String(req.body?.label ?? req.entry.label).slice(0, 250), String(req.body?.piece_ref ?? req.entry.piece_ref).slice(0, 100), status, human, req.user.id]
     );
     // Une écriture modifiée doit être re-lettrée : on libère ses codes et ceux de ses partenaires.
     await client.query(
@@ -158,25 +196,28 @@ entriesRouter.put('/entries/:id', loadEntry, async (req, res) => {
   });
   await afterChange(req.entry.company_id);
   const [entry] = await entriesWithLines('e.id = $1', [req.entry.id]);
-  res.json({ entry });
+  res.json({ entry, accounts });
 });
 
 entriesRouter.post('/companies/:companyId/entries', loadCompany, async (req, res) => {
-  const { lines, error } = validateLines(req.body?.lines, await loadPlan(req.company.id));
-  if (error) return res.status(400).json({ error });
+  const plan = await loadPlan(req.company.id);
+  const accounts = await syncAccounts(req.company.id, req.body?.lines, plan);
+  const { lines, error } = validateLines(req.body?.lines, plan);
+  if (error) return res.status(400).json({ error, accounts });
   const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.entry_date || '') ? req.body.entry_date : new Date().toISOString().slice(0, 10);
   const journal = JOURNALS[req.body?.journal] ? req.body.journal : 'OD';
   const id = await withTransaction(async (client) => {
     const { rows } = await client.query(
-      `INSERT INTO entries (company_id, journal, entry_date, piece_ref, label, status, opening) VALUES ($1, $2, $3, $4, $5, 'validated', $6) RETURNING id`,
-      [req.company.id, journal, date, String(req.body?.piece_ref || '').slice(0, 100), String(req.body?.label || '').slice(0, 250), journal === 'AN' ? 'manual' : null]
+      `INSERT INTO entries (company_id, journal, entry_date, piece_ref, label, status, opening, validated_by, validated_at)
+       VALUES ($1, $2, $3, $4, $5, 'validated', $6, $7, now()) RETURNING id`,
+      [req.company.id, journal, date, String(req.body?.piece_ref || '').slice(0, 100), String(req.body?.label || '').slice(0, 250), journal === 'AN' ? 'manual' : null, req.user.id]
     );
     await writeLines(client, rows[0].id, lines);
     return rows[0].id;
   });
   await afterChange(req.company.id);
   const [entry] = await entriesWithLines('e.id = $1', [id]);
-  res.json({ entry });
+  res.json({ entry, accounts });
 });
 
 entriesRouter.delete('/entries/:id', loadEntry, async (req, res) => {
