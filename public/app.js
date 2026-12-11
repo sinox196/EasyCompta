@@ -672,13 +672,25 @@ async function viewDocument(id) {
   const data = await api(`/documents/${id}`);
   if (data.role === 'client') return viewClientDocument(data);
   const [{ document: doc, pages, entries }, plan] = [data, await loadPlan()];
+  const isBankDoc = doc.extracted?.doc_type === 'releve_bancaire';
+  const bankTable = isBankDoc && bankView === 'table' && entries.length > 0;
   const notes = (doc.warnings || []).filter((w) => w.startsWith('Note IA'));
-  const warnings = (doc.warnings || []).filter((w) => !w.startsWith('Note IA'));
+  // En vue tableau, le filtre « À classer » remplace l'avertissement sur les mouvements en 461.
+  const warnings = (doc.warnings || []).filter((w) => !w.startsWith('Note IA') && !(bankTable && /mis en compte d'attente 461/.test(w)));
   const preview = previewTools(pages) + pages
     .map((p) => (p.mime === 'application/pdf' || isSheetMime(p.mime)
       ? `<div class="page-wrap"><iframe src="/api/documents/${doc.id}/pages/${p.page_no}" title="Page ${p.page_no}"></iframe></div>${isSheetMime(p.mime) ? `<a class="btn small" href="/api/documents/${doc.id}/pages/${p.page_no}?download=1">⬇ Fichier d'origine</a>` : ''}`
       : `<div class="page-wrap"><a href="/api/documents/${doc.id}/pages/${p.page_no}" target="_blank"><img src="/api/documents/${doc.id}/pages/${p.page_no}" alt="Page ${p.page_no}" loading="lazy"></a></div>`))
     .join('');
+
+  const entriesBlock = `
+        <div class="row" style="margin-bottom:12px">
+          <h2 style="margin:0">${bankTable ? `Mouvements (${entries.length})` : `Écritures générées (${entries.length})`}</h2><span class="spacer"></span>
+          ${isBankDoc && entries.length ? `<button id="bank-view-toggle">${bankTable ? '☰ Vue détaillée (écritures)' : '▦ Vue tableau'}</button>` : ''}
+          ${!bankTable && entries.some((e) => e.status === 'draft') ? '<button class="primary" id="validate-all">✓ Tout valider</button>' : ''}
+        </div>
+        <div id="entries">${bankTable ? bankTableHtml(entries) : entries.map(entryEditor).join('')}</div>
+`;
 
   main().innerHTML = `
     <div class="page-head sticky-head">
@@ -703,11 +715,7 @@ async function viewDocument(id) {
           <h2>Ce que l'IA a lu</h2>
           ${extractedDetails(doc.extracted)}
         </div>` : ''}
-        <div class="row" style="margin-bottom:12px">
-          <h2 style="margin:0">Écritures générées (${entries.length})</h2><span class="spacer"></span>
-          ${entries.some((e) => e.status === 'draft') ? '<button class="primary" id="validate-all">✓ Tout valider</button>' : ''}
-        </div>
-        <div id="entries">${entries.map(entryEditor).join('')}</div>
+        ${bankTable ? '' : entriesBlock}
         <div class="card" style="margin-top:14px">
           <h3>Le document a été mal lu ?</h3>
           <div class="row">
@@ -724,9 +732,16 @@ async function viewDocument(id) {
           </div>
         </div>
       </div>
-    </div>`;
+    </div>
+    ${bankTable ? `<div class="bank-section">${entriesBlock}</div>` : ''}`;
 
   main().querySelectorAll('.entry-card').forEach(bindEntryEditor);
+  if (bankTable) bindBankTable(doc, entries, () => viewDocument(id));
+  main().querySelector('#bank-view-toggle')?.addEventListener('click', () => {
+    bankView = bankView === 'table' ? 'detail' : 'table';
+    store('ec_bank_view', bankView);
+    viewDocument(id);
+  });
   bindRotation(main().querySelector('.preview'), doc.id);
   main().querySelector('#fx-apply')?.addEventListener('click', async () => {
     const rate = main().querySelector('#fx-rate').value;
@@ -778,6 +793,188 @@ async function viewDocument(id) {
       if (r.document.status !== 'pending' && r.document.status !== 'processing') { clearInterval(pollTimer); viewDocument(id); refreshCompanyCounts(); }
     }, 3000);
   }
+}
+
+// --- Relevé bancaire : tableau des mouvements ------------------------------------
+// Un relevé de plusieurs pages donne des centaines d'écritures : au lieu de les valider
+// une par une, une ligne par mouvement avec son compte de contrepartie, des filtres,
+// la sélection multiple, un compte pour toute la sélection, « appliquer aux
+// mouvements semblables » et la validation en masse. Le compte choisi est retenu
+// pour les prochains relevés (par tiers ou par libellé).
+
+let bankView = store('ec_bank_view') || 'table';
+const bankState = { filter: 'all', search: '' };
+
+// Même signature que bankLabelKey côté serveur (src/accounting/entries.js).
+function bankSig(label) {
+  const words = String(label || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z؀-ۿ]+/g, ' ').split(' ').filter((w) => w.length > 1);
+  const sig = words.slice(0, 6).join(' ');
+  return words.length < 2 || sig.replace(/ /g, '').length < 7 ? '' : sig;
+}
+
+function bankRow(e) {
+  const bl = e.lines.find((l) => l.account.startsWith('532')) || {};
+  const cp = e.lines.find((l) => !l.account.startsWith('532')) || {};
+  const human = isHumanValidated(e);
+  const todo = cp.account?.startsWith('461');
+  return { e, bl, cp, human, todo, out: Number(bl.credit) || 0, in: Number(bl.debit) || 0, sig: bankSig(e.label), partner: (e.partner || '').toLowerCase() };
+}
+
+function bankTableHtml(entries) {
+  const rows = entries.map(bankRow);
+  const n = { all: rows.length, todo: rows.filter((r) => r.todo).length, open: rows.filter((r) => !r.human).length, done: rows.filter((r) => r.human).length };
+  const chip = (k, l) => `<button class="small ${bankState.filter === k ? 'primary' : ''}" data-bfilter="${k}">${l} <span class="count-chip">${n[k]}</span></button>`;
+  return `<div class="card bank-tools">
+      <div class="row">
+        ${chip('all', 'Tous')}${chip('todo', 'À classer (461)')}${chip('open', 'À valider')}${chip('done', 'Validés')}
+        <span class="spacer"></span>
+        <input type="search" id="bt-search" placeholder="Filtrer : libellé, tiers, compte, montant…" value="${esc(bankState.search)}" style="width:260px">
+      </div>
+      <div class="row bank-actions">
+        <label class="small" style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="bt-all"> Tout sélectionner</label>
+        <span class="small muted" id="bt-count">0 sélectionné</span>
+        <span class="spacer"></span>
+        <input class="mono" id="bt-bulk-acc" placeholder="Compte pour la sélection" style="width:190px" aria-label="Compte à mettre sur les mouvements sélectionnés">
+        <button id="bt-bulk-apply" disabled>Mettre ce compte</button>
+        <button class="primary" id="bt-validate-sel" disabled>✓ Valider la sélection</button>
+      </div>
+      <div class="row bank-actions">
+        <span class="small muted" id="bt-dirty"></span><span class="spacer"></span>
+        <button id="bt-save" class="hidden">💾 Enregistrer les modifications</button>
+        <button id="bt-validate-classified" ${n.open - rows.filter((r) => !r.human && r.todo).length ? '' : 'disabled'} title="Valide tous les mouvements qui ont un compte (hors 461 « à classer »)">✓ Valider tout sauf « à classer »</button>
+      </div>
+    </div>
+    <div class="card" style="padding:0"><div class="table-wrap"><table class="bank-table">
+      <thead><tr><th style="width:34px"></th><th>Date</th><th>Libellé</th><th class="num">Sortie</th><th class="num">Entrée</th><th style="min-width:220px">Compte de contrepartie</th><th></th></tr></thead>
+      <tbody>${rows.map((r) => `<tr data-id="${r.e.id}" class="${r.human ? 'human' : ''} ${r.todo ? 'todo' : ''}">
+        <td><input type="checkbox" class="bt-sel" aria-label="Sélectionner"></td>
+        <td class="nowrap">${fmtDate(r.e.entry_date)}</td>
+        <td>${esc(r.e.label)}${r.e.partner ? `<div class="small muted">${esc(r.e.partner)}</div>` : ''}<div class="bt-similar"></div></td>
+        <td class="num">${r.out ? money(r.out) : ''}</td>
+        <td class="num">${r.in ? money(r.in) : ''}</td>
+        <td><input class="mono bt-acc" name="account" value="${esc(r.cp.account || '')}" data-orig="${esc(r.cp.account || '')}" aria-label="Compte de contrepartie"><div class="small muted bt-acc-label">${esc(r.cp.account_label || '')}</div></td>
+        <td class="nowrap">${entryBadge(r.e)}</td>
+      </tr>`).join('')}</tbody>
+    </table></div></div>`;
+}
+
+function bindBankTable(doc, entries, reload) {
+  const box = main().querySelector('#entries');
+  const rows = new Map(entries.map((e) => [String(e.id), bankRow(e)]));
+  const trs = [...box.querySelectorAll('tbody tr')];
+  const accOf = (tr) => tr.querySelector('.bt-acc');
+  const visible = () => trs.filter((tr) => !tr.classList.contains('hidden'));
+  const selected = () => trs.filter((tr) => tr.querySelector('.bt-sel').checked);
+  const dirty = () => trs.filter((tr) => accOf(tr).value.trim() !== accOf(tr).dataset.orig);
+
+  const applyFilter = () => {
+    const q = bankState.search.toLowerCase().trim();
+    for (const tr of trs) {
+      const r = rows.get(tr.dataset.id);
+      let ok = bankState.filter === 'all' || (bankState.filter === 'todo' && tr.classList.contains('todo'))
+        || (bankState.filter === 'open' && !r.human) || (bankState.filter === 'done' && r.human);
+      if (ok && q) ok = [r.e.label, r.e.partner, accOf(tr).value, r.cp.account_label, money(r.out || r.in), String(r.out || r.in)].join(' ').toLowerCase().includes(q);
+      tr.classList.toggle('hidden', !ok);
+      if (!ok) tr.querySelector('.bt-sel').checked = false;
+    }
+    refresh();
+  };
+  const refresh = () => {
+    const sel = selected().length;
+    box.querySelector('#bt-count').textContent = `${sel} sélectionné${sel > 1 ? 's' : ''}`;
+    box.querySelector('#bt-validate-sel').disabled = !sel;
+    box.querySelector('#bt-bulk-apply').disabled = !sel || !box.querySelector('#bt-bulk-acc').value.trim();
+    const vis = visible();
+    const all = box.querySelector('#bt-all');
+    all.checked = vis.length > 0 && vis.every((tr) => tr.querySelector('.bt-sel').checked);
+    const d = dirty().length;
+    box.querySelector('#bt-dirty').textContent = d ? `${d} mouvement${d > 1 ? 's' : ''} modifié${d > 1 ? 's' : ''}, pas encore enregistré${d > 1 ? 's' : ''}` : '';
+    box.querySelector('#bt-save').classList.toggle('hidden', !d);
+    for (const tr of trs) tr.classList.toggle('dirty', accOf(tr).value.trim() !== accOf(tr).dataset.orig);
+  };
+  const setAccount = (tr, code) => {
+    accOf(tr).value = code;
+    tr.querySelector('.bt-acc-label').textContent = state.plan.accounts[code] || (code ? 'Compte inconnu du plan' : '');
+    tr.classList.toggle('todo', code.startsWith('461'));
+  };
+  // Mouvements semblables (même tiers ou même libellé sans les numéros) qui n'ont pas ce compte.
+  const similarTo = (tr) => {
+    const r = rows.get(tr.dataset.id);
+    const code = accOf(tr).value.trim();
+    return trs.filter((o) => o !== tr && accOf(o).value.trim() !== code && !rows.get(o.dataset.id).human && (() => {
+      const x = rows.get(o.dataset.id);
+      return (r.partner && x.partner === r.partner) || (r.sig && x.sig === r.sig);
+    })());
+  };
+  const showSimilar = (tr) => {
+    box.querySelectorAll('.bt-similar').forEach((d) => { d.innerHTML = ''; });
+    const code = accOf(tr).value.trim();
+    const sim = similarTo(tr);
+    if (!code || !sim.length || !state.plan.accounts[code]) return;
+    const slot = tr.querySelector('.bt-similar');
+    slot.innerHTML = `<button class="small bt-sim-btn">⇣ Mettre ${esc(code)} sur ${sim.length} mouvement${sim.length > 1 ? 's' : ''} semblable${sim.length > 1 ? 's' : ''}</button>`;
+    slot.querySelector('button').addEventListener('click', () => {
+      sim.forEach((o) => setAccount(o, code));
+      slot.innerHTML = '';
+      toast(`Compte ${code} mis sur ${sim.length} mouvement(s) semblable(s) — pensez à enregistrer ou valider`);
+      refresh();
+    });
+  };
+
+  box.querySelectorAll('[data-bfilter]').forEach((b) => b.addEventListener('click', () => {
+    bankState.filter = b.dataset.bfilter;
+    box.querySelectorAll('[data-bfilter]').forEach((x) => x.classList.toggle('primary', x === b));
+    applyFilter();
+  }));
+  box.querySelector('#bt-search').addEventListener('input', (ev) => { bankState.search = ev.target.value; applyFilter(); });
+  box.querySelector('#bt-all').addEventListener('change', (ev) => { visible().forEach((tr) => { tr.querySelector('.bt-sel').checked = ev.target.checked; }); refresh(); });
+  box.addEventListener('change', (ev) => {
+    if (ev.target.classList.contains('bt-sel')) refresh();
+    if (ev.target.classList.contains('bt-acc')) {
+      const tr = ev.target.closest('tr');
+      setAccount(tr, ev.target.value.trim());
+      showSimilar(tr);
+      refresh();
+    }
+  });
+  // Suggestions du plan comptable : branchées au premier passage dans le champ.
+  box.addEventListener('focusin', (ev) => {
+    if (ev.target.matches('.bt-acc, #bt-bulk-acc')) autocomplete(ev.target, { source: () => accountItems(true) });
+  });
+  box.querySelector('#bt-bulk-acc').addEventListener('input', refresh);
+  box.querySelector('#bt-bulk-apply').addEventListener('click', () => {
+    const code = box.querySelector('#bt-bulk-acc').value.trim();
+    if (!state.plan.accounts[code]) return toast(`Le compte ${code} n'existe pas dans le plan comptable`, 'error');
+    const sel = selected();
+    sel.forEach((tr) => setAccount(tr, code));
+    toast(`Compte ${code} mis sur ${sel.length} mouvement(s) — pensez à enregistrer ou valider`);
+    refresh();
+  });
+
+  const send = async (validateTrs) => {
+    const updates = dirty().map((tr) => ({ entry_id: Number(tr.dataset.id), account: accOf(tr).value.trim() }));
+    const unknown = updates.find((u) => !state.plan.accounts[u.account]);
+    if (unknown) return toast(`Le compte ${unknown.account} n'existe pas dans le plan comptable`, 'error');
+    const validate = validateTrs.map((tr) => Number(tr.dataset.id));
+    try {
+      const r = await api(`/documents/${doc.id}/bank-lines`, { method: 'POST', body: { updates, validate } });
+      toast([r.updated ? `${r.updated} compte(s) modifié(s)` : '', r.validated ? `${r.validated} mouvement(s) validé(s)` : ''].filter(Boolean).join(' · ') || 'Rien à enregistrer');
+      refreshCompanyCounts();
+      const y = window.scrollY;
+      await reload();
+      window.scrollTo(0, y);
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  box.querySelector('#bt-save').addEventListener('click', () => send([]));
+  box.querySelector('#bt-validate-sel').addEventListener('click', () => send(selected()));
+  box.querySelector('#bt-validate-classified').addEventListener('click', () => {
+    const list = trs.filter((tr) => !rows.get(tr.dataset.id).human && !accOf(tr).value.trim().startsWith('461'));
+    if (!list.length) return;
+    if (!confirm(`Valider ${list.length} mouvement(s) ? Les mouvements en 461 « à classer » restent à traiter.`)) return;
+    send(list);
+  });
+  applyFilter();
 }
 
 // Rotation de l'aperçu (photo prise de travers) : mémorisée pour ce document.

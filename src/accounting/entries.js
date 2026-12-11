@@ -30,6 +30,23 @@ export function partnerKey(scope, name) {
   return norm ? `${scope}:${norm}` : '';
 }
 
+// Signature d'un libellé bancaire (sans chiffres, dates ni références) : « PRLV STEG
+// 12345 » et « PRLV STEG 67890 » donnent la même. Sert à reconnaître les mouvements
+// semblables et à réutiliser le compte choisi la fois précédente. Trop vague (un seul
+// mot, comme « CHQ ») : pas de signature.
+export function bankLabelKey(label) {
+  const words = String(label || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z؀-ۿ]+/g, ' ')
+    .split(' ')
+    .filter((w) => w.length > 1);
+  const sig = words.slice(0, 6).join(' ');
+  if (words.length < 2 || sig.replace(/ /g, '').length < 7) return '';
+  return `banquelib:${sig}`;
+}
+
 function validDate(s) {
   if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
   const d = new Date(`${s}T00:00:00Z`);
@@ -270,6 +287,7 @@ function buildBank(data, rules, flag) {
     return r || 1;
   };
   const toTnd = (amount, rate) => (foreign ? toMillimes(fromMillimes(amount) * rate) : amount);
+  const unknown = [];
 
   if (txs.length === 0) flag('Aucun mouvement trouvé sur le relevé.');
 
@@ -288,9 +306,9 @@ function buildBank(data, rules, flag) {
     const net = toTnd(amountIn - amountOut, rateFor(date));
     const category = BANK_CATEGORIES[tx.category] || BANK_CATEGORIES.autre;
     const partner = tx.counterparty || '';
-    const learned = partner ? rules.get(partnerKey('banque', partner)) : null;
+    const learned = (partner ? rules.get(partnerKey('banque', partner)) : null) || rules.get(bankLabelKey(tx.label)) || null;
     const counterAccount = learned?.account || category.account;
-    if (!learned && counterAccount === '461') flag(`Ligne ${i + 1} « ${tx.label} » : nature inconnue, mise en compte d'attente 461.`);
+    if (!learned && counterAccount === '461') unknown.push(i + 1);
 
     const label = String(tx.label || category.label).slice(0, 200);
     const lines =
@@ -300,6 +318,11 @@ function buildBank(data, rules, flag) {
     entries.push({ journal: 'BQ', date, piece_ref: `${bankName} L${i + 1}`, label, lines, partner, partner_scope: 'banque' });
   });
 
+  if (unknown.length) {
+    flag(unknown.length === 1
+      ? `Ligne ${unknown[0]} : nature inconnue, mise en compte d'attente 461 (à classer).`
+      : `${unknown.length} mouvements de nature inconnue mis en compte d'attente 461 (à classer) : lignes ${unknown.slice(0, 15).join(', ')}${unknown.length > 15 ? '…' : ''}.`);
+  }
   const unit = foreign ? currency : 'DT';
   const opening = toMillimes(bank.opening_balance);
   const closing = toMillimes(bank.closing_balance);

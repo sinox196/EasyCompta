@@ -5,7 +5,8 @@ import { sheetMimeOf, isSheet, sheetToHtml } from '../ai/sheet.js';
 import { query, withTransaction } from '../db.js';
 import { requireAuth, loadCompany } from '../auth.js';
 import { kickWorker, afterChange, rebuildDocument, rebuildCompanyDocuments } from '../worker.js';
-import { isForeignCurrency } from '../accounting/entries.js';
+import { isForeignCurrency, partnerKey, bankLabelKey } from '../accounting/entries.js';
+import { loadPlan } from '../accounting/plan.js';
 import { ensurePlan } from '../accounting/plan.js';
 import { aiConfigured } from '../ai/extract.js';
 
@@ -296,6 +297,57 @@ documentsRouter.post('/documents/:id/rebuild', loadDocument, async (req, res) =>
 documentsRouter.post('/companies/:companyId/documents/rebuild', loadCompany, async (req, res) => {
   if (req.role === 'client') return res.status(403).json({ error: 'Réservé au cabinet comptable' });
   res.json({ rebuilt: await rebuildCompanyDocuments(req.company.id) });
+});
+
+// Relevé bancaire, mode tableau : changement en masse du compte de contrepartie des
+// mouvements et validation de plusieurs mouvements d'un coup. Le compte choisi est
+// retenu pour le tiers ou pour le libellé (prochains relevés classés tout seuls).
+documentsRouter.post('/documents/:id/bank-lines', loadDocument, async (req, res) => {
+  const updates = Array.isArray(req.body?.updates) ? req.body.updates.slice(0, 5000) : [];
+  const validateIds = Array.isArray(req.body?.validate) ? req.body.validate.map(Number).filter(Boolean).slice(0, 5000) : [];
+  const plan = await loadPlan(req.doc.company_id);
+  const { rows: entries } = await query('SELECT id, label, partner FROM entries WHERE document_id = $1', [req.doc.id]);
+  const byId = new Map(entries.map((e) => [e.id, e]));
+  for (const u of updates) {
+    const code = String(u?.account || '').trim();
+    const acc = plan.get(code);
+    if (!byId.has(Number(u?.entry_id))) return res.status(400).json({ error: 'Mouvement introuvable dans ce relevé' });
+    if (!acc) return res.status(400).json({ error: `Le compte ${code} n'existe pas dans le plan comptable` });
+    if (acc.nature === 'R') return res.status(400).json({ error: `Le compte ${code} est un compte de regroupement : choisissez un compte de détail` });
+  }
+  await withTransaction(async (client) => {
+    for (const u of updates) {
+      const e = byId.get(Number(u.entry_id));
+      const acc = plan.get(String(u.account).trim());
+      await client.query(
+        `UPDATE entry_lines SET lettrage = NULL WHERE lettrage IN
+           (SELECT lettrage FROM entry_lines WHERE entry_id = $1 AND lettrage IS NOT NULL)`,
+        [e.id]
+      );
+      await client.query(
+        `UPDATE entry_lines SET account = $2, account_label = $3 WHERE entry_id = $1 AND account NOT LIKE '532%'`,
+        [e.id, acc.code, acc.label]
+      );
+      const key = e.partner ? partnerKey('banque', e.partner) : bankLabelKey(e.label);
+      if (key) {
+        await client.query(
+          `INSERT INTO partner_rules (company_id, partner_key, account, account_label) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (company_id, partner_key) DO UPDATE SET account = EXCLUDED.account, account_label = EXCLUDED.account_label, updated_at = now()`,
+          [req.doc.company_id, key, acc.code, acc.label]
+        );
+      }
+    }
+    if (validateIds.length) {
+      await client.query(
+        `UPDATE entries SET status = 'validated', validated_by = $3, validated_at = now() WHERE document_id = $1 AND id = ANY($2::int[])`,
+        [req.doc.id, validateIds, req.user.id]
+      );
+    }
+    const { rows } = await client.query(`SELECT count(*)::int AS n FROM entries WHERE document_id = $1 AND status = 'draft'`, [req.doc.id]);
+    await client.query(`UPDATE documents SET status = $2 WHERE id = $1 AND status IN ('review', 'done')`, [req.doc.id, rows[0].n ? 'review' : 'done']);
+  });
+  await afterChange(req.doc.company_id);
+  res.json({ updated: updates.length, validated: validateIds.length });
 });
 
 documentsRouter.post('/documents/:id/validate', loadDocument, async (req, res) => {

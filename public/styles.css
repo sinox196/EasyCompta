@@ -677,3 +677,23 @@ body.embed .page-head.sticky-head { top: 0; margin: -16px -18px 16px; padding: 1
 .preview .page-wrap img { cursor: zoom-in; }
 @media (max-width: 600px) { .viewer-bar .hide-sm { display: none; } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* Relevé bancaire : tableau des mouvements */
+.bank-tools { margin-bottom: 12px; display: flex; flex-direction: column; gap: 10px; position: sticky; top: 86px; z-index: 5; }
+.bank-tools .row { gap: 8px; }
+.bank-actions { align-items: center; }
+.count-chip { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 999px; background: rgba(0, 0, 0, 0.08); font-size: 0.75rem; margin-left: 4px; }
+.primary .count-chip { background: rgba(255, 255, 255, 0.25); }
+.bank-table td { vertical-align: top; padding: 6px 8px; }
+.bank-table .bt-acc { min-height: 32px; padding: 3px 8px; width: 120px; }
+.bank-table .nowrap { white-space: nowrap; }
+.bank-table tr.todo > td { background: color-mix(in srgb, var(--warn-soft) 75%, transparent); }
+.bank-table tr.dirty .bt-acc { border-color: var(--accent, #14c2b0); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #14c2b0) 30%, transparent); }
+.bank-table tr.hidden { display: none; }
+.bt-similar:empty { display: none; }
+.bt-similar { margin-top: 4px; }
+@media (max-width: 900px) { .bank-tools { position: static; } #bt-search { width: 100% !important; } }
+.bank-section { margin-top: 18px; }
+.bank-tools input[type=checkbox], .bank-table input[type=checkbox] { width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; accent-color: var(--primary); }
+.bank-tools label { white-space: nowrap; }
+.bank-table td:first-child { text-align: center; }

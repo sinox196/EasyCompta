@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildEntries, isBalanced, partnerKey } from '../src/accounting/entries.js';
+import { buildEntries, isBalanced, partnerKey, bankLabelKey } from '../src/accounting/entries.js';
 
 const baseInvoice = {
   number: 'F1', date: '2026-10-15', due_date: '', supplier_name: 'Tunisie Telecom', supplier_tax_id: '',
@@ -168,4 +168,22 @@ test('relevé en devise sans taux : signalé', () => {
 test('relevé en dinars : compte 5321 inchangé', () => {
   const bank = { ...emptyBank, currency: 'TND', transactions: [{ date: '2026-10-01', label: 'X', amount_in: 10, amount_out: 0, category: 'autre', counterparty: '' }] };
   assert.ok(byAccount(buildEntries(doc('releve_bancaire', baseInvoice, bank), {}).entries[0].lines)['5321']);
+});
+
+test('relevé bancaire : compte appris par libellé (sans les numéros) et 461 regroupé', () => {
+  assert.equal(bankLabelKey('PRLV STEG FACT 1012'), bankLabelKey('Prlv Steg Fact 2044'));
+  assert.equal(bankLabelKey('FRAIS'), '');
+  const rules = new Map([[bankLabelKey('PRLV STEG FACT 1'), { account: '40110000', account_label: 'Fournisseurs' }]]);
+  const bank = {
+    ...emptyBank, bank_name: 'BIAT',
+    transactions: [
+      { date: '2026-11-02', label: 'PRLV STEG FACT 1012', amount_out: 120, amount_in: 0, category: '', counterparty: '' },
+      { date: '2026-11-03', label: 'RETRAIT DAB 55', amount_out: 50, amount_in: 0, category: '', counterparty: '' },
+      { date: '2026-11-04', label: 'RETRAIT DAB 56', amount_out: 70, amount_in: 0, category: '', counterparty: '' },
+    ],
+  };
+  const r = buildEntries(doc('releve_bancaire', baseInvoice, bank), {}, rules);
+  assert.ok(byAccount(r.entries[0].lines)['40110000']);
+  assert.ok(r.entries[1].lines.some((l) => l.account.startsWith('461')));
+  assert.equal(r.warnings.filter((w) => w.includes('461')).length, 1);
 });
