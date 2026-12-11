@@ -255,6 +255,19 @@ MIGRATIONS.push(`DO $mig$
    INSERT INTO app_flags (name) VALUES ('staff_to_cabinet');
  END $mig$`);
 
+// Mot de passe oublié : lien à usage unique (seule l'empreinte du jeton est stockée).
+// password_changed_at : les sessions ouvertes avant un changement de mot de passe sont refusées.
+MIGRATIONS.push(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ`);
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS password_resets (
+   token_hash TEXT PRIMARY KEY,
+   user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+   created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+   expires_at TIMESTAMPTZ NOT NULL,
+   used_at    TIMESTAMPTZ,
+   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ )`);
+MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS password_resets_user_idx ON password_resets(user_id, created_at)`);
+
 export async function migrate() {
   for (const sql of MIGRATIONS) {
     await pool.query(sql);
