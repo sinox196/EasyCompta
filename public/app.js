@@ -851,8 +851,6 @@ function bankTableHtml(entries) {
         <label class="small" style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="bt-all"> Tout sélectionner</label>
         <span class="small muted" id="bt-count">0 sélectionné</span>
         <span class="spacer"></span>
-        <input class="mono" id="bt-bulk-acc" placeholder="Compte pour la sélection" style="width:190px" aria-label="Compte à mettre sur les mouvements sélectionnés">
-        <button id="bt-bulk-apply" disabled>Mettre ce compte</button>
         <button class="primary" id="bt-validate-sel" disabled>✓ Valider la sélection</button>
       </div>
       <div class="row bank-actions">
@@ -914,7 +912,6 @@ function bindBankTable(doc, entries, reload) {
     const sel = selected().length;
     box.querySelector('#bt-count').textContent = `${sel} sélectionné${sel > 1 ? 's' : ''}`;
     box.querySelector('#bt-validate-sel').disabled = !sel;
-    box.querySelector('#bt-bulk-apply').disabled = !sel || !box.querySelector('#bt-bulk-acc').value.trim();
     const vis = visible();
     box.querySelector('#bt-all').checked = vis.length > 0 && vis.every((tr) => tr.querySelector('.bt-sel').checked);
     const d = dirty().length;
@@ -1010,18 +1007,7 @@ function bindBankTable(doc, entries, reload) {
   box.addEventListener('focusin', (ev) => {
     const t = ev.target;
     if (t.matches('.bt-acc')) autocomplete(t, { source: () => accountItems(true), onPick: () => t.closest('tr').querySelector('.acc-label')?.focus() });
-    if (t.matches('#bt-bulk-acc')) autocomplete(t, { source: () => accountItems(true) });
   });
-  box.querySelector('#bt-bulk-acc').addEventListener('input', refresh);
-  box.querySelector('#bt-bulk-apply').addEventListener('click', () => {
-    const code = box.querySelector('#bt-bulk-acc').value.trim();
-    if (!state.plan.accounts[code]) return toast(`Le compte ${code} n'existe pas dans le plan comptable : créez-le sur un mouvement (numéro + intitulé), puis appliquez-le aux autres`, 'error');
-    const sel = selected();
-    sel.forEach((tr) => setAccount(tr, code));
-    toast(`Compte ${code} mis sur ${sel.length} mouvement(s) — pensez à enregistrer ou valider`);
-    refresh();
-  });
-
   const send = async (validateTrs) => {
     const updates = [];
     for (const tr of dirty()) {
