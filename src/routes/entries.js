@@ -294,9 +294,15 @@ entriesRouter.get('/companies/:companyId/tva', loadCompany, async (req, res) => 
 
 // Déclaration mensuelle des impôts (aide au dépôt, montants indicatifs).
 entriesRouter.get('/companies/:companyId/declaration', loadCompany, async (req, res) => {
-  const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : new Date().toISOString().slice(0, 7);
+  res.json(await declarationData(req.company, req.query.month));
+});
+
+// Déclaration mensuelle (TVA, retenues, droit de timbre) d'un mois « AAAA-MM ».
+// Aussi utilisée par l'agent du chat.
+export async function declarationData(company, monthArg) {
+  const month = /^\d{4}-\d{2}$/.test(monthArg || '') ? monthArg : new Date().toISOString().slice(0, 7);
   const start = `${month}-01`;
-  const id = req.company.id;
+  const id = company.id;
   const m = (v) => toMillimes(v);
 
   const totals = `
@@ -358,19 +364,19 @@ entriesRouter.get('/companies/:companyId/declaration', loadCompany, async (req, 
   });
 
   const dt = (v) => fromMillimes(v);
-  res.json({
+  return {
     ...decl,
     tva: Object.fromEntries(Object.entries(decl.tva).map(([k, v]) => [k, dt(v)])),
     chiffreAffairesHt: dt(decl.chiffreAffairesHt),
     chiffreAffairesTtc: dt(decl.chiffreAffairesTtc),
     lines: decl.lines.map((l) => ({ ...l, base: l.base === null ? null : dt(l.base), amount: dt(l.amount) })),
     total: dt(decl.total),
-    company: { name: req.company.name, matricule_fiscal: req.company.matricule_fiscal },
+    company: { name: company.name, matricule_fiscal: company.matricule_fiscal },
     drafts: drafts[0].n,
     sales_documents: sales.length,
     withholding_detected: rsDocs.map((r) => ({ document_id: r.id, supplier: r.supplier, number: r.number, amount: r.amount })),
-  });
-});
+  };
+}
 
 function csvCell(v) {
   const s = String(v ?? '');

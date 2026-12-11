@@ -2588,12 +2588,13 @@ function formatAnswer(text) {
     .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
     .replace(/^\s*[-*•] (.*)$/gm, '<li>$1</li>')
     .replace(/(<li>.*<\/li>\n?)+/g, (m) => `<ul>${m}</ul>`)
+    .replace(/<\/ul>\n+/g, '</ul>')
     .replace(/\n/g, '<br>');
 }
 
 // Bulle flottante (bouton ✨ en bas à droite) : disponible sur toutes les pages du
 // cabinet, la conversation est gardée par dossier.
-const AI_SUGGESTIONS = ['Chhal 3andi fel banque taw ?', 'Chkoun mel clients ma 5allasnich ?', 'Chnowa akbar masrouf 3andi hal 3am ?', 'Est-ce que la société est bénéficiaire cette année ?', 'Chnowa lezem n3adi fel déclaration mta3 hal chhar ?'];
+const AI_SUGGESTIONS = ['Chhal 3andi fel banque taw ?', 'Chkoun mel clients ma 5allasnich ?', 'Valide-moi les frais bancaires', 'Chnowa akbar masrouf 3andi hal 3am ?', 'Chnowa lezem n3adi fel déclaration mta3 hal chhar ?'];
 let aiBusy = false;
 
 function aiAvailable() {
@@ -2639,7 +2640,7 @@ function renderAssistant() {
     <div class="chat-log" id="chat-log">
       ${history.length ? '' : `<div class="msg assistant">Bonjour 👋 Posez-moi une question sur la comptabilité de <b>${esc(c.name)}</b>, en français ou en tounsi.</div>
         <div class="chips">${AI_SUGGESTIONS.map((q, i) => `<button class="small" style="animation-delay:${i * 60}ms" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`}
-      ${history.map((m) => `<div class="msg ${m.role}">${m.role === 'user' ? esc(m.content) : formatAnswer(m.content)}</div>`).join('')}
+      ${history.map((m, i) => `<div class="msg ${m.role}">${m.role === 'user' ? esc(m.content) : formatAnswer(m.content)}</div>${m.actions?.length ? aiActionsHtml(m, i) : ''}`).join('')}
       ${aiBusy ? '<div class="msg assistant"><span class="typing"><i></i><i></i><i></i></span></div>' : ''}
     </div>
     <form id="chat-form">
@@ -2656,6 +2657,71 @@ function renderAssistant() {
     if (q) askAssistant(q);
   });
   panel.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => askAssistant(b.dataset.q)));
+  panel.querySelectorAll('.ai-action').forEach((card) => {
+    const m = history[Number(card.dataset.msg)];
+    const a = m?.actions?.find((x) => x.id === card.dataset.act);
+    if (!a) return;
+    card.querySelector('[data-href]')?.addEventListener('click', () => { location.hash = a.href; });
+    card.querySelector('[data-apply]')?.addEventListener('click', (e) => applyAiAction(a, e.currentTarget));
+    card.querySelector('[data-ignore]')?.addEventListener('click', () => { a.state = 'ignored'; renderAssistant(); });
+  });
+}
+
+// Propositions de l'agent du chat : rien n'est modifié avant le clic sur « Appliquer ».
+function aiActionsHtml(m, i) {
+  return m.actions.map((a) => {
+    if (a.type === 'lien') {
+      return `<div class="ai-action link" data-msg="${i}" data-act="${esc(a.id)}"><button class="small" data-href>${esc(a.resume)} →</button></div>`;
+    }
+    const n = a.count;
+    const detail = a.type === 'compte'
+      ? ` · compte <b>${esc(a.account)}</b> ${esc(a.account_label || '')}${a.new_account ? ' <span class="small">(nouveau compte)</span>' : ''}${a.validate ? ' · puis validation' : ''}`
+      : '';
+    return `<div class="ai-action ${a.state || ''}" data-msg="${i}" data-act="${esc(a.id)}">
+      <div class="ai-action-head">${a.type === 'valider' ? '✓' : '🔁'} <b>${esc(a.resume)}</b></div>
+      <div class="small muted">${n} écriture${n > 1 ? 's' : ''} · ${money(a.total)} DT${detail}</div>
+      <details class="small"><summary>Voir les écritures</summary><ul>
+        ${(a.items || []).map((it) => `<li>${fmtDate(it.date)} · ${esc(it.libelle)}${it.tiers ? ` · ${esc(it.tiers)}` : ''} · ${money(it.montant)}${it.compte ? ` · <span class="mono">${esc(it.compte)}</span>` : ''}</li>`).join('')}
+        ${n > (a.items || []).length ? `<li class="muted">… et ${n - a.items.length} autre${n - a.items.length > 1 ? 's' : ''}</li>` : ''}
+      </ul></details>
+      ${a.state === 'done' ? '<div class="small ai-action-done">✓ Appliqué</div>'
+        : a.state === 'ignored' ? '<div class="small muted">Ignoré</div>'
+          : '<div class="row ai-action-buttons"><button class="primary small" data-apply>Appliquer</button><button class="ghost small" data-ignore>Ignorer</button></div>'}
+    </div>`;
+  }).join('');
+}
+
+async function applyAiAction(a, btn) {
+  const c = company();
+  if (!c || a.state) return;
+  btn.disabled = true;
+  btn.textContent = '…';
+  try {
+    const r = await api(`/companies/${c.id}/assistant/apply`, { method: 'POST', body: { action: a } });
+    a.state = 'done';
+    await afterAccountsSync(r);
+    const parts = [];
+    if (r.updated) parts.push(`${r.updated} compte${r.updated > 1 ? 's' : ''} changé${r.updated > 1 ? 's' : ''}`);
+    if (r.validated) parts.push(`${r.validated} écriture${r.validated > 1 ? 's' : ''} validée${r.validated > 1 ? 's' : ''}`);
+    toast(`${parts.join(', ') || 'Fait'} ✓`);
+    const { companies } = await api('/companies').catch(() => ({}));
+    if (companies) { state.companies = companies; renderSidebar(); }
+    if (isAssistantOpen()) renderAssistant();
+    route();
+  } catch (err) {
+    toast(err.message, 'error');
+    btn.disabled = false;
+    btn.textContent = 'Appliquer';
+  }
+}
+
+// L'historique envoyé au serveur dit aussi ce que l'utilisateur a fait des propositions.
+function chatPayload(history) {
+  return history.map((m) => ({
+    role: m.role,
+    content: m.content + (m.actions || []).filter((a) => a.type !== 'lien')
+      .map((a) => `\n[Proposition « ${a.resume} » : ${a.state === 'done' ? 'appliquée par l\'utilisateur' : a.state === 'ignored' ? 'ignorée' : 'pas encore appliquée'}]`).join(''),
+  }));
 }
 
 async function askAssistant(q) {
@@ -2666,8 +2732,8 @@ async function askAssistant(q) {
   aiBusy = true;
   renderAssistant();
   try {
-    const { answer } = await api(`/companies/${c.id}/assistant`, { method: 'POST', body: { messages: history } });
-    history.push({ role: 'assistant', content: answer });
+    const { answer, actions } = await api(`/companies/${c.id}/assistant`, { method: 'POST', body: { messages: chatPayload(history) } });
+    history.push({ role: 'assistant', content: answer, actions: actions || [] });
   } catch (err) {
     history.push({ role: 'assistant', content: `⚠ ${err.message}` });
   }
@@ -3149,7 +3215,16 @@ async function viewAgent() {
       </table></div>
     </div>` : `<div class="card empty-state" style="text-align:center;padding:40px">
       <div style="font-size:42px">✅</div><h2>Rien à vérifier</h2>
-      <p class="muted">L'agent a tout traité dans ce dossier. Les nouveaux documents passeront ici seulement s'ils posent une question.</p></div>`}`;
+      <p class="muted">L'agent a tout traité dans ce dossier. Les nouveaux documents passeront ici seulement s'ils posent une question.</p></div>`}
+    <div id="agent-log"></div>`;
+
+  // Journal des actions appliquées depuis l'assistant (chat).
+  api(`/companies/${state.companyId}/assistant/actions`).then(({ actions }) => {
+    const el = main().querySelector('#agent-log');
+    if (seq !== routeSeq || !el || !actions.length) return;
+    el.innerHTML = `<details class="card" style="margin-top:16px"><summary><b>🗒️ Actions faites depuis l'assistant</b> <span class="small muted">(${actions.length} dernière${actions.length > 1 ? 's' : ''})</span></summary>
+      <ul class="agent-log">${actions.map((a) => `<li><span class="small muted">${fmtDateTime(a.created_at)} · ${esc(a.user_name || '')}</span><br>${esc(a.summary)}</li>`).join('')}</ul></details>`;
+  }).catch(() => {});
 
   main().querySelectorAll('[data-dossier]').forEach((b) => b.addEventListener('click', () => {
     state.companyId = Number(b.dataset.dossier);
