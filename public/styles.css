@@ -688,7 +688,6 @@ body.embed .page-head.sticky-head { top: 0; margin: -16px -18px 16px; padding: 1
 .bank-table .bt-acc { min-height: 32px; padding: 3px 8px; width: 120px; }
 .bank-table .nowrap { white-space: nowrap; }
 .bank-table tr.todo > td { background: color-mix(in srgb, var(--warn-soft) 75%, transparent); }
-.bank-table tr.dirty .bt-acc { border-color: var(--accent, #14c2b0); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #14c2b0) 30%, transparent); }
 .bank-table tr.hidden { display: none; }
 .bt-similar:empty { display: none; }
 .bt-similar { margin-top: 4px; }
@@ -697,3 +696,9 @@ body.embed .page-head.sticky-head { top: 0; margin: -16px -18px 16px; padding: 1
 .bank-tools input[type=checkbox], .bank-table input[type=checkbox] { width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; accent-color: var(--primary); }
 .bank-tools label { white-space: nowrap; }
 .bank-table td:first-child { text-align: center; }
+.bank-table input.bt-label { min-height: 32px; padding: 3px 8px; width: 100%; min-width: 220px; }
+.bank-table input.bt-out, .bank-table input.bt-in { min-height: 32px; padding: 3px 8px; width: 110px; text-align: right; }
+.bank-table input.bt-label:not(:focus):not(.changed), .bank-table input.bt-out:not(:focus):not(.changed), .bank-table input.bt-in:not(:focus):not(.changed) { border-color: transparent; background: transparent; }
+.bank-table input.bt-label:hover, .bank-table input.bt-out:hover, .bank-table input.bt-in:hover { border-color: var(--border); }
+.bank-table input.changed { border-color: var(--primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 25%, transparent); }
+.bank-table input:disabled { opacity: 0.7; }

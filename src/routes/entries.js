@@ -55,7 +55,7 @@ entriesRouter.get('/companies/:companyId/entries', loadCompany, async (req, res)
 // Plan comptable depuis l'écriture : un compte inconnu saisi avec son intitulé est
 // créé, et l'intitulé modifié d'un compte existant est enregistré dans le plan
 // (toutes les écritures de ce compte prennent le nouvel intitulé).
-async function syncAccounts(companyId, rawLines, plan) {
+export async function syncAccounts(companyId, rawLines, plan) {
   if (!Array.isArray(rawLines)) return { created: [], renamed: [] };
   const created = [];
   const renamed = [];
