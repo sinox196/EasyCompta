@@ -7,6 +7,8 @@ import { requireAuth, loadCompany } from '../auth.js';
 import { kickWorker, afterChange, rebuildDocument, rebuildCompanyDocuments } from '../worker.js';
 import { isForeignCurrency, partnerKey, bankLabelKey } from '../accounting/entries.js';
 import { loadPlan } from '../accounting/plan.js';
+import { syncAccounts } from './entries.js';
+import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { ensurePlan } from '../accounting/plan.js';
 import { aiConfigured } from '../ai/extract.js';
 
@@ -302,23 +304,57 @@ documentsRouter.post('/companies/:companyId/documents/rebuild', loadCompany, asy
 // Relevé bancaire, mode tableau : changement en masse du compte de contrepartie des
 // mouvements et validation de plusieurs mouvements d'un coup. Le compte choisi est
 // retenu pour le tiers ou pour le libellé (prochains relevés classés tout seuls).
+// Tableau des mouvements d'un relevé : compte de contrepartie (créé ou renommé dans
+// le plan si besoin), libellé et montant de chaque mouvement modifiés en une fois,
+// puis validation. Le compte choisi est retenu (tiers ou libellé) pour les prochains relevés.
+const AMOUNT_RE = /^\d[\d\s]*([.,]\d{1,3})?$/;
 documentsRouter.post('/documents/:id/bank-lines', loadDocument, async (req, res) => {
   const updates = Array.isArray(req.body?.updates) ? req.body.updates.slice(0, 5000) : [];
   const validateIds = Array.isArray(req.body?.validate) ? req.body.validate.map(Number).filter(Boolean).slice(0, 5000) : [];
   const plan = await loadPlan(req.doc.company_id);
   const { rows: entries } = await query('SELECT id, label, partner FROM entries WHERE document_id = $1', [req.doc.id]);
-  const byId = new Map(entries.map((e) => [e.id, e]));
+  const { rows: lines } = await query(
+    'SELECT l.id, l.entry_id, l.account FROM entry_lines l JOIN entries e ON e.id = l.entry_id WHERE e.document_id = $1',
+    [req.doc.id]
+  );
+  const byId = new Map(entries.map((e) => [e.id, { ...e, lines: [] }]));
+  for (const l of lines) byId.get(l.entry_id)?.lines.push(l);
+
+  // Comptes nouveaux ou renommés : un intitulé par compte (le dernier saisi).
+  const accLabels = new Map();
   for (const u of updates) {
     const code = String(u?.account || '').trim();
-    const acc = plan.get(code);
-    if (!byId.has(Number(u?.entry_id))) return res.status(400).json({ error: 'Mouvement introuvable dans ce relevé' });
-    if (!acc) return res.status(400).json({ error: `Le compte ${code} n'existe pas dans le plan comptable` });
-    if (acc.nature === 'R') return res.status(400).json({ error: `Le compte ${code} est un compte de regroupement : choisissez un compte de détail` });
+    if (code && String(u?.account_label || '').trim()) accLabels.set(code, u.account_label);
   }
+  const accounts = await syncAccounts(req.doc.company_id, [...accLabels].map(([account, account_label]) => ({ account, account_label })), plan);
+
+  const plans = [];
+  for (const u of updates) {
+    const e = byId.get(Number(u?.entry_id));
+    if (!e) return res.status(400).json({ error: 'Mouvement introuvable dans ce relevé' });
+    const code = String(u?.account || '').trim();
+    const acc = plan.get(code);
+    if (!acc) return res.status(400).json({ error: `Le compte ${code || '(vide)'} n'existe pas dans le plan comptable : saisissez son intitulé pour le créer` });
+    if (acc.nature === 'R') return res.status(400).json({ error: `Le compte ${code} est un compte de regroupement : choisissez un compte de détail` });
+    const step = { e, acc };
+    if (u.label !== undefined) {
+      step.label = String(u.label).replace(/\s+/g, ' ').trim().slice(0, 250);
+      if (!step.label) return res.status(400).json({ error: 'Le libellé d\'un mouvement ne peut pas être vide' });
+    }
+    if (u.amount_in !== undefined || u.amount_out !== undefined) {
+      const raw = [String(u.amount_in ?? '').trim(), String(u.amount_out ?? '').trim()];
+      if (raw.some((v) => v && !AMOUNT_RE.test(v))) return res.status(400).json({ error: `Montant invalide pour « ${e.label} »` });
+      const [inM, outM] = raw.map(toMillimes);
+      if ((inM > 0) === (outM > 0)) return res.status(400).json({ error: `« ${e.label} » : saisissez soit une sortie, soit une entrée` });
+      if (e.lines.length !== 2) return res.status(400).json({ error: `« ${e.label} » a plusieurs lignes : modifiez son montant dans la vue détaillée` });
+      step.inM = inM;
+      step.outM = outM;
+    }
+    plans.push(step);
+  }
+
   await withTransaction(async (client) => {
-    for (const u of updates) {
-      const e = byId.get(Number(u.entry_id));
-      const acc = plan.get(String(u.account).trim());
+    for (const { e, acc, label, inM, outM } of plans) {
       await client.query(
         `UPDATE entry_lines SET lettrage = NULL WHERE lettrage IN
            (SELECT lettrage FROM entry_lines WHERE entry_id = $1 AND lettrage IS NOT NULL)`,
@@ -328,6 +364,20 @@ documentsRouter.post('/documents/:id/bank-lines', loadDocument, async (req, res)
         `UPDATE entry_lines SET account = $2, account_label = $3 WHERE entry_id = $1 AND account NOT LIKE '532%'`,
         [e.id, acc.code, acc.label]
       );
+      if (label !== undefined) {
+        await client.query('UPDATE entries SET label = $2 WHERE id = $1', [e.id, label]);
+        await client.query('UPDATE entry_lines SET label = $2 WHERE entry_id = $1', [e.id, label]);
+      }
+      if (inM !== undefined) {
+        // Ligne banque (532) : débit = entrée, crédit = sortie ; contrepartie à l'inverse.
+        await client.query(
+          `UPDATE entry_lines SET debit = CASE WHEN account LIKE '532%' THEN $2::numeric ELSE $3::numeric END,
+                                  credit = CASE WHEN account LIKE '532%' THEN $3::numeric ELSE $2::numeric END
+           WHERE entry_id = $1`,
+          [e.id, fromMillimes(inM), fromMillimes(outM)]
+        );
+      }
+      // Apprentissage sur le libellé lu sur le relevé (celui des prochains relevés).
       const key = e.partner ? partnerKey('banque', e.partner) : bankLabelKey(e.label);
       if (key) {
         await client.query(
@@ -347,7 +397,7 @@ documentsRouter.post('/documents/:id/bank-lines', loadDocument, async (req, res)
     await client.query(`UPDATE documents SET status = $2 WHERE id = $1 AND status IN ('review', 'done')`, [req.doc.id, rows[0].n ? 'review' : 'done']);
   });
   await afterChange(req.doc.company_id);
-  res.json({ updated: updates.length, validated: validateIds.length });
+  res.json({ updated: plans.length, validated: validateIds.length, accounts });
 });
 
 documentsRouter.post('/documents/:id/validate', loadDocument, async (req, res) => {
