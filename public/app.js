@@ -1,7 +1,7 @@
 import { api, esc, money, fmtDate, fmtDateTime, badge, toast, compressImage, uploadWithProgress, DOC_TYPE_LABELS, STATUS_LABELS as STATUS_TEXT, logo, countUp, downloadCSV, autocomplete } from './common.js';
 
 const root = document.getElementById('root');
-const state = { user: null, companies: [], companyId: null, plan: null };
+const state = { user: null, companies: [], companyId: null, plan: null, year: new Date().getFullYear() };
 // Mode intégré : l'application affichée dans le panneau « à côté » d'un autre
 // dossier (?embed=1&company=ID). Pas de barre latérale, le dossier est imposé.
 const embedParams = new URLSearchParams(location.search);
@@ -33,6 +33,7 @@ async function boot() {
 async function loadCompanies() {
   const { companies } = await api('/companies');
   state.companies = companies;
+  state.year = Number(store('ec_year')) || state.year;
   const saved = state.embed ? Number(embedParams.get('company')) : Number(store('ec_company'));
   state.companyId = companies.find((c) => c.id === saved)?.id || (state.embed ? null : companies[0]?.id) || null;
 }
@@ -181,7 +182,8 @@ function renderShell() {
       <a href="#/dashboard" aria-label="Tableau de bord">${logo('', true)}</a>
       <div>
         <label for="company-search">${state.user.kind === 'client' ? 'Ma société' : 'Dossier client'}</label>
-        <div class="company-current" id="company-current"></div>
+        <div class="company-head"><div class="company-current" id="company-current"></div>
+          <select id="year-select" class="year-select" aria-label="Exercice comptable" title="Exercice comptable"></select></div>
         <input type="search" id="company-search" class="company-search" placeholder="🔍 Rechercher un client…" aria-label="Rechercher un dossier client">
       </div>
       <nav class="nav" id="nav"></nav>
@@ -229,7 +231,24 @@ function renderShell() {
       onPick: (it) => { root.querySelector('#sidebar')?.classList.remove('open'); openPeek({ companyId: it.id }); },
     },
   });
+  root.querySelector('#year-select').addEventListener('change', (e) => setYear(Number(e.target.value)));
   renderSidebar();
+}
+
+// Exercice comptable choisi dans la barre latérale : toutes les pages le suivent.
+function yearOptions() {
+  const now = new Date().getFullYear();
+  const ys = new Set([now + 1, now, now - 1, now - 2, now - 3, now - 4, now - 5, state.year]);
+  return [...ys].sort((a, b) => b - a);
+}
+function setYear(y, rerender = true) {
+  if (!y || y === state.year) return;
+  state.year = y;
+  store('ec_year', String(y));
+  // Journal, balance, grand livre : la période devient l'exercice choisi.
+  Object.assign(period, { preset: 'year', from: `${y}-01-01`, to: `${y}-12-31` });
+  renderSidebar();
+  if (rerender) route();
 }
 
 function switchCompany(id) {
@@ -250,6 +269,11 @@ function renderSidebar() {
   updateAiFab();
   syncPeek();
   const c = company();
+  const ys = root.querySelector('#year-select');
+  if (ys) {
+    ys.innerHTML = yearOptions().map((y) => `<option value="${y}" ${y === state.year ? 'selected' : ''}>${y}</option>`).join('');
+    ys.classList.toggle('hidden', !c);
+  }
   cur.innerHTML = c
     ? `<div class="client-avatar sm" aria-hidden="true">${esc(c.name.trim().slice(0, 2).toUpperCase())}</div><div class="cc-text"><b>${esc(c.name)}</b>${c.matricule_fiscal ? `<span>${esc(c.matricule_fiscal)}</span>` : ''}</div>`
     : '<span class="small">Aucun dossier</span>';
@@ -331,9 +355,9 @@ async function refreshCompanyCounts() {
 async function viewDashboard(seq = routeSeq) {
   if (isClient()) return viewClientHome(seq);
   const c = company();
-  const year = new Date().getFullYear();
+  const year = state.year;
   const [stats, { documents, ai_ready }, evo, { checks }] = await Promise.all([
-    api(`/companies/${c.id}/stats`),
+    api(`/companies/${c.id}/stats?year=${year}`),
     api(`/companies/${c.id}/documents?limit=8`),
     api(`/companies/${c.id}/evolution?year=${year}`),
     api(`/companies/${c.id}/controles?year=${year}`),
@@ -343,7 +367,7 @@ async function viewDashboard(seq = routeSeq) {
   const inQueue = (d.pending || 0) + (d.processing || 0);
   if (seq !== routeSeq) return; // l'utilisateur a changé de page entre-temps
   main().innerHTML = `
-    <div class="page-head"><h1>${esc(c.name)}</h1><span class="muted">Exercice ${new Date().getFullYear()}</span></div>
+    <div class="page-head"><h1>${esc(c.name)}</h1><span class="muted">Exercice ${year}</span></div>
     ${ai_ready ? '' : '<div class="alert warn">L\'IA n\'est pas encore configurée sur le serveur (variable <b>GEMINI_API_KEY</b> ou <b>ANTHROPIC_API_KEY</b>). Les documents restent en attente.</div>'}
     <div class="kpis">
       <div class="card kpi hero"><div class="label">Chiffre d'affaires ${year}</div><div class="value" data-count="${Number(stats.totals.produits)}" data-decimals="3">${money(stats.totals.produits)}</div></div>
@@ -1075,7 +1099,7 @@ function presetRange(preset) {
   const m = now.getMonth();
   const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   switch (preset) {
-    case 'year': return [`${y}-01-01`, `${y}-12-31`];
+    case 'year': return [`${state.year}-01-01`, `${state.year}-12-31`];
     case 'last-year': return [`${y - 1}-01-01`, `${y - 1}-12-31`];
     case 'month': return [iso(new Date(y, m, 1)), iso(new Date(y, m + 1, 0))];
     case 'last-month': return [iso(new Date(y, m - 1, 1)), iso(new Date(y, m, 0))];
@@ -1088,7 +1112,7 @@ const periodSlug = () => (period.from || period.to ? `${period.from || 'debut'}-
 
 function periodForm(withJournal) {
   return `<div class="row">
-    <div><label for="p-preset">Période</label><select id="p-preset">${PRESETS.map(([k, l]) => `<option value="${k}" ${period.preset === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div><label for="p-preset">Période</label><select id="p-preset">${PRESETS.map(([k, l]) => `<option value="${k}" ${period.preset === k ? 'selected' : ''}>${k === 'year' ? `Exercice ${state.year}` : l}</option>`).join('')}</select></div>
     <div><label for="p-from">Du</label><input type="date" id="p-from" value="${period.from}"></div>
     <div><label for="p-to">Au</label><input type="date" id="p-to" value="${period.to}"></div>
     ${withJournal ? `<div><label for="p-journal">Journal</label><select id="p-journal"><option value="">Tous</option>${Object.entries(state.plan.journals).map(([k, l]) => `<option value="${k}" ${period.journal === k ? 'selected' : ''}>${k} — ${esc(l)}</option>`).join('')}</select></div>` : ''}
@@ -1407,10 +1431,9 @@ async function viewLedger(account = '') {
 
 // --- TVA -----------------------------------------------------------------------
 
-let tvaYear = new Date().getFullYear();
 async function viewTva() {
   const c = company();
-  const { months } = await api(`/companies/${c.id}/tva?year=${tvaYear}`);
+  const { months } = await api(`/companies/${c.id}/tva?year=${state.year}`);
   const monthName = (m) => new Date(`${m}-01T00:00:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
   let credit = 0;
   const rows = months.map((m) => {
@@ -1422,16 +1445,16 @@ async function viewTva() {
   main().innerHTML = `
     <div class="page-head"><h1>TVA mensuelle</h1>
       <button id="tva-export" style="order:3">⬇ Exporter (Excel)</button>
-      <select id="tva-year" style="width:auto">${[0, 1, 2, 3].map((i) => new Date().getFullYear() - i).map((y) => `<option ${y === tvaYear ? 'selected' : ''}>${y}</option>`).join('')}</select></div>
+      <select id="tva-year" style="width:auto">${yearOptions().map((y) => `<option ${y === state.year ? 'selected' : ''}>${y}</option>`).join('')}</select></div>
     <div class="alert info">En Tunisie, la TVA se déclare chaque mois (avant le 28 du mois suivant pour les sociétés). <b>TVA à payer</b> = TVA collectée sur vos ventes − TVA déductible sur vos achats. Si le résultat est négatif, c'est un crédit de TVA reporté sur le mois suivant. Montants indicatifs, à faire valider avant déclaration.</div>
     <div class="card"><div class="table-wrap"><table>
       <thead><tr><th>Mois</th><th class="num">CA HT</th><th class="num">TVA collectée</th><th class="num">TVA déductible</th><th class="num">TVA à payer</th><th class="num">Crédit reporté</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="6" class="muted">Aucune donnée pour cette année.</td></tr>'}</tbody>
     </table></div></div>`;
-  main().querySelector('#tva-year').addEventListener('change', (e) => { tvaYear = Number(e.target.value); viewTva(); });
+  main().querySelector('#tva-year').addEventListener('change', (e) => { setYear(Number(e.target.value)); viewTva(); });
   main().querySelector('#tva-export').addEventListener('click', () => {
     let cr = 0;
-    downloadCSV(`tva-${c.name}-${tvaYear}`, ['Mois', 'CA HT', 'TVA collectée', 'TVA déductible', 'TVA à payer', 'Crédit reporté'], months.map((m) => {
+    downloadCSV(`tva-${c.name}-${state.year}`, ['Mois', 'CA HT', 'TVA collectée', 'TVA déductible', 'TVA à payer', 'Crédit reporté'], months.map((m) => {
       const net = Number(m.collectee) - Number(m.deductible) - cr;
       cr = net < 0 ? -net : 0;
       return [m.month, Number(m.chiffre_affaires), Number(m.collectee), Number(m.deductible), net > 0 ? net : 0, cr];
@@ -1451,6 +1474,11 @@ let declMonth = previousMonth();
 
 async function viewDeclaration() {
   const c = company();
+  if (declMonth.slice(0, 4) !== String(state.year)) {
+    // Mois déclaré : dans l'exercice choisi (le dernier mois écoulé, ou décembre d'une année passée).
+    const pm = previousMonth();
+    declMonth = pm.startsWith(String(state.year)) ? pm : `${state.year}-${state.year < new Date().getFullYear() ? '12' : '01'}`;
+  }
   const d = await api(`/companies/${c.id}/declaration?month=${declMonth}`);
   const monthLabel = new Date(`${d.month}-01T00:00:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
   const late = new Date(`${d.deadline}T23:59:59`) < new Date();
@@ -1503,7 +1531,7 @@ async function viewDeclaration() {
 
       <p class="small muted" style="margin-top:16px">Ces montants sont indicatifs et calculés automatiquement à partir des écritures. Les charges sur salaires (retenues sur salaires, TFP, FOPROLOS) ne sont pas encore calculées. Faites vérifier la déclaration avant de la déposer.</p>
     </div>`;
-  main().querySelector('#decl-month').addEventListener('change', (e) => { if (e.target.value) { declMonth = e.target.value; viewDeclaration(); } });
+  main().querySelector('#decl-month').addEventListener('change', (e) => { if (e.target.value) { declMonth = e.target.value; if (Number(declMonth.slice(0, 4)) !== state.year) setYear(Number(declMonth.slice(0, 4))); else viewDeclaration(); } });
   main().querySelector('#decl-export').addEventListener('click', () => {
     downloadCSV(`declaration-${c.name}-${d.month}`, ['Rubrique', 'Base', 'Montant'], [
       ['Chiffre d\'affaires HT', '', Number(d.chiffreAffairesHt)],
@@ -1593,25 +1621,24 @@ function viewHelp() {
 
 // --- Ouverture d'exercice (à-nouveaux) ------------------------------------------------
 
-let anYear = new Date().getFullYear();
 async function viewOuverture() {
   await loadPlan();
   const c = company();
-  const d = await api(`/companies/${c.id}/openings?year=${anYear}`);
+  const d = await api(`/companies/${c.id}/openings?year=${state.year}`);
   const total = (k) => d.lines.reduce((s, l) => s + Number(l[k] || 0), 0);
-  const years = [1, 0, -1, -2, -3, -4].map((i) => new Date().getFullYear() + i);
+  const years = yearOptions();
   const status = d.kind === 'manual'
-    ? `<div class="alert info"><b>Balance d'ouverture saisie</b> par le cabinet pour ${anYear} (${d.lines.length} comptes). Elle n'est jamais modifiée automatiquement.
+    ? `<div class="alert info"><b>Balance d'ouverture saisie</b> par le cabinet pour ${state.year} (${d.lines.length} comptes). Elle n'est jamais modifiée automatiquement.
         <div class="row" style="margin-top:8px"><button class="small danger" id="an-delete">Supprimer et revenir au calcul automatique</button></div></div>`
     : d.kind === 'auto'
-      ? `<div class="alert info"><b>À-nouveaux calculés automatiquement</b> : soldes au 31/12/${anYear - 1} des comptes de bilan, et résultat ${anYear - 1} repris en 13. Ils se mettent à jour tout seuls quand une écriture de ${anYear - 1} ou d'avant change.</div>`
+      ? `<div class="alert info"><b>À-nouveaux calculés automatiquement</b> : soldes au 31/12/${state.year - 1} des comptes de bilan, et résultat ${state.year - 1} repris en 13. Ils se mettent à jour tout seuls quand une écriture de ${state.year - 1} ou d'avant change.</div>`
       : d.previous_entries
-        ? `<div class="alert warn">Pas encore d'à-nouveaux pour ${anYear}. Voici ce qui sera repris (soldes au 31/12/${anYear - 1}).
-            <div class="row" style="margin-top:8px"><button class="primary small" id="an-generate">Passer les à-nouveaux ${anYear}</button></div></div>`
-        : `<div class="alert warn"><b>Première année suivie dans EasyCompta ?</b> Importez la balance de clôture de ${anYear - 1} (fournie par l'ancien comptable ou l'ancien logiciel) : elle devient la balance d'ouverture ${anYear}.</div>`;
+        ? `<div class="alert warn">Pas encore d'à-nouveaux pour ${state.year}. Voici ce qui sera repris (soldes au 31/12/${state.year - 1}).
+            <div class="row" style="margin-top:8px"><button class="primary small" id="an-generate">Passer les à-nouveaux ${state.year}</button></div></div>`
+        : `<div class="alert warn"><b>Première année suivie dans EasyCompta ?</b> Importez la balance de clôture de ${state.year - 1} (fournie par l'ancien comptable ou l'ancien logiciel) : elle devient la balance d'ouverture ${state.year}.</div>`;
   main().innerHTML = `
     <div class="page-head"><h1>Ouverture d'exercice</h1>
-      <select id="an-year" style="width:auto">${years.map((y) => `<option ${y === anYear ? 'selected' : ''}>${y}</option>`).join('')}</select>
+      <select id="an-year" style="width:auto">${years.map((y) => `<option ${y === state.year ? 'selected' : ''}>${y}</option>`).join('')}</select>
       <span class="spacer"></span>${d.lines.length && !d.preview ? '<button id="an-export">⬇ Exporter (Excel)</button>' : ''}</div>
     <p class="muted">Au 1er janvier, les soldes des comptes de bilan (banque, caisse, clients, fournisseurs, TVA, capital, immobilisations…) de l'année précédente sont repris : ce sont les <b>à-nouveaux</b> (journal AN). Les charges et produits repartent de zéro ; le résultat de l'année passe en capitaux propres.</p>
     ${status}
@@ -1625,12 +1652,12 @@ async function viewOuverture() {
       </div>
       <div class="card">
         <h2>Saisir à la main</h2>
-        <p class="small muted">Pour quelques comptes seulement : une écriture du journal AN datée du 01/01/${anYear}, avec les suggestions du plan comptable.</p>
+        <p class="small muted">Pour quelques comptes seulement : une écriture du journal AN datée du 01/01/${state.year}, avec les suggestions du plan comptable.</p>
         <button id="an-manual">＋ Saisir la balance d'ouverture</button>
       </div>
     </div>
     <div class="card">
-      <h2>${d.preview ? 'Aperçu des à-nouveaux' : `À-nouveaux ${anYear}`}</h2>
+      <h2>${d.preview ? 'Aperçu des à-nouveaux' : `À-nouveaux ${state.year}`}</h2>
       <div class="table-wrap"><table>
         <thead><tr><th>Compte</th><th>Intitulé</th><th class="num">Débit</th><th class="num">Crédit</th></tr></thead>
         <tbody>${d.lines.map((l) => `<tr><td class="mono"><a href="#/ledger/${esc(l.account)}">${esc(l.account)}</a></td><td>${esc(accountLabelOf(l.account) || l.account_label)}${l.third_party && l.third_party !== l.account_label ? ` <span class="small muted">· ${esc(l.third_party)}</span>` : ''}</td>
@@ -1638,15 +1665,15 @@ async function viewOuverture() {
         ${d.lines.length ? `<tfoot><tr><td colspan="2">Total</td><td class="num">${money(total('debit'))}</td><td class="num">${money(total('credit'))}</td></tr></tfoot>` : ''}
       </table></div>
     </div>`;
-  main().querySelector('#an-year').addEventListener('change', (e) => { anYear = Number(e.target.value); viewOuverture(); });
+  main().querySelector('#an-year').addEventListener('change', (e) => { setYear(Number(e.target.value)); viewOuverture(); });
   main().querySelector('#an-generate')?.addEventListener('click', async () => {
-    await api(`/companies/${c.id}/openings/${anYear}/generate`, { method: 'POST' });
-    toast(`À-nouveaux ${anYear} passés`);
+    await api(`/companies/${c.id}/openings/${state.year}/generate`, { method: 'POST' });
+    toast(`À-nouveaux ${state.year} passés`);
     viewOuverture();
   });
   main().querySelector('#an-delete')?.addEventListener('click', async () => {
-    if (!confirm(`Supprimer la balance d'ouverture ${anYear} saisie ?`)) return;
-    await api(`/companies/${c.id}/openings/${anYear}/manual`, { method: 'DELETE' });
+    if (!confirm(`Supprimer la balance d'ouverture ${state.year} saisie ?`)) return;
+    await api(`/companies/${c.id}/openings/${state.year}/manual`, { method: 'DELETE' });
     toast('Balance d\'ouverture supprimée');
     viewOuverture();
   });
@@ -1659,7 +1686,7 @@ async function viewOuverture() {
     const box = main().querySelector('#an-result');
     box.innerHTML = '<div class="alert info" style="margin-top:10px">Import en cours…</div>';
     try {
-      const r = await api(`/companies/${c.id}/openings/${anYear}/import`, { method: 'POST', form });
+      const r = await api(`/companies/${c.id}/openings/${state.year}/import`, { method: 'POST', form });
       toast(`Balance d'ouverture importée : ${r.lines} comptes, ${money(r.total)} DT`);
       viewOuverture();
     } catch (err) {
@@ -1667,17 +1694,17 @@ async function viewOuverture() {
     }
   });
   main().querySelector('#an-template').addEventListener('click', () => {
-    downloadCSV(`modele-balance-ouverture-${anYear}`, ['Compte', 'Intitulé', 'Débit', 'Crédit'], [
+    downloadCSV(`modele-balance-ouverture-${state.year}`, ['Compte', 'Intitulé', 'Débit', 'Crédit'], [
       ['10100000', 'Capital social', '', 10000],
       ['53210000', 'Banque', 12000, ''],
       ['40110001', 'Fournisseur X', '', 2000],
     ]);
   });
   main().querySelector('#an-manual').addEventListener('click', () => openEntryModal(null, viewOuverture, {
-    journal: 'AN', entry_date: `${anYear}-01-01`, label: `Balance d'ouverture ${anYear}`, piece_ref: `AN-${anYear}`,
+    journal: 'AN', entry_date: `${state.year}-01-01`, label: `Balance d'ouverture ${state.year}`, piece_ref: `AN-${state.year}`,
   }));
   main().querySelector('#an-export')?.addEventListener('click', () => {
-    downloadCSV(`a-nouveaux-${c.name}-${anYear}`, ['Compte', 'Intitulé', 'Débit', 'Crédit'],
+    downloadCSV(`a-nouveaux-${c.name}-${state.year}`, ['Compte', 'Intitulé', 'Débit', 'Crédit'],
       d.lines.map((l) => [l.account, accountLabelOf(l.account) || l.account_label, Number(l.debit), Number(l.credit)]));
   });
 }
@@ -1710,20 +1737,18 @@ function checkItem(k) {
 }
 
 function yearSelect(id, value) {
-  const y = new Date().getFullYear();
-  return `<select id="${id}" style="width:auto">${[1, 0, -1, -2, -3].map((i) => y + i).map((v) => `<option ${v === value ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
+  return `<select id="${id}" style="width:auto">${yearOptions().map((v) => `<option ${v === value ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
 }
 
 // --- Contrôles -------------------------------------------------------------------
 
-let ctrlYear = new Date().getFullYear();
 async function viewControles() {
-  const { checks } = await api(`/companies/${company().id}/controles?year=${ctrlYear}`);
+  const { checks } = await api(`/companies/${company().id}/controles?year=${state.year}`);
   main().innerHTML = `
-    <div class="page-head"><h1>Contrôles automatiques</h1>${yearSelect('ctrl-year', ctrlYear)}</div>
+    <div class="page-head"><h1>Contrôles automatiques</h1>${yearSelect('ctrl-year', state.year)}</div>
     <p class="muted">EasyCompta vérifie le dossier à chaque document : doublons, comptes qui ne devraient pas avoir ce solde, relevés manquants, factures impayées… Corrigez ce qui est signalé en rouge en priorité.</p>
     <div class="card"><ul class="checks">${checks.map(checkItem).join('')}</ul></div>`;
-  main().querySelector('#ctrl-year').addEventListener('change', (e) => { ctrlYear = Number(e.target.value); viewControles(); });
+  main().querySelector('#ctrl-year').addEventListener('change', (e) => { setYear(Number(e.target.value)); viewControles(); });
 }
 
 // --- Échéancier & lettrage ---------------------------------------------------------
@@ -1780,13 +1805,12 @@ async function viewEcheancier() {
 
 // --- Bilan & résultat --------------------------------------------------------------
 
-let etatsYear = new Date().getFullYear();
 async function viewEtats() {
-  const d = await api(`/companies/${company().id}/etats?year=${etatsYear}`);
+  const d = await api(`/companies/${company().id}/etats?year=${state.year}`);
   const rows = (ls) => ls.map((l) => `<tr><td>${esc(l.label)}</td><td class="num">${money(l.amount)}</td></tr>`).join('');
   const net = Number(d.resultat.net);
   main().innerHTML = `
-    <div class="page-head no-print"><h1>Bilan & état de résultat</h1>${yearSelect('etats-year', etatsYear)}<span class="spacer"></span><button id="etats-export">⬇ Exporter (Excel)</button><button id="print">🖨 Imprimer / PDF</button></div>
+    <div class="page-head no-print"><h1>Bilan & état de résultat</h1>${yearSelect('etats-year', state.year)}<span class="spacer"></span><button id="etats-export">⬇ Exporter (Excel)</button><button id="print">🖨 Imprimer / PDF</button></div>
     <p class="muted no-print">Calculés automatiquement à partir de toutes les écritures. Le <b>résultat</b> dit si la société gagne ou perd de l'argent sur l'année ; le <b>bilan</b> montre ce qu'elle possède (actif) et ce qu'elle doit (passif) au 31/12. Version simplifiée, indicative : les états officiels de fin d'année restent à établir avec l'expert-comptable.</p>
     <div class="card" style="margin-bottom:16px">
       <h2>État de résultat ${d.year} — ${esc(company().name)}</h2>
@@ -1799,7 +1823,7 @@ async function viewEtats() {
       <div class="card"><h2>Passif au 31/12/${d.year}</h2><div class="table-wrap"><table><tbody>${rows(d.bilan.passif)}</tbody><tfoot><tr><td>Total passif</td><td class="num">${money(d.bilan.totalPassif)}</td></tr></tfoot></table></div></div>
     </div>
     ${Math.round(Number(d.bilan.totalActif) * 1000) === Math.round(Number(d.bilan.totalPassif) * 1000) ? '<p class="small" style="color:var(--ok)">✓ Bilan équilibré</p>' : '<p class="small" style="color:var(--danger)">⚠ Bilan déséquilibré : vérifiez les écritures</p>'}`;
-  main().querySelector('#etats-year').addEventListener('change', (e) => { etatsYear = Number(e.target.value); viewEtats(); });
+  main().querySelector('#etats-year').addEventListener('change', (e) => { setYear(Number(e.target.value)); viewEtats(); });
   main().querySelector('#etats-export').addEventListener('click', () => {
     downloadCSV(`etats-financiers-${company().name}-${d.year}`, ['État', 'Rubrique', 'Montant'], [
       ...d.resultat.lines.map((l) => ['Résultat', l.label, Number(l.amount)]),
@@ -1816,18 +1840,17 @@ async function viewEtats() {
 
 // --- Immobilisations -----------------------------------------------------------------
 
-let immoYear = new Date().getFullYear();
 async function viewImmobilisations() {
   const c = company();
-  const { items } = await api(`/companies/${c.id}/immobilisations?year=${immoYear}`);
+  const { items } = await api(`/companies/${c.id}/immobilisations?year=${state.year}`);
   const total = (k) => items.reduce((s, i) => s + Number(i[k]), 0);
   main().innerHTML = `
-    <div class="page-head"><h1>Immobilisations</h1>${yearSelect('immo-year', immoYear)}<span class="spacer"></span>
+    <div class="page-head"><h1>Immobilisations</h1>${yearSelect('immo-year', state.year)}<span class="spacer"></span>
       ${items.length ? '<button id="immo-export">⬇ Exporter (Excel)</button>' : ''}
-      ${items.length ? `<button class="primary" id="dotations">Passer les dotations ${immoYear}</button>` : ''}</div>
+      ${items.length ? `<button class="primary" id="dotations">Passer les dotations ${state.year}</button>` : ''}</div>
     <p class="muted">Quand l'IA lit l'achat d'un bien durable (ordinateur, véhicule, mobilier, machine, logiciel), il est ajouté ici automatiquement. Son coût est réparti sur plusieurs années : c'est l'<b>amortissement</b>. Le taux proposé est le taux usuel ; modifiez-le si votre comptable le demande.</p>
     <div class="card"><div class="table-wrap"><table>
-      <thead><tr><th>Bien</th><th>Compte</th><th>Acquis le</th><th class="num">Valeur</th><th class="num">Taux %</th><th class="num">Amorti avant ${immoYear}</th><th class="num">Dotation ${immoYear}</th><th class="num">Valeur restante</th></tr></thead>
+      <thead><tr><th>Bien</th><th>Compte</th><th>Acquis le</th><th class="num">Valeur</th><th class="num">Taux %</th><th class="num">Amorti avant ${state.year}</th><th class="num">Dotation ${state.year}</th><th class="num">Valeur restante</th></tr></thead>
       <tbody>${items.map((i) => `<tr>
         <td>${i.document_id ? `<a href="#/documents/${i.document_id}">${esc(i.label)}</a>` : esc(i.label)}</td>
         <td><span class="mono">${esc(i.account)}</span><div class="small muted">${esc(i.account_label)}</div></td>
@@ -1836,9 +1859,9 @@ async function viewImmobilisations() {
         <td class="num">${money(i.cumul_avant)}</td><td class="num">${money(i.dotation)}</td><td class="num">${money(i.vnc)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Aucune immobilisation : elles apparaîtront dès qu\'une facture d\'achat de matériel sera scannée.</td></tr>'}</tbody>
       ${items.length ? `<tfoot><tr><td colspan="3">Total</td><td class="num">${money(total('value'))}</td><td></td><td class="num">${money(total('cumul_avant'))}</td><td class="num">${money(total('dotation'))}</td><td class="num">${money(total('vnc'))}</td></tr></tfoot>` : ''}
     </table></div></div>`;
-  main().querySelector('#immo-year').addEventListener('change', (e) => { immoYear = Number(e.target.value); viewImmobilisations(); });
+  main().querySelector('#immo-year').addEventListener('change', (e) => { setYear(Number(e.target.value)); viewImmobilisations(); });
   main().querySelector('#immo-export')?.addEventListener('click', () => {
-    downloadCSV(`immobilisations-${c.name}-${immoYear}`, ['Bien', 'Compte', 'Intitulé', 'Acquis le', 'Valeur', 'Taux %', `Amorti avant ${immoYear}`, `Dotation ${immoYear}`, 'Valeur restante'],
+    downloadCSV(`immobilisations-${c.name}-${state.year}`, ['Bien', 'Compte', 'Intitulé', 'Acquis le', 'Valeur', 'Taux %', `Amorti avant ${state.year}`, `Dotation ${state.year}`, 'Valeur restante'],
       items.map((i) => [i.label, i.account, i.account_label, i.acquisition_date, Number(i.value), String(Number(i.rate)).replace('.', ','), Number(i.cumul_avant), Number(i.dotation), Number(i.vnc)]));
   });
   main().querySelectorAll('[data-rate]').forEach((inp) => inp.addEventListener('change', async () => {
@@ -1848,8 +1871,8 @@ async function viewImmobilisations() {
     } catch (err) { toast(err.message, 'error'); }
   }));
   main().querySelector('#dotations')?.addEventListener('click', async () => {
-    const r = await api(`/companies/${c.id}/immobilisations/dotations`, { method: 'POST', body: { year: immoYear } });
-    toast(`Écriture de dotations ${immoYear} : ${money(r.total)} DT (journal OD, 31/12)`);
+    const r = await api(`/companies/${c.id}/immobilisations/dotations`, { method: 'POST', body: { year: state.year } });
+    toast(`Écriture de dotations ${state.year} : ${money(r.total)} DT (journal OD, 31/12)`);
   });
 }
 

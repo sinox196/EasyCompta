@@ -5,7 +5,8 @@ import { isSheet, sheetToText } from './sheet.js';
 
 const MODEL = process.env.AI_MODEL || 'claude-opus-5-5';
 const EFFORT = process.env.AI_EFFORT || 'medium';
-const USE_FALLBACKS = process.env.AI_FALLBACKS !== 'off';
+// Repli serveur en cas de refus : pas proposé sur les modèles Haiku.
+const USE_FALLBACKS = process.env.AI_FALLBACKS !== 'off' && !/haiku/i.test(MODEL);
 
 let client = null;
 function getClient() {
@@ -172,6 +173,22 @@ export async function extractDocument(company, pages, typeHint = 'auto') {
   if (PROVIDER === 'gemini') {
     return splitExtraction(await extractWithGemini(buildSystemPrompt(company), pages, userText, EXTRACTION_SCHEMA));
   }
+  try {
+    return await extractWithClaude(company, pages, userText);
+  } catch (err) {
+    // Claude indisponible (crédits épuisés, clé refusée, surcharge…) : Gemini prend le relais si une clé existe.
+    if (!geminiBackup(err)) throw err;
+    console.warn(`[ia] Claude en échec (${err.status || err.name}) : document traité par Gemini.`);
+    return splitExtraction(await extractWithGemini(buildSystemPrompt(company), pages, userText, EXTRACTION_SCHEMA));
+  }
+}
+
+function geminiBackup(err) {
+  return Boolean(process.env.GEMINI_API_KEY) && process.env.AI_BACKUP !== 'off'
+    && err instanceof Anthropic.APIError && !(err instanceof PermanentError);
+}
+
+async function extractWithClaude(company, pages, userText) {
 
   const content = pages.map((p) =>
     p.text
@@ -303,6 +320,16 @@ export async function askAI(system, messages) {
     return 'Mode démo : l\'assistant répondra ici à partir des chiffres de votre comptabilité.';
   }
   if (PROVIDER === 'gemini') return askGemini(system, messages);
+  try {
+    return await askClaude(system, messages);
+  } catch (err) {
+    if (!geminiBackup(err)) throw err;
+    console.warn(`[ia] Claude en échec (${err.status || err.name}) : réponse de l'assistant par Gemini.`);
+    return askGemini(system, messages);
+  }
+}
+
+async function askClaude(system, messages) {
   const message = await getClient().messages.create({
     model: MODEL,
     max_tokens: 4096,
@@ -313,4 +340,15 @@ export async function askAI(system, messages) {
   });
   if (message.stop_reason === 'refusal') throw new PermanentError('L\'assistant a refusé de répondre.');
   return message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+}
+
+// Au démarrage : vérifie que la clé Claude fonctionne (et qu'il reste des crédits), pour le voir dans les logs.
+export async function checkAI() {
+  if (process.env.AI_MOCK === '1' || PROVIDER !== 'claude' || !aiConfigured()) return;
+  try {
+    await getClient().messages.create({ model: MODEL, max_tokens: 64, output_config: { effort: 'low' }, messages: [{ role: 'user', content: 'Réponds OK.' }] });
+    console.log(`[ia] Claude prêt (${MODEL}).`);
+  } catch (err) {
+    console.error(`[ia] Claude indisponible (${MODEL}) : ${err.status || ''} ${err.message}${process.env.GEMINI_API_KEY ? ' — Gemini prendra le relais.' : ''}`);
+  }
 }
