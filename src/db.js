@@ -268,6 +268,14 @@ MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS password_resets (
  )`);
 MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS password_resets_user_idx ON password_resets(user_id, created_at)`);
 
+// Agent de traitement : note (pourquoi validée seule / question posée) et comptes proposés
+// par écriture ; niveau d'autonomie choisi par le cabinet.
+MIGRATIONS.push(`ALTER TABLE entries ADD COLUMN IF NOT EXISTS agent_note TEXT`);
+MIGRATIONS.push(`ALTER TABLE entries ADD COLUMN IF NOT EXISTS agent_suggestions JSONB`);
+MIGRATIONS.push(`ALTER TABLE cabinets ADD COLUMN IF NOT EXISTS agent_level TEXT NOT NULL DEFAULT 'auto'`);
+MIGRATIONS.push(`ALTER TABLE cabinets ADD COLUMN IF NOT EXISTS agent_ai BOOLEAN NOT NULL DEFAULT true`);
+MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS entries_draft_idx ON entries(company_id) WHERE status = 'draft'`);
+
 export async function migrate() {
   for (const sql of MIGRATIONS) {
     await pool.query(sql);

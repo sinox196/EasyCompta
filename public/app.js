@@ -139,7 +139,7 @@ function entryBadge(e) {
     return `<span class="badge human" title="Validée par ${esc(e.validated_by_name || 'le cabinet')}${e.validated_at ? ` le ${fmtDateTime(e.validated_at)}` : ''}">Validée ✓${who}</span>`;
   }
   if (e.status === 'validated' && e.opening === 'auto') return '<span class="badge auto" title="À-nouveaux calculés automatiquement">Auto</span>';
-  if (e.status === 'validated') return '<span class="badge auto" title="Validée automatiquement par l\'IA, pas encore revue">Auto (IA)</span>';
+  if (e.status === 'validated') return `<span class="badge auto" title="${esc(e.agent_note || 'Validée automatiquement par l\'IA, pas encore revue')}">Auto (agent)</span>`;
   return badge(e.status);
 }
 
@@ -331,6 +331,7 @@ const navItems = () => (isClient() ? CLIENT_NAV : NAV);
 const NAV = [
   ['clients', '👥 Mes clients'],
   ['cabinet', '🏢 Mon cabinet'],
+  ['agent', '🤖 À vérifier'],
   ['dashboard', 'Tableau de bord'],
   ['documents', 'Documents'],
   ['journal', 'Écritures'],
@@ -465,7 +466,7 @@ function renderSidebar() {
   const toReview = company()?.to_review || 0;
   root.querySelector('#nav').innerHTML = navItems().map(
     ([id, label], i) =>
-      `<a href="#/${id}" style="--i:${i}" class="${current === id ? 'active' : ''}">${label}${id === 'documents' && toReview ? `<span class="count">${toReview}</span>` : ''}</a>`
+      `<a href="#/${id}" style="--i:${i}" class="${current === id ? 'active' : ''}">${label}${id === 'documents' && toReview ? `<span class="count">${toReview}</span>` : ''}${id === 'agent' && company()?.to_check ? `<span class="count">${company().to_check}</span>` : ''}</a>`
   ).join('');
 }
 
@@ -489,7 +490,7 @@ async function route() {
   if (isClient() && !CLIENT_NAV.some(([id]) => id === page) && page !== 'documents') { location.hash = '#/dashboard'; return; }
   const loader = root.querySelector('#top-loader');
   loader?.classList.add('on');
-  const views = { dashboard: viewDashboard, documents: arg ? () => viewDocument(Number(arg)) : viewDocuments, journal: viewJournal, balance: viewBalance, ledger: () => viewLedger(arg), tva: viewTva, declaration: viewDeclaration, assistant: () => { openAssistant(); return viewDashboard(); }, echeancier: viewEcheancier, etats: viewEtats, immobilisations: viewImmobilisations, controles: viewControles, plan: viewPlanComptable, ouverture: viewOuverture, telephone: viewPhone, clients: viewClients, dossiers: viewClients, cabinet: viewCabinet, aide: viewHelp };
+  const views = { dashboard: viewDashboard, documents: arg ? () => viewDocument(Number(arg)) : viewDocuments, journal: viewJournal, balance: viewBalance, ledger: () => viewLedger(arg), tva: viewTva, declaration: viewDeclaration, assistant: () => { openAssistant(); return viewDashboard(); }, echeancier: viewEcheancier, etats: viewEtats, immobilisations: viewImmobilisations, controles: viewControles, plan: viewPlanComptable, ouverture: viewOuverture, telephone: viewPhone, clients: viewClients, dossiers: viewClients, cabinet: viewCabinet, agent: viewAgent, aide: viewHelp };
   try {
     await (views[page] || viewDashboard)();
   } catch (err) {
@@ -1014,7 +1015,7 @@ function bankTableHtml(entries) {
       <tbody>${rows.map((r) => `<tr data-id="${r.e.id}" class="${r.human ? 'human' : ''} ${r.todo ? 'todo' : ''}">
         <td><input type="checkbox" class="bt-sel" aria-label="Sélectionner"></td>
         <td class="nowrap">${fmtDate(r.e.entry_date)}</td>
-        <td><input class="bt-label" value="${esc(r.e.label)}" data-orig="${esc(r.e.label)}" aria-label="Libellé du mouvement">${r.e.partner ? `<div class="small muted">${esc(r.e.partner)}</div>` : ''}<div class="bt-similar"></div></td>
+        <td><input class="bt-label" value="${esc(r.e.label)}" data-orig="${esc(r.e.label)}" aria-label="Libellé du mouvement">${r.e.partner ? `<div class="small muted">${esc(r.e.partner)}</div>` : ''}${r.e.status === 'draft' && r.e.agent_note ? `<div class="agent-note">🤖 ${esc(r.e.agent_note)}</div>` : ''}<div class="bt-similar"></div></td>
         <td class="num"><input class="mono num bt-out" inputmode="decimal" value="${amountField(r.out)}" data-orig="${amountField(r.out)}" ${r.multi ? 'disabled title="Écriture à plusieurs lignes : montant modifiable dans la vue détaillée"' : ''} aria-label="Sortie"></td>
         <td class="num"><input class="mono num bt-in" inputmode="decimal" value="${amountField(r.in)}" data-orig="${amountField(r.in)}" ${r.multi ? 'disabled title="Écriture à plusieurs lignes : montant modifiable dans la vue détaillée"' : ''} aria-label="Entrée"></td>
         <td><input class="mono bt-acc" name="account" value="${esc(r.cp.account || '')}" data-orig="${esc(r.cp.account || '')}" aria-label="Compte de contrepartie">${accLabelInput(r.cp)}</td>
@@ -3086,6 +3087,201 @@ function viewClientDocument({ document: doc, pages }) {
 // --- Mon cabinet : équipe, invitations et activité --------------------------------
 // Chaque cabinet est un espace séparé : ses utilisateurs voient tous ses dossiers
 // et le travail des uns et des autres. Un autre cabinet ne voit rien.
+
+// --- Agent : file « À vérifier » -------------------------------------------------------
+// Ce que l'agent n'a pas validé seul, avec sa question et ses propositions. Chaque réponse
+// est apprise : le même tiers ou libellé passera tout seul la prochaine fois.
+const AGENT_SOURCES = { facture: '🧾 Facture', historique: '🕘 Historique', ia: '✨ IA' };
+let agentFilter = '';
+
+async function viewAgent() {
+  if (isClient()) { location.hash = '#/dashboard'; return; }
+  const seq = routeSeq;
+  const admin = state.user.cabinet_role === 'admin' && state.user.kind !== 'client';
+  const [q] = await Promise.all([api(`/companies/${state.companyId}/queue`), loadPlan()]);
+  const settings = state.user.cabinet_id ? await api('/cabinet').catch(() => null) : null;
+  const levels = settings ? (await api('/agent/levels')).levels : null;
+  if (seq !== routeSeq) return;
+  const { items, dossiers, stats } = q;
+  const c = company();
+  if (c) { c.to_check = items.length; renderSidebar(); }
+  const totalMonth = stats.agent + stats.human + stats.draft;
+  const pct = totalMonth ? Math.round((stats.agent / totalMonth) * 100) : 0;
+  const level = settings?.cabinet?.agent_level || 'auto';
+  const groups = new Map();
+  for (const it of items) if (it.group) groups.set(it.group, (groups.get(it.group) || 0) + 1);
+
+  main().innerHTML = `
+    <div class="page-head"><h1>🤖 À vérifier</h1><span class="spacer"></span><span class="muted">${esc(c?.name || '')}</span></div>
+    <p class="muted" style="margin-top:-6px">L'agent valide seul ce qui est sûr. Ici, seulement ce qui demande votre avis : répondez une fois, il s'en souviendra pour les prochains documents.</p>
+    <div class="kpis" style="margin-bottom:16px">
+      <div class="card kpi"><div class="label">Validées par l'agent ce mois</div><div class="value">${stats.agent}</div><div class="small muted">${pct} % des écritures du mois</div></div>
+      <div class="card kpi"><div class="label">Validées par l'équipe</div><div class="value">${stats.human}</div></div>
+      <div class="card kpi"><div class="label">À vérifier dans ce dossier</div><div class="value">${items.length}</div></div>
+      <div class="card kpi"><div class="label">Niveau de l'agent</div><div class="value" style="font-size:1.05rem">${esc(levels?.[level]?.label || 'Valider tout ce qui est sûr')}</div></div>
+    </div>
+    ${dossiers.filter((d) => d.id !== state.companyId).length ? `<div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:6px">
+      <span class="small muted">Autres dossiers à vérifier :</span>
+      ${dossiers.filter((d) => d.id !== state.companyId).map((d) => `<button class="small" data-dossier="${d.id}">${esc(d.name)} <span class="count-chip">${d.n}</span></button>`).join('')}
+    </div>` : ''}
+    ${admin && levels ? `<details class="card" style="margin-bottom:16px" ${items.length ? '' : 'open'}>
+      <summary><b>⚙️ Réglages de l'agent</b> <span class="small muted">(pour tous les dossiers du cabinet)</span></summary>
+      <div style="margin-top:12px">
+        ${Object.entries(levels).map(([k, l]) => `<label class="agent-level"><input type="radio" name="agent-level" value="${k}" ${k === level ? 'checked' : ''}>
+          <span><b>${esc(l.label)}</b><br><span class="small muted">${esc(l.help)}</span></span></label>`).join('')}
+        <label class="agent-level"><input type="checkbox" id="agent-ai" ${settings.cabinet.agent_ai !== false ? 'checked' : ''}>
+          <span><b>Suggestions de l'IA pour les mouvements inconnus</b><br><span class="small muted">Un court appel à l'IA par relevé, seulement s'il reste des mouvements sans piste. Toujours une simple proposition.</span></span></label>
+        <button class="primary" id="agent-save" style="margin-top:8px">Enregistrer</button>
+      </div>
+    </details>` : ''}
+    ${items.length ? `<div class="card">
+      <div class="row bank-actions">
+        <label class="small" style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="aq-all"> Tout sélectionner</label>
+        <span class="small muted" id="aq-count">0 sélectionnée</span>
+        <span class="spacer"></span>
+        <input type="search" id="aq-search" placeholder="Filtrer : libellé, tiers, compte, montant…" value="${esc(agentFilter)}" style="width:260px" aria-label="Filtrer">
+        <button id="aq-accept" disabled title="Prend la première proposition de l'agent pour chaque écriture sélectionnée qui en a une">✨ Accepter les propositions</button>
+        <button class="primary" id="aq-validate" disabled>✓ Valider la sélection</button>
+      </div>
+      <div class="table-wrap"><table class="agent-table">
+        <thead><tr><th></th><th>Date</th><th>Opération et question de l'agent</th><th class="num">Montant</th><th>Compte</th><th></th></tr></thead>
+        <tbody>${items.map((it) => agentRowHtml(it, groups)).join('')}</tbody>
+      </table></div>
+    </div>` : `<div class="card empty-state" style="text-align:center;padding:40px">
+      <div style="font-size:42px">✅</div><h2>Rien à vérifier</h2>
+      <p class="muted">L'agent a tout traité dans ce dossier. Les nouveaux documents passeront ici seulement s'ils posent une question.</p></div>`}`;
+
+  main().querySelectorAll('[data-dossier]').forEach((b) => b.addEventListener('click', () => {
+    state.companyId = Number(b.dataset.dossier);
+    store('ec_company', String(state.companyId));
+    viewAgent();
+  }));
+  main().querySelector('#agent-save')?.addEventListener('click', async () => {
+    try {
+      await api('/cabinet/agent', { method: 'PUT', body: { level: main().querySelector('input[name=agent-level]:checked')?.value, ai: main().querySelector('#agent-ai').checked } });
+      toast('Réglages de l\'agent enregistrés : ils s\'appliquent aux prochains documents');
+      viewAgent();
+    } catch (err) { toast(err.message, 'error'); }
+  });
+  if (items.length) bindAgentTable(items);
+}
+
+function agentRowHtml(it, groups) {
+  const amount = it.sens === 'entree' ? `<span class="pos">+ ${money(it.amount)}</span>` : it.sens === 'sortie' ? `<span class="neg">− ${money(it.amount)}</span>` : money(it.amount);
+  const similar = (groups.get(it.group) || 1) - 1;
+  return `<tr data-id="${it.id}" data-group="${esc(it.group || '')}" data-search="${esc(`${it.label} ${it.partner} ${it.account} ${it.account_label} ${it.amount}`.toLowerCase())}">
+    <td><input type="checkbox" class="aq-sel" aria-label="Sélectionner"></td>
+    <td class="small nowrap">${fmtDate(it.date)}</td>
+    <td><b>${esc(it.label)}</b>${it.partner ? ` <span class="small muted">· ${esc(it.partner)}</span>` : ''}
+      ${it.note ? `<div class="agent-note">🤖 ${esc(it.note)}</div>` : ''}
+      ${it.suggestions.length ? `<div class="agent-sugs">${it.suggestions.map((s, i) => `<button class="small sug" data-sug="${i}" title="${esc(s.reason)}">${AGENT_SOURCES[s.source] || ''} ${esc(s.account)} — ${esc(s.account_label || '')}<span class="small muted"> · ${esc(s.reason)}</span></button>`).join('')}</div>` : ''}
+      <div class="small"><a href="#/documents/${it.document_id}">Voir le document</a>${similar > 0 ? ` · <span class="muted">${similar} semblable${similar > 1 ? 's' : ''} dans la liste</span>` : ''}</div></td>
+    <td class="num nowrap">${amount}</td>
+    <td style="min-width:240px">${it.editable
+      ? `<input class="aq-acc" value="${esc(it.account)}" data-orig="${esc(it.account)}" aria-label="Compte">
+         <input class="aq-lab small" value="${esc(it.account_label)}" placeholder="Intitulé (nouveau compte)" aria-label="Intitulé du compte">`
+      : `<span class="small">${esc(it.account)} ${esc(it.account_label)}</span><div class="small muted">${it.lines} lignes : modifier dans le document</div>`}</td>
+    <td class="nowrap"><button class="small primary aq-ok">✓ Valider</button></td>
+  </tr>`;
+}
+
+function bindAgentTable(items) {
+  const byId = new Map(items.map((it) => [String(it.id), it]));
+  const tbody = main().querySelector('.agent-table tbody');
+  const rows = () => [...tbody.querySelectorAll('tr[data-id]')];
+  const visible = () => rows().filter((tr) => !tr.classList.contains('hidden'));
+  const selected = () => visible().filter((tr) => tr.querySelector('.aq-sel').checked);
+  const refresh = () => {
+    const sel = selected();
+    main().querySelector('#aq-count').textContent = `${sel.length} sélectionnée${sel.length > 1 ? 's' : ''}`;
+    main().querySelector('#aq-validate').disabled = !sel.length;
+    main().querySelector('#aq-accept').disabled = !sel.some((tr) => byId.get(tr.dataset.id).suggestions.length && byId.get(tr.dataset.id).editable);
+  };
+  const applyFilter = () => {
+    const t = agentFilter.trim().toLowerCase();
+    rows().forEach((tr) => tr.classList.toggle('hidden', Boolean(t) && !tr.dataset.search.includes(t)));
+    refresh();
+  };
+  const labelOf = (code) => state.plan?.accounts?.[code] || '';
+  const setAccount = (tr, code, label, thirdParty, source = '') => {
+    const acc = tr.querySelector('.aq-acc');
+    if (!acc) return;
+    acc.value = code;
+    tr.querySelector('.aq-lab').value = label || labelOf(code);
+    tr.dataset.tp = thirdParty ?? '';
+    tr.dataset.src = source;
+    tr.classList.toggle('changed', code !== acc.dataset.orig);
+  };
+  const payload = (tr) => {
+    const it = byId.get(tr.dataset.id);
+    const item = { entry_id: it.id };
+    const acc = tr.querySelector('.aq-acc');
+    if (acc && acc.value.trim() && acc.value.trim() !== acc.dataset.orig) {
+      item.account = acc.value.trim();
+      item.account_label = tr.querySelector('.aq-lab').value.trim();
+      if (tr.dataset.tp) item.third_party = tr.dataset.tp;
+      if (tr.dataset.src === 'facture') item.learn = false;
+    }
+    return item;
+  };
+  const send = async (trs) => {
+    const list = trs.map(payload);
+    if (list.some((i) => i.account && i.account.startsWith('461'))
+      && !confirm('Certaines écritures restent en compte d\'attente 461. Les valider quand même ?')) return;
+    if (!confirmNewAccounts(list)) return;
+    try {
+      const r = await api(`/companies/${state.companyId}/queue/resolve`, { method: 'POST', body: { items: list } });
+      await afterAccountsSync(r);
+      trs.forEach((tr) => tr.remove());
+      const c = company();
+      if (c) { c.to_check = Math.max(0, (c.to_check || 0) - trs.length); renderSidebar(); }
+      toast(`${trs.length} écriture${trs.length > 1 ? 's' : ''} validée${trs.length > 1 ? 's' : ''} ✓${r.updated ? ' — l\'agent s\'en souviendra' : ''}`);
+      if (!rows().length) viewAgent(); else refresh();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+
+  tbody.addEventListener('focusin', (e) => {
+    const t = e.target;
+    if (t.matches('.aq-acc')) autocomplete(t, { source: () => accountItems(true), onPick: () => { setAccount(t.closest('tr'), t.value, ''); } });
+  });
+  tbody.addEventListener('change', (e) => {
+    const tr = e.target.closest('tr');
+    if (e.target.matches('.aq-acc')) setAccount(tr, e.target.value.trim(), labelOf(e.target.value.trim()) || tr.querySelector('.aq-lab').value);
+    if (e.target.matches('.aq-sel')) refresh();
+  });
+  tbody.addEventListener('click', (e) => {
+    const tr = e.target.closest('tr');
+    if (!tr) return;
+    const sug = e.target.closest('[data-sug]');
+    if (sug) {
+      const s = byId.get(tr.dataset.id).suggestions[Number(sug.dataset.sug)];
+      setAccount(tr, s.account, s.account_label, s.third_party || '', s.source);
+      tr.querySelectorAll('[data-sug]').forEach((b) => b.classList.toggle('primary', b === sug));
+      // Mêmes libellés dans la liste : proposer d'appliquer le même compte.
+      const same = s.source === 'facture' ? [] : rows().filter((o) => o !== tr && o.dataset.group && o.dataset.group === tr.dataset.group);
+      if (same.length && confirm(`Appliquer aussi le compte ${s.account} aux ${same.length} opération(s) semblable(s) de la liste ?`)) {
+        same.forEach((o) => { setAccount(o, s.account, s.account_label, s.third_party || '', s.source); o.querySelector('.aq-sel').checked = true; });
+        tr.querySelector('.aq-sel').checked = true;
+        refresh();
+      }
+      return;
+    }
+    if (e.target.closest('.aq-ok')) send([tr]);
+  });
+  main().querySelector('#aq-all').addEventListener('change', (e) => { visible().forEach((tr) => { tr.querySelector('.aq-sel').checked = e.target.checked; }); refresh(); });
+  main().querySelector('#aq-search').addEventListener('input', (e) => { agentFilter = e.target.value; applyFilter(); });
+  main().querySelector('#aq-validate').addEventListener('click', () => send(selected()));
+  main().querySelector('#aq-accept').addEventListener('click', () => {
+    const sel = selected().filter((tr) => byId.get(tr.dataset.id).suggestions.length && byId.get(tr.dataset.id).editable);
+    sel.forEach((tr) => {
+      const s = byId.get(tr.dataset.id).suggestions[0];
+      setAccount(tr, s.account, s.account_label, s.third_party || '', s.source);
+      tr.querySelector('[data-sug="0"]')?.classList.add('primary');
+    });
+    toast(`${sel.length} proposition(s) appliquée(s) : vérifiez puis « Valider la sélection »`);
+  });
+  applyFilter();
+}
 
 const CAB_ROLES = { admin: 'Administrateur', member: 'Collaborateur' };
 let cabinetActivityUser = '';
