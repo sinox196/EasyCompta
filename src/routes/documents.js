@@ -168,7 +168,14 @@ documentsRouter.get('/companies/:companyId/documents', loadCompany, async (req, 
        FROM documents WHERE ${where} ORDER BY created_at DESC LIMIT ${limit}`,
     params
   );
-  res.json({ documents: rows, ai_ready: aiConfigured() });
+  // Compteurs de tous les documents importés du dossier (indépendants du filtre).
+  const { rows: counts } = await query(
+    `SELECT status, coalesce(doc_type, '') AS doc_type, count(*)::int AS n, coalesce(sum(page_count), 0)::int AS pages,
+            count(*) FILTER (WHERE created_at >= date_trunc('month', now()))::int AS month
+       FROM documents WHERE company_id = $1 GROUP BY status, doc_type`,
+    [req.company.id]
+  );
+  res.json({ documents: rows, counts, ai_ready: aiConfigured() });
 });
 
 // Relance d'un coup tous les documents en erreur d'une société.
