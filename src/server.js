@@ -6,6 +6,7 @@ import { migrate, query } from './db.js';
 import { ensureAllPlans } from './accounting/plan.js';
 import { accountsRouter } from './routes/accounts.js';
 import { membersRouter } from './routes/members.js';
+import { openingsRouter } from './routes/openings.js';
 import { startWorker } from './worker.js';
 import { aiConfigured, aiDescription } from './ai/extract.js';
 import { authRouter } from './routes/auth.js';
@@ -37,6 +38,7 @@ app.use('/api', entriesRouter);
 app.use('/api', documentsRouter);
 app.use('/api', analyseRouter);
 app.use('/api', accountsRouter);
+app.use('/api', openingsRouter);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Route inconnue' }));
 
 app.use(

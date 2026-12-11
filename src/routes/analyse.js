@@ -7,6 +7,7 @@ import {
   runLettrage, clearLettrage, echeancier, immobilisationsWithSchedule, generateDotations, runControls, syncImmobilisations,
 } from '../accounting/automation.js';
 import { askAI, aiConfigured } from '../ai/extract.js';
+import { openingFilter } from '../accounting/opening.js';
 
 export const analyseRouter = Router();
 analyseRouter.use('/companies/:companyId', requireAuth, loadCompany);
@@ -30,7 +31,7 @@ analyseRouter.get('/companies/:companyId/lettrage', async (req, res) => {
     `SELECT l.id, l.account, l.third_party, l.label, l.debit, l.credit, l.lettrage, e.journal, e.document_id,
             to_char(e.entry_date, 'YYYY-MM-DD') AS date
        FROM entry_lines l JOIN entries e ON e.id = l.entry_id
-      WHERE e.company_id = $1 AND (l.account LIKE '401%' OR l.account LIKE '404%' OR l.account LIKE '411%')
+      WHERE e.company_id = $1 AND e.opening IS DISTINCT FROM 'auto' AND (l.account LIKE '401%' OR l.account LIKE '404%' OR l.account LIKE '411%')
       ORDER BY l.lettrage NULLS FIRST, e.entry_date, l.id`,
     [req.company.id]
   );
@@ -68,7 +69,7 @@ async function balanceUntil(companyId, from, to) {
   const { rows } = await query(
     `SELECT l.account, sum(l.debit) AS debit, sum(l.credit) AS credit
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
-      WHERE e.company_id = $1 AND e.entry_date BETWEEN $2::date AND $3::date
+      WHERE e.company_id = $1 AND e.entry_date BETWEEN $2::date AND $3::date AND ${openingFilter('e', '$2::date')}
       GROUP BY l.account`,
     [companyId, from, to]
   );
@@ -117,13 +118,13 @@ analyseRouter.get('/companies/:companyId/evolution', async (req, res) => {
             COALESCE(sum(CASE WHEN l.account LIKE '7%' THEN l.credit - l.debit END), 0) AS produits,
             COALESCE(sum(CASE WHEN l.account LIKE '6%' THEN l.debit - l.credit END), 0) AS charges
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
-      WHERE e.company_id = $1 AND date_part('year', e.entry_date) = $2
+      WHERE e.company_id = $1 AND e.journal <> 'AN' AND date_part('year', e.entry_date) = $2
       GROUP BY 1 ORDER BY 1`,
     [req.company.id, yearOf(req)]
   );
   const { rows: lettrer } = await query(
     `SELECT count(*)::int AS n FROM entry_lines l JOIN entries e ON e.id = l.entry_id
-      WHERE e.company_id = $1 AND l.lettrage IS NULL AND (l.account LIKE '401%' OR l.account LIKE '404%' OR l.account LIKE '411%')`,
+      WHERE e.company_id = $1 AND l.lettrage IS NULL AND e.opening IS DISTINCT FROM 'auto' AND (l.account LIKE '401%' OR l.account LIKE '404%' OR l.account LIKE '411%')`,
     [req.company.id]
   );
   const { rows: lastBank } = await query(
@@ -144,7 +145,7 @@ async function assistantContext(company, year) {
   const { rows: partners } = await query(
     `SELECT l.third_party, l.account, sum(l.debit) AS debit, sum(l.credit) AS credit, count(*)::int AS n
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
-      WHERE e.company_id = $1 AND date_part('year', e.entry_date) = $2 AND l.third_party <> ''
+      WHERE e.company_id = $1 AND e.journal <> 'AN' AND date_part('year', e.entry_date) = $2 AND l.third_party <> ''
         AND (l.account LIKE '40%' OR l.account LIKE '411%' OR l.account LIKE '6%' OR l.account LIKE '7%')
       GROUP BY 1, 2 ORDER BY sum(l.debit + l.credit) DESC LIMIT 40`,
     [company.id, year]

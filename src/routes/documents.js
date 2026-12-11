@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import crypto from 'node:crypto';
+import { sheetMimeOf, isSheet, sheetToHtml } from '../ai/sheet.js';
 import { query, withTransaction } from '../db.js';
 import { requireAuth, loadCompany } from '../auth.js';
 import { kickWorker, afterChange } from '../worker.js';
@@ -15,8 +16,9 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 20 * 1024 * 1024, files: 50 },
   fileFilter: (req, file, cb) => {
-    if (ALLOWED.has(file.mimetype)) cb(null, true);
-    else cb(new Error(`Format non supporté (${file.mimetype}). Utilisez JPG, PNG, WEBP ou PDF.`));
+    if (ALLOWED.has(file.mimetype) || sheetMimeOf(file)) cb(null, true);
+    else if (/\.xls$/i.test(file.originalname)) cb(new Error(`${file.originalname} : ancien format Excel (.xls). Enregistrez-le en .xlsx dans Excel puis renvoyez-le.`));
+    else cb(new Error(`Format non supporté (${file.originalname}). Utilisez JPG, PNG, WEBP, PDF, Excel (.xlsx) ou CSV.`));
   },
 });
 
@@ -131,7 +133,7 @@ documentsRouter.post('/companies/:companyId/documents', loadCompany, (req, res, 
             await client.query('INSERT INTO document_pages (document_id, page_no, mime, data) VALUES ($1, $2, $3, $4)', [
               rows[0].id,
               pageNo++,
-              f.mimetype,
+              sheetMimeOf(f) || f.mimetype,
               f.buffer,
             ]);
           }
@@ -224,6 +226,13 @@ documentsRouter.get('/documents/:id/pages/:page', loadDocument, async (req, res)
     Number(req.params.page),
   ]);
   if (!rows[0]) return res.status(404).end();
+  // Tableur : aperçu lisible dans le navigateur (tableau), ou le fichier d'origine avec ?download=1.
+  if (isSheet(rows[0].mime) && req.query.download !== '1') {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
+    return res.send(await sheetToHtml(rows[0].data, rows[0].mime).catch(() => '<p>Tableur illisible</p>'));
+  }
+  if (isSheet(rows[0].mime)) res.setHeader('Content-Disposition', `attachment; filename="document-${req.doc.id}${rows[0].mime.includes('csv') ? '.csv' : '.xlsx'}"`);
   res.setHeader('Content-Type', rows[0].mime);
   res.setHeader('Cache-Control', 'private, max-age=86400');
   res.send(rows[0].data);

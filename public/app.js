@@ -154,6 +154,7 @@ const NAV = [
   ['echeancier', 'Échéancier & lettrage'],
   ['balance', 'Balance & grand livre'],
   ['plan', 'Plan comptable'],
+  ['ouverture', 'Ouverture d\'exercice'],
   ['etats', 'Bilan & résultat'],
   ['immobilisations', 'Immobilisations'],
   ['controles', 'Contrôles'],
@@ -281,7 +282,7 @@ async function route() {
   if (isClient() && !CLIENT_NAV.some(([id]) => id === page) && page !== 'documents') { location.hash = '#/dashboard'; return; }
   const loader = root.querySelector('#top-loader');
   loader?.classList.add('on');
-  const views = { dashboard: viewDashboard, documents: arg ? () => viewDocument(Number(arg)) : viewDocuments, journal: viewJournal, balance: viewBalance, ledger: () => viewLedger(arg), tva: viewTva, declaration: viewDeclaration, assistant: () => { openAssistant(); return viewDashboard(); }, echeancier: viewEcheancier, etats: viewEtats, immobilisations: viewImmobilisations, controles: viewControles, plan: viewPlanComptable, telephone: viewPhone, clients: viewClients, dossiers: viewClients, aide: viewHelp };
+  const views = { dashboard: viewDashboard, documents: arg ? () => viewDocument(Number(arg)) : viewDocuments, journal: viewJournal, balance: viewBalance, ledger: () => viewLedger(arg), tva: viewTva, declaration: viewDeclaration, assistant: () => { openAssistant(); return viewDashboard(); }, echeancier: viewEcheancier, etats: viewEtats, immobilisations: viewImmobilisations, controles: viewControles, plan: viewPlanComptable, ouverture: viewOuverture, telephone: viewPhone, clients: viewClients, dossiers: viewClients, aide: viewHelp };
   try {
     await (views[page] || viewDashboard)();
   } catch (err) {
@@ -424,7 +425,7 @@ function uploadCard() {
     <h2>Ajouter des documents</h2>
     <div class="dropzone" id="dropzone">
       <div class="drop-icon" aria-hidden="true">📄</div>
-      <p><b>Glissez vos factures, tickets ou relevés bancaires ici</b> — autant que vous voulez en une fois<br><span class="muted small">PDF, JPG, PNG. L'IA les lit et passe les écritures automatiquement.</span></p>
+      <p><b>Glissez vos factures, tickets ou relevés bancaires ici</b> — autant que vous voulez en une fois<br><span class="muted small">PDF, photos, Excel (.xlsx) ou CSV. L'IA les lit et passe les écritures automatiquement.</span></p>
       <div class="row" style="justify-content:center">
         <select id="upload-mode" style="width:auto" aria-label="Regroupement des fichiers">
           <option value="separate">Chaque fichier = un document</option>
@@ -436,7 +437,7 @@ function uploadCard() {
           <option value="facture_vente">Factures de vente</option>
           <option value="releve_bancaire">Relevés bancaires</option>
         </select>
-        <label class="btn primary" style="margin:0;color:#fff">Choisir des fichiers<input type="file" id="file-input" multiple accept="image/*,application/pdf" class="hidden"></label>
+        <label class="btn primary" style="margin:0;color:#fff">Choisir des fichiers<input type="file" id="file-input" multiple accept="image/*,application/pdf,.xlsx,.csv" class="hidden"></label>
       </div>
       <div id="upload-status" class="small muted" style="margin-top:8px">${esc(uploadReport?.status || '')}</div>
       <div class="progress hidden" id="upload-progress"><div></div></div>
@@ -444,6 +445,8 @@ function uploadCard() {
     </div>
   </div>`;
 }
+
+const isSheetMime = (m) => /spreadsheetml|text\/csv/.test(m || '');
 
 // Résultat du dernier envoi, conservé quand la page se rafraîchit (documents en cours).
 let uploadReport = null;
@@ -457,7 +460,7 @@ function bindUpload(after) {
   const bar = main().querySelector('#upload-progress');
   const BATCH = 8; // fichiers par envoi : de gros lots passent aussi sur une connexion lente
   const send = async (fileList) => {
-    const files = [...fileList].filter((f) => f.type.startsWith('image/') || f.type === 'application/pdf');
+    const files = [...fileList].filter((f) => f.type.startsWith('image/') || f.type === 'application/pdf' || /\.(xlsx|csv|xls)$/i.test(f.name));
     if (!files.length) return;
     const mode = main().querySelector('#upload-mode').value;
     const typeHint = main().querySelector('#type-hint').value;
@@ -588,8 +591,8 @@ async function viewDocument(id) {
   const notes = (doc.warnings || []).filter((w) => w.startsWith('Note IA'));
   const warnings = (doc.warnings || []).filter((w) => !w.startsWith('Note IA'));
   const preview = pages
-    .map((p) => (p.mime === 'application/pdf'
-      ? `<iframe src="/api/documents/${doc.id}/pages/${p.page_no}" title="Page ${p.page_no}"></iframe>`
+    .map((p) => (p.mime === 'application/pdf' || isSheetMime(p.mime)
+      ? `<iframe src="/api/documents/${doc.id}/pages/${p.page_no}" title="Page ${p.page_no}"></iframe>${isSheetMime(p.mime) ? `<a class="btn small" href="/api/documents/${doc.id}/pages/${p.page_no}?download=1">⬇ Fichier d'origine</a>` : ''}`
       : `<a href="/api/documents/${doc.id}/pages/${p.page_no}" target="_blank"><img src="/api/documents/${doc.id}/pages/${p.page_no}" alt="Page ${p.page_no}" loading="lazy"></a>`))
     .join('');
 
@@ -707,7 +710,7 @@ function extractedDetails(x = {}) {
 const PEEK_PAGES = [
   ['documents', 'Documents'], ['journal', 'Écritures'], ['balance', 'Balance'], ['ledger', 'Grand livre'],
   ['dashboard', 'Tableau de bord'], ['echeancier', 'Échéancier'], ['etats', 'Bilan & résultat'], ['tva', 'TVA'],
-  ['declaration', 'Déclaration'], ['immobilisations', 'Immobilisations'], ['controles', 'Contrôles'], ['plan', 'Plan comptable'],
+  ['declaration', 'Déclaration'], ['immobilisations', 'Immobilisations'], ['controles', 'Contrôles'], ['plan', 'Plan comptable'], ['ouverture', 'Ouverture'],
 ];
 const EMBED_HIDDEN = ['clients', 'dossiers', 'telephone', 'aide', 'assistant'];
 const SIDEBAR_W = 260;
@@ -1163,11 +1166,12 @@ async function viewJournal() {
 let journalSearch = '';
 
 // Saisie manuelle (ou modification) d'une écriture, dans une fenêtre.
-function openEntryModal(entry, onSaved) {
+function openEntryModal(entry, onSaved, defaults = {}) {
   const isNew = !entry;
   const e = entry || {
     journal: 'OD', entry_date: new Date().toISOString().slice(0, 10), label: '', piece_ref: '', status: 'draft',
     lines: [{ account: '', label: '', debit: '', credit: '' }, { account: '', label: '', debit: '', credit: '' }],
+    ...defaults,
   };
   const journals = state.plan.journals;
   const lineRow = (l = {}) => `
@@ -1585,6 +1589,97 @@ function viewHelp() {
     </dl>
     <p class="small muted">EasyCompta automatise la saisie. Les états de fin d'année (bilan, état de résultat, déclarations) restent à faire valider par un expert-comptable.</p>
   </div>`;
+}
+
+// --- Ouverture d'exercice (à-nouveaux) ------------------------------------------------
+
+let anYear = new Date().getFullYear();
+async function viewOuverture() {
+  await loadPlan();
+  const c = company();
+  const d = await api(`/companies/${c.id}/openings?year=${anYear}`);
+  const total = (k) => d.lines.reduce((s, l) => s + Number(l[k] || 0), 0);
+  const years = [1, 0, -1, -2, -3, -4].map((i) => new Date().getFullYear() + i);
+  const status = d.kind === 'manual'
+    ? `<div class="alert info"><b>Balance d'ouverture saisie</b> par le cabinet pour ${anYear} (${d.lines.length} comptes). Elle n'est jamais modifiée automatiquement.
+        <div class="row" style="margin-top:8px"><button class="small danger" id="an-delete">Supprimer et revenir au calcul automatique</button></div></div>`
+    : d.kind === 'auto'
+      ? `<div class="alert info"><b>À-nouveaux calculés automatiquement</b> : soldes au 31/12/${anYear - 1} des comptes de bilan, et résultat ${anYear - 1} repris en 13. Ils se mettent à jour tout seuls quand une écriture de ${anYear - 1} ou d'avant change.</div>`
+      : d.previous_entries
+        ? `<div class="alert warn">Pas encore d'à-nouveaux pour ${anYear}. Voici ce qui sera repris (soldes au 31/12/${anYear - 1}).
+            <div class="row" style="margin-top:8px"><button class="primary small" id="an-generate">Passer les à-nouveaux ${anYear}</button></div></div>`
+        : `<div class="alert warn"><b>Première année suivie dans EasyCompta ?</b> Importez la balance de clôture de ${anYear - 1} (fournie par l'ancien comptable ou l'ancien logiciel) : elle devient la balance d'ouverture ${anYear}.</div>`;
+  main().innerHTML = `
+    <div class="page-head"><h1>Ouverture d'exercice</h1>
+      <select id="an-year" style="width:auto">${years.map((y) => `<option ${y === anYear ? 'selected' : ''}>${y}</option>`).join('')}</select>
+      <span class="spacer"></span>${d.lines.length && !d.preview ? '<button id="an-export">⬇ Exporter (Excel)</button>' : ''}</div>
+    <p class="muted">Au 1er janvier, les soldes des comptes de bilan (banque, caisse, clients, fournisseurs, TVA, capital, immobilisations…) de l'année précédente sont repris : ce sont les <b>à-nouveaux</b> (journal AN). Les charges et produits repartent de zéro ; le résultat de l'année passe en capitaux propres.</p>
+    ${status}
+    <div class="grid-2" style="margin-bottom:16px">
+      <div class="card">
+        <h2>Importer une balance d'ouverture (Excel)</h2>
+        <p class="small muted">Fichier .xlsx ou CSV avec les colonnes <b>Compte</b>, <b>Intitulé</b> (facultatif), <b>Débit</b> et <b>Crédit</b> (ou une seule colonne <b>Solde</b>). Uniquement les comptes de bilan (classes 1 à 5), total débit = total crédit.</p>
+        <div class="row"><label class="btn primary" style="margin:0;color:#fff">⬆ Choisir le fichier<input type="file" id="an-file" accept=".xlsx,.csv" class="hidden"></label>
+          <button class="ghost small" id="an-template">⬇ Modèle à remplir</button></div>
+        <div id="an-result"></div>
+      </div>
+      <div class="card">
+        <h2>Saisir à la main</h2>
+        <p class="small muted">Pour quelques comptes seulement : une écriture du journal AN datée du 01/01/${anYear}, avec les suggestions du plan comptable.</p>
+        <button id="an-manual">＋ Saisir la balance d'ouverture</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>${d.preview ? 'Aperçu des à-nouveaux' : `À-nouveaux ${anYear}`}</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Compte</th><th>Intitulé</th><th class="num">Débit</th><th class="num">Crédit</th></tr></thead>
+        <tbody>${d.lines.map((l) => `<tr><td class="mono"><a href="#/ledger/${esc(l.account)}">${esc(l.account)}</a></td><td>${esc(accountLabelOf(l.account) || l.account_label)}${l.third_party && l.third_party !== l.account_label ? ` <span class="small muted">· ${esc(l.third_party)}</span>` : ''}</td>
+          <td class="num">${Number(l.debit) ? money(l.debit) : ''}</td><td class="num">${Number(l.credit) ? money(l.credit) : ''}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Aucun solde à reprendre.</td></tr>'}</tbody>
+        ${d.lines.length ? `<tfoot><tr><td colspan="2">Total</td><td class="num">${money(total('debit'))}</td><td class="num">${money(total('credit'))}</td></tr></tfoot>` : ''}
+      </table></div>
+    </div>`;
+  main().querySelector('#an-year').addEventListener('change', (e) => { anYear = Number(e.target.value); viewOuverture(); });
+  main().querySelector('#an-generate')?.addEventListener('click', async () => {
+    await api(`/companies/${c.id}/openings/${anYear}/generate`, { method: 'POST' });
+    toast(`À-nouveaux ${anYear} passés`);
+    viewOuverture();
+  });
+  main().querySelector('#an-delete')?.addEventListener('click', async () => {
+    if (!confirm(`Supprimer la balance d'ouverture ${anYear} saisie ?`)) return;
+    await api(`/companies/${c.id}/openings/${anYear}/manual`, { method: 'DELETE' });
+    toast('Balance d\'ouverture supprimée');
+    viewOuverture();
+  });
+  main().querySelector('#an-file').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (d.kind === 'manual' && !confirm('Remplacer la balance d\'ouverture déjà saisie ?')) return;
+    const form = new FormData();
+    form.append('file', file);
+    const box = main().querySelector('#an-result');
+    box.innerHTML = '<div class="alert info" style="margin-top:10px">Import en cours…</div>';
+    try {
+      const r = await api(`/companies/${c.id}/openings/${anYear}/import`, { method: 'POST', form });
+      toast(`Balance d'ouverture importée : ${r.lines} comptes, ${money(r.total)} DT`);
+      viewOuverture();
+    } catch (err) {
+      box.innerHTML = `<div class="alert error" style="margin-top:10px">${esc(err.message)}</div>`;
+    }
+  });
+  main().querySelector('#an-template').addEventListener('click', () => {
+    downloadCSV(`modele-balance-ouverture-${anYear}`, ['Compte', 'Intitulé', 'Débit', 'Crédit'], [
+      ['10100000', 'Capital social', '', 10000],
+      ['53210000', 'Banque', 12000, ''],
+      ['40110001', 'Fournisseur X', '', 2000],
+    ]);
+  });
+  main().querySelector('#an-manual').addEventListener('click', () => openEntryModal(null, viewOuverture, {
+    journal: 'AN', entry_date: `${anYear}-01-01`, label: `Balance d'ouverture ${anYear}`, piece_ref: `AN-${anYear}`,
+  }));
+  main().querySelector('#an-export')?.addEventListener('click', () => {
+    downloadCSV(`a-nouveaux-${c.name}-${anYear}`, ['Compte', 'Intitulé', 'Débit', 'Crédit'],
+      d.lines.map((l) => [l.account, accountLabelOf(l.account) || l.account_label, Number(l.debit), Number(l.credit)]));
+  });
 }
 
 // --- Graphique et contrôles (tableau de bord) ------------------------------------
@@ -2223,7 +2318,7 @@ async function viewClientHome(seq = routeSeq) {
 function viewClientDocument({ document: doc, pages }) {
   const x = doc.extracted || {};
   const inv = x.invoice || {};
-  const preview = pages.map((p) => (p.mime === 'application/pdf'
+  const preview = pages.map((p) => (p.mime === 'application/pdf' || isSheetMime(p.mime)
     ? `<iframe src="/api/documents/${doc.id}/pages/${p.page_no}" title="Page ${p.page_no}"></iframe>`
     : `<img src="/api/documents/${doc.id}/pages/${p.page_no}" alt="Page ${p.page_no}" loading="lazy">`)).join('');
   const statusText = {

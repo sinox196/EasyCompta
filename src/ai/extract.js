@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { EXPENSE_CATEGORIES, BANK_CATEGORIES } from '../accounting/plan-comptable.js';
 import { extractWithGemini, askGemini, GeminiError, GEMINI_MODEL } from './gemini.js';
+import { isSheet, sheetToText } from './sheet.js';
 
 const MODEL = process.env.AI_MODEL || 'claude-opus-5-5';
 const EFFORT = process.env.AI_EFFORT || 'medium';
@@ -109,6 +110,8 @@ function categoryList(categories) {
 
 const SYSTEM_PROMPT = `Tu es l'assistant de saisie comptable d'un cabinet tunisien. On te donne des pages scannées (souvent photographiées au téléphone) : factures, avoirs, tickets de caisse ou relevés bancaires d'une entreprise tunisienne. Tu en extrais les données exactes ; un programme génère ensuite les écritures comptables à partir de ta réponse.
 
+Certaines pages peuvent être des tableurs (Excel ou CSV) convertis en texte : relevé bancaire exporté de la banque, liste de factures, journal des ventes ou des achats, état de caisse. Lis chaque ligne utile ; dans une liste de factures, chaque facture est un document distinct.
+
 Un envoi contient UN OU PLUSIEURS documents distincts : plusieurs factures photographiées à la suite, un PDF qui regroupe plusieurs factures, deux tickets sur une même photo. Retourne dans "documents" un élément par document distinct, dans l'ordre, sans en oublier aucun. Les pages d'un même document (page 1/2 et 2/2, même numéro de facture, suite d'un relevé) forment UN seul élément. Pour chaque élément, "pages" liste les numéros des pages (à partir de 1) où il apparaît.
 
 Contexte tunisien :
@@ -162,12 +165,18 @@ export async function extractDocument(company, pages, typeHint = 'auto') {
   const userText = [`Envoi de ${pages.length} page(s), numérotées de 1 à ${pages.length} dans l'ordre. Repère chaque document distinct et extrais ses données selon le schéma.`, HINTS[typeHint] || '']
     .filter(Boolean)
     .join('\n');
+  // Les tableurs (Excel, CSV) sont transmis à l'IA sous forme de texte.
+  pages = await Promise.all(pages.map(async (p, i) => (isSheet(p.mime)
+    ? { ...p, text: `Page ${i + 1} — tableur (${p.mime.includes('csv') ? 'CSV' : 'Excel'}) converti en texte, une ligne par ligne du tableur, colonnes séparées par « | » :\n${await sheetToText(p.data, p.mime)}` }
+    : p)));
   if (PROVIDER === 'gemini') {
     return splitExtraction(await extractWithGemini(buildSystemPrompt(company), pages, userText, EXTRACTION_SCHEMA));
   }
 
   const content = pages.map((p) =>
-    p.mime === 'application/pdf'
+    p.text
+      ? { type: 'text', text: p.text }
+      : p.mime === 'application/pdf'
       ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: p.data.toString('base64') } }
       : { type: 'image', source: { type: 'base64', media_type: p.mime, data: p.data.toString('base64') } }
   );

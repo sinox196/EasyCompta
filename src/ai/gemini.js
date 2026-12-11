@@ -83,7 +83,7 @@ export async function extractWithGemini(system, pages, userText, schema) {
 }
 
 async function extractWithModel(model, system, pages, userText, schema) {
-  const parts = pages.map((p) => ({ inline_data: { mime_type: p.mime, data: p.data.toString('base64') } }));
+  const parts = pages.map((p) => (p.text ? { text: p.text } : { inline_data: { mime_type: p.mime, data: p.data.toString('base64') } }));
   const base = {
     systemInstruction: { parts: [{ text: system }] },
     generationConfig: { temperature: 0, maxOutputTokens: 32768, responseMimeType: 'application/json' },

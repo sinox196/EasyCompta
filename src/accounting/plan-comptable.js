@@ -83,6 +83,7 @@ export const JOURNALS = {
   BQ: 'Journal de banque',
   CAI: 'Journal de caisse',
   OD: 'Opérations diverses',
+  AN: 'À nouveaux (ouverture)',
 };
 
 export const DOC_TYPES = {

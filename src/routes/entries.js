@@ -7,6 +7,7 @@ import { partnerKey } from '../accounting/entries.js';
 import { computeDeclaration } from '../accounting/declaration.js';
 import { afterChange } from '../worker.js';
 import { loadPlan } from '../accounting/plan.js';
+import { openingFilter } from '../accounting/opening.js';
 import { ACCOUNTS, JOURNALS, DOC_TYPES, EXPENSE_CATEGORIES, BANK_CATEGORIES, accountLabel } from '../accounting/plan-comptable.js';
 
 export const entriesRouter = Router();
@@ -17,10 +18,14 @@ entriesRouter.get('/plan-comptable', (req, res) => {
 
 entriesRouter.use(requireAuth);
 
-function periodFilter(req, params, alias = 'e') {
+// opening : n'inclure les à-nouveaux que s'ils ouvrent la période (voir opening.js),
+// pour les soldes (balance, grand livre). Le journal, lui, liste toutes les écritures.
+function periodFilter(req, params, alias = 'e', { opening = false } = {}) {
   let sql = '';
+  let fromRef = null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(req.query.from || '')) {
     params.push(req.query.from);
+    fromRef = `$${params.length}::date`;
     sql += ` AND ${alias}.entry_date >= $${params.length}`;
   }
   if (/^\d{4}-\d{2}-\d{2}$/.test(req.query.to || '')) {
@@ -31,6 +36,7 @@ function periodFilter(req, params, alias = 'e') {
     params.push(req.query.status);
     sql += ` AND ${alias}.status = $${params.length}`;
   }
+  if (opening) sql += ` AND ${openingFilter(alias, fromRef)}`;
   return sql;
 }
 
@@ -162,8 +168,8 @@ entriesRouter.post('/companies/:companyId/entries', loadCompany, async (req, res
   const journal = JOURNALS[req.body?.journal] ? req.body.journal : 'OD';
   const id = await withTransaction(async (client) => {
     const { rows } = await client.query(
-      `INSERT INTO entries (company_id, journal, entry_date, piece_ref, label, status) VALUES ($1, $2, $3, $4, $5, 'validated') RETURNING id`,
-      [req.company.id, journal, date, String(req.body?.piece_ref || '').slice(0, 100), String(req.body?.label || '').slice(0, 250)]
+      `INSERT INTO entries (company_id, journal, entry_date, piece_ref, label, status, opening) VALUES ($1, $2, $3, $4, $5, 'validated', $6) RETURNING id`,
+      [req.company.id, journal, date, String(req.body?.piece_ref || '').slice(0, 100), String(req.body?.label || '').slice(0, 250), journal === 'AN' ? 'manual' : null]
     );
     await writeLines(client, rows[0].id, lines);
     return rows[0].id;
@@ -193,7 +199,7 @@ entriesRouter.get('/companies/:companyId/stats', loadCompany, async (req, res) =
         COALESCE(sum(CASE WHEN l.account = '532' OR l.account LIKE '532%' THEN l.debit - l.credit END), 0) AS banque,
         count(DISTINCT e.id)::int AS entries
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
-      WHERE e.company_id = $1 AND date_part('year', e.entry_date) = $2`,
+      WHERE e.company_id = $1 AND e.journal <> 'AN' AND date_part('year', e.entry_date) = $2`,
     [req.company.id, Number(req.query.year) || new Date().getFullYear()]
   );
   res.json({ documents: Object.fromEntries(docs.map((d) => [d.status, d.n])), totals: totals[0] });
@@ -201,7 +207,7 @@ entriesRouter.get('/companies/:companyId/stats', loadCompany, async (req, res) =
 
 entriesRouter.get('/companies/:companyId/balance', loadCompany, async (req, res) => {
   const params = [req.company.id];
-  const where = periodFilter(req, params);
+  const where = periodFilter(req, params, 'e', { opening: true });
   const { rows } = await query(
     `SELECT l.account, max(l.account_label) AS account_label, sum(l.debit) AS debit, sum(l.credit) AS credit
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
@@ -217,7 +223,7 @@ entriesRouter.get('/companies/:companyId/ledger', loadCompany, async (req, res) 
   const account = String(req.query.account || '');
   if (account && !/^\d{1,10}$/.test(account)) return res.status(400).json({ error: 'Compte invalide' });
   const params = [req.company.id, `${account}%`];
-  const where = periodFilter(req, params);
+  const where = periodFilter(req, params, 'e', { opening: true });
   const { rows } = await query(
     `SELECT e.id AS entry_id, to_char(e.entry_date, 'YYYY-MM-DD') AS entry_date, e.journal, e.piece_ref, e.document_id,
             l.account, l.account_label, l.label, l.third_party, l.debit, l.credit
@@ -238,7 +244,7 @@ entriesRouter.get('/companies/:companyId/tva', loadCompany, async (req, res) => 
             COALESCE(sum(CASE WHEN (l.account LIKE '43662%' OR l.account LIKE '43663%' OR l.account LIKE '43666%') THEN l.debit - l.credit END), 0) AS deductible,
             COALESCE(sum(CASE WHEN l.account LIKE '7%' THEN l.credit - l.debit END), 0) AS chiffre_affaires
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
-      WHERE e.company_id = $1 AND date_part('year', e.entry_date) = $2
+      WHERE e.company_id = $1 AND e.journal <> 'AN' AND date_part('year', e.entry_date) = $2
       GROUP BY 1 ORDER BY 1`,
     [req.company.id, year]
   );
@@ -261,13 +267,13 @@ entriesRouter.get('/companies/:companyId/declaration', loadCompany, async (req, 
               COALESCE(sum(CASE WHEN l.account LIKE '7%' THEN l.credit - l.debit END), 0) AS ca_ht,
               COALESCE(sum(CASE WHEN l.account LIKE '432%' THEN l.credit - l.debit END), 0) AS rs
          FROM entries e JOIN entry_lines l ON l.entry_id = e.id
-        WHERE e.company_id = $1 AND e.entry_date >= $2::date AND e.entry_date < ($2::date + interval '1 month')`,
+        WHERE e.company_id = $1 AND e.journal <> 'AN' AND e.entry_date >= $2::date AND e.entry_date < ($2::date + interval '1 month')`,
       [id, start]
     ),
     query(
       `SELECT to_char(e.entry_date, 'YYYY-MM') AS month, ${totals}
          FROM entries e JOIN entry_lines l ON l.entry_id = e.id
-        WHERE e.company_id = $1 AND e.entry_date < $2::date GROUP BY 1`,
+        WHERE e.company_id = $1 AND e.journal <> 'AN' AND e.entry_date < $2::date GROUP BY 1`,
       [id, start]
     ),
     query(
