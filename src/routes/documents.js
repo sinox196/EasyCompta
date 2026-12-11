@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { sheetMimeOf, isSheet, sheetToHtml } from '../ai/sheet.js';
 import { query, withTransaction } from '../db.js';
 import { requireAuth, loadCompany } from '../auth.js';
-import { kickWorker, afterChange, rebuildDocument } from '../worker.js';
+import { kickWorker, afterChange, rebuildDocument, rebuildCompanyDocuments } from '../worker.js';
 import { isForeignCurrency } from '../accounting/entries.js';
 import { ensurePlan } from '../accounting/plan.js';
 import { aiConfigured } from '../ai/extract.js';
@@ -283,6 +283,19 @@ documentsRouter.post('/documents/:id/fx', loadDocument, async (req, res) => {
   inv.fx = { ...(inv.fx || {}), currency: String(inv.currency).trim().toUpperCase(), rate, source: 'taux saisi' };
   await rebuildDocument(req.doc, extracted);
   res.json({ ok: true });
+});
+
+// Recalcul des écritures avec les règles actuelles, à partir de ce que l'IA a déjà lu
+// (aucun nouvel appel à l'IA).
+documentsRouter.post('/documents/:id/rebuild', loadDocument, async (req, res) => {
+  if (!req.doc.extracted || !['done', 'review'].includes(req.doc.status)) return res.status(400).json({ error: 'Document pas encore lu par l\'IA' });
+  await rebuildDocument(req.doc, req.doc.extracted, { review: false });
+  res.json({ ok: true });
+});
+
+documentsRouter.post('/companies/:companyId/documents/rebuild', loadCompany, async (req, res) => {
+  if (req.role === 'client') return res.status(403).json({ error: 'Réservé au cabinet comptable' });
+  res.json({ rebuilt: await rebuildCompanyDocuments(req.company.id) });
 });
 
 documentsRouter.post('/documents/:id/validate', loadDocument, async (req, res) => {

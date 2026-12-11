@@ -630,7 +630,9 @@ async function viewDocuments(seq = routeSeq) {
   const filters = [['', 'Tous'], ['review', 'À vérifier'], ['pending', 'En attente'], ['processing', 'En cours'], ['done', 'Comptabilisés'], ['duplicate', 'Doublons'], ['error', 'Erreurs']];
   if (seq !== routeSeq) return;
   main().innerHTML = `
-    <div class="page-head"><h1>Documents</h1><span class="spacer"></span><button id="docs-export">⬇ Exporter la liste</button></div>
+    <div class="page-head"><h1>Documents</h1><span class="spacer"></span>
+      ${isClient() ? '' : '<button id="docs-rebuild" title="Recalcule les écritures des documents déjà lus avec les règles actuelles (libellé unique, retenues à la source, devises…), sans relancer l\'IA. Les écritures validées par le cabinet ne sont pas touchées.">↻ Appliquer les règles actuelles</button>'}
+      <button id="docs-export">⬇ Exporter la liste</button></div>
     ${uploadCard()}
     <div class="card" style="margin-top:16px">
       <div class="row" style="margin-bottom:10px">${filters.map(([v, l]) => `<button class="${docFilter === v ? 'primary' : ''}" data-filter="${v}">${l}</button>`).join('')}
@@ -640,6 +642,16 @@ async function viewDocuments(seq = routeSeq) {
   main().querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { docFilter = b.dataset.filter; viewDocuments(); }));
   bindUpload(() => viewDocuments());
   bindDocRows();
+  main().querySelector('#docs-rebuild')?.addEventListener('click', async (ev) => {
+    if (!confirm('Recalculer les écritures des documents déjà lus avec les règles actuelles (libellé unique, retenues à la source, devises) ?\n\nL\'IA n\'est pas relancée (aucun crédit utilisé). Les documents dont une écriture a été validée par le cabinet (en vert) ne sont pas modifiés.')) return;
+    ev.target.disabled = true;
+    try {
+      const r = await api(`/companies/${c.id}/documents/rebuild`, { method: 'POST' });
+      toast(r.rebuilt ? `${r.rebuilt} document(s) recalculé(s)` : 'Aucun document à recalculer');
+      refreshCompanyCounts();
+      viewDocuments();
+    } catch (err) { toast(err.message, 'error'); ev.target.disabled = false; }
+  });
   main().querySelector('#docs-export').addEventListener('click', () => {
     downloadCSV(`documents-${c.name}`, ['N°', 'Reçu le', 'Source', 'Type', 'Document', 'Statut', 'Erreur'],
       documents.map((d) => [d.id, fmtDateTime(d.created_at), d.source === 'mobile' ? 'Téléphone' : 'Web', DOC_TYPE_LABELS[d.doc_type] || '', d.summary || d.original_name, STATUS_TEXT[d.status] || d.status, d.error || '']));
@@ -706,6 +718,7 @@ async function viewDocument(id) {
               <option value="releve_bancaire">C'est un relevé bancaire</option>
             </select>
             <button id="reprocess">↻ Relancer l'IA</button>
+            ${doc.extracted && ['done', 'review'].includes(doc.status) ? '<button id="rebuild" title="Refaire les écritures avec les règles actuelles à partir de ce que l\'IA a déjà lu (aucun crédit IA)">↻ Recalculer les écritures (sans IA)</button>' : ''}
             <span class="spacer"></span>
             <button class="danger" id="delete-doc">Supprimer le document</button>
           </div>
@@ -734,6 +747,15 @@ async function viewDocument(id) {
     await api(`/documents/${doc.id}/not-duplicate`, { method: 'POST' });
     toast('Le document va être comptabilisé');
     viewDocument(id);
+  });
+  main().querySelector('#rebuild')?.addEventListener('click', async () => {
+    if (entries.some(isHumanValidated) && !confirm('Des écritures de ce document ont été validées à la main : elles seront remplacées. Continuer ?')) return;
+    try {
+      await api(`/documents/${doc.id}/rebuild`, { method: 'POST' });
+      toast('Écritures recalculées avec les règles actuelles');
+      refreshCompanyCounts();
+      viewDocument(id);
+    } catch (err) { toast(err.message, 'error'); }
   });
   main().querySelector('#reprocess').addEventListener('click', async () => {
     await api(`/documents/${doc.id}/reprocess`, { method: 'POST', body: { type_hint: main().querySelector('#reprocess-type').value } });
@@ -1190,9 +1212,14 @@ function bindEntryEditor(card) {
     markAccLabel(tr);
   };
   card.querySelectorAll('tbody tr').forEach(bindRow);
+  // Un seul libellé : modifier celui de l'écriture le recopie sur toutes les lignes.
+  card.querySelector('.head [name=label]').addEventListener('input', (ev) => {
+    card.querySelectorAll('tbody [name=label]').forEach((i) => { i.value = ev.target.value; });
+  });
   card.querySelector('[data-add]').addEventListener('click', () => {
     const tbody = card.querySelector('tbody');
     tbody.insertAdjacentHTML('beforeend', card.querySelector('.row-tpl').innerHTML);
+    tbody.lastElementChild.querySelector('[name=label]').value = card.querySelector('.head [name=label]').value;
     bindRow(tbody.lastElementChild);
   });
   card.querySelector('[data-del-entry]').addEventListener('click', async () => {
@@ -1415,7 +1442,7 @@ function openEntryModal(entry, onSaved, defaults = {}) {
   wrap.addEventListener('click', (ev) => { if (ev.target === wrap) close(); });
   document.addEventListener('keydown', function esc(ev) { if (ev.key === 'Escape') { close(); document.removeEventListener('keydown', esc); } });
   wrap.querySelector('[data-add]').addEventListener('click', () => {
-    tbody.insertAdjacentHTML('beforeend', lineRow());
+    tbody.insertAdjacentHTML('beforeend', lineRow({ label: wrap.querySelector('.head [name=label]').value }));
     bindRow(tbody.lastElementChild);
     tbody.lastElementChild.querySelector('[name=account]').focus();
   });
