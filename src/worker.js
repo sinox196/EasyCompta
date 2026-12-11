@@ -149,19 +149,37 @@ async function saveExtraction(doc, company, extracted, rules, splitNote) {
 
 // Recalcule les écritures d'un document à partir de ce que l'IA a lu, sans la rappeler
 // (nouveau taux de change par exemple). Les écritures repassent « à vérifier ».
-export async function rebuildDocument(doc, extracted) {
+// review : forcer « à vérifier » (taux modifié à la main) ; sinon même règle qu'à la lecture.
+export async function rebuildDocument(doc, extracted, { review = true, after = true } = {}) {
   const { rows } = await query('SELECT * FROM companies WHERE id = $1', [doc.company_id]);
   await ensurePlan(doc.company_id);
+  await attachFx(extracted, isForeignCurrency);
   const built = buildEntries(extracted, rows[0], await loadRules(doc.company_id));
   await mapEntriesToPlan(doc.company_id, built.entries, { createAuxiliaries: extracted.doc_type !== 'releve_bancaire' });
+  const toReview = review || built.needsReview;
   await withTransaction(async (client) => {
-    await saveEntries(client, doc, built.entries, 'draft');
+    await saveEntries(client, doc, built.entries, toReview ? 'draft' : 'validated');
     await client.query(
-      `UPDATE documents SET status = 'review', extracted = $2, warnings = $3, summary = $4, error = NULL WHERE id = $1`,
-      [doc.id, JSON.stringify(extracted), JSON.stringify(built.warnings), built.summary]
+      `UPDATE documents SET status = $5, extracted = $2, warnings = $3, summary = $4, error = NULL WHERE id = $1`,
+      [doc.id, JSON.stringify(extracted), JSON.stringify(built.warnings), built.summary, toReview ? 'review' : 'done']
     );
   });
-  await afterChange(doc.company_id);
+  if (after) await afterChange(doc.company_id);
+}
+
+// Documents déjà comptabilisés dont aucune écriture n'a été validée par une personne :
+// leurs écritures sont recalculées avec les règles actuelles (sans rappeler l'IA).
+export async function rebuildCompanyDocuments(companyId) {
+  const { rows } = await query(
+    `SELECT d.* FROM documents d
+      WHERE d.company_id = $1 AND d.status IN ('done', 'review') AND d.extracted IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.document_id = d.id AND e.validated_by IS NOT NULL)
+      ORDER BY d.id`,
+    [companyId]
+  );
+  for (const doc of rows) await rebuildDocument(doc, doc.extracted, { review: false, after: false });
+  if (rows.length) await afterChange(companyId);
+  return rows.length;
 }
 
 // Après chaque changement d'écritures : lettrage et immobilisations automatiques.
