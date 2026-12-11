@@ -175,8 +175,7 @@ function renderAuth(mode = 'login') {
       <form id="auth-form">
         ${mode === 'register' ? `
           <div class="field"><label for="f-name">Votre nom</label><input id="f-name" name="name" autocomplete="name"></div>
-          <div class="field"><label for="f-cabinet">Nom de votre cabinet (ou de votre société)</label><input id="f-cabinet" name="cabinet_name" required></div>
-          <div class="field"><label for="f-company">Premier dossier client <span class="muted">(facultatif)</span></label><input id="f-company" name="company_name" placeholder="Vous pourrez en ajouter d'autres ensuite"></div>` : ''}
+          <div class="field"><label for="f-cabinet">Nom de votre cabinet (ou de votre société)</label><input id="f-cabinet" name="cabinet_name" required></div>` : ''}
         <div class="field"><label for="f-email">Email</label><input id="f-email" name="email" type="email" autocomplete="email" required></div>
         <div class="field"><label for="f-pass">Mot de passe</label><input id="f-pass" name="password" type="password" minlength="8" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" required></div>
         <div id="auth-error" class="alert error hidden"></div>
