@@ -93,7 +93,7 @@ function render() {
       <input id="camera" type="file" accept="image/*" capture="environment" class="hidden">
       <div class="row" style="margin-top:8px;justify-content:center">
         <label class="btn gallery-btn" for="gallery">🖼 Importer depuis la galerie / PDF</label>
-        <input id="gallery" type="file" accept="image/*,application/pdf" multiple class="hidden">
+        <input id="gallery" type="file" accept="image/*,application/pdf,.xlsx,.csv" multiple class="hidden">
       </div>
       <div class="chips gmode" role="radiogroup" aria-label="Photos de la galerie">
         <button class="small ${state.galleryMode === 'separate' ? 'active' : ''}" data-gmode="separate">1 photo = 1 document</button>
@@ -167,7 +167,7 @@ function finishDocument() {
 }
 
 function thumb(p, i, rm) {
-  return `<div class="page">${p.url ? `<img src="${p.url}" alt="Page ${i + 1}">` : '<span>📄 PDF</span>'}<span class="n">${i + 1}</span>${rm ? `<button ${rm} aria-label="Retirer">✕</button>` : ''}</div>`;
+  return `<div class="page">${p.url ? `<img src="${p.url}" alt="Page ${i + 1}">` : `<span>${/\.(xlsx|csv)$/i.test(p.file?.name || '') ? '📊 Excel' : '📄 PDF'}</span>`}<span class="n">${i + 1}</span>${rm ? `<button ${rm} aria-label="Retirer">✕</button>` : ''}</div>`;
 }
 
 function renderPages() {
@@ -205,7 +205,8 @@ async function addFiles(fileList, fromGallery = false) {
   // Galerie : chaque photo devient un document (sauf choix « pages d'un document »).
   // Un PDF est toujours un document complet.
   for (const p of prepared) {
-    const isPdf = p.file.type === 'application/pdf';
+    // PDF et tableurs : toujours un document complet à eux seuls.
+    const isPdf = p.file.type === 'application/pdf' || /\.(xlsx|csv)$/i.test(p.file.name);
     if (fromGallery && (isPdf || state.galleryMode === 'separate')) {
       if (state.pages.length) { state.docs.push(state.pages); state.pages = []; }
       state.docs.push([p]);

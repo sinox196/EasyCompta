@@ -4,6 +4,7 @@ import { buildEntries } from './accounting/entries.js';
 import { fromMillimes } from './accounting/money.js';
 import { runLettrage, syncImmobilisations, findDuplicate } from './accounting/automation.js';
 import { ensurePlan, mapEntriesToPlan } from './accounting/plan.js';
+import { syncOpenings } from './accounting/opening.js';
 
 // File de traitement en arrière-plan, stockée dans PostgreSQL : chaque document
 // envoyé (web ou téléphone) est pris par le worker, lu par l'IA, puis transformé
@@ -149,8 +150,9 @@ export async function afterChange(companyId) {
   try {
     await syncImmobilisations(companyId);
     await runLettrage(companyId);
+    await syncOpenings(companyId);
   } catch (err) {
-    console.error('[auto] lettrage/immobilisations :', err.message);
+    console.error('[auto] lettrage/immobilisations/à-nouveaux :', err.message);
   }
 }
 

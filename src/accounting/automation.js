@@ -7,6 +7,7 @@ import { matchLines } from './lettrage.js';
 import { depreciationFor, dotationAccountFor } from './plan-comptable.js';
 import { loadPlan, accountFor } from './plan.js';
 import { dotationForYear } from './amortissement.js';
+import { openingFilter } from './opening.js';
 
 export async function runLettrage(companyId) {
   // Codes orphelins (facture ou paiement supprimé / modifié) : on les libère.
@@ -22,7 +23,7 @@ export async function runLettrage(companyId) {
        FROM entry_lines l
        JOIN entries e ON e.id = l.entry_id
        LEFT JOIN documents d ON d.id = e.document_id
-      WHERE e.company_id = $1 AND l.lettrage IS NULL
+      WHERE e.company_id = $1 AND l.lettrage IS NULL AND e.opening IS DISTINCT FROM 'auto'
         AND (l.account LIKE '401%' OR l.account LIKE '404%' OR l.account LIKE '411%')`,
     [companyId]
   );
@@ -49,7 +50,7 @@ export async function syncImmobilisations(companyId) {
   const { rows } = await query(
     `SELECT l.id, l.account, l.label, l.debit, e.document_id, to_char(e.entry_date, 'YYYY-MM-DD') AS date
        FROM entry_lines l JOIN entries e ON e.id = l.entry_id
-      WHERE e.company_id = $1 AND l.account LIKE '2%' AND l.account NOT LIKE '28%' AND l.debit > 0
+      WHERE e.company_id = $1 AND e.journal <> 'AN' AND l.account LIKE '2%' AND l.account NOT LIKE '28%' AND l.debit > 0
         AND NOT EXISTS (SELECT 1 FROM immobilisations i WHERE i.entry_line_id = l.id)`,
     [companyId]
   );
@@ -129,7 +130,7 @@ export async function echeancier(companyId) {
             NULLIF(d.extracted->'invoice'->>'due_date', '') AS due_date
        FROM entry_lines l JOIN entries e ON e.id = l.entry_id
        LEFT JOIN documents d ON d.id = e.document_id
-      WHERE e.company_id = $1 AND (l.lettrage IS NULL OR l.lettrage LIKE '%P')
+      WHERE e.company_id = $1 AND (l.lettrage IS NULL OR l.lettrage LIKE '%P') AND e.opening IS DISTINCT FROM 'auto'
         AND ((l.account LIKE '40%' AND l.credit > 0) OR (l.account LIKE '411%' AND l.debit > 0))
       ORDER BY e.entry_date`,
     [companyId]
@@ -183,7 +184,7 @@ export async function runControls(companyId, year) {
   const { rows: bal } = await query(
     `SELECT l.account, sum(l.debit - l.credit) AS solde
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
-      WHERE e.company_id = $1 AND date_part('year', e.entry_date) <= $2
+      WHERE e.company_id = $1 AND date_part('year', e.entry_date) <= $2 AND ${openingFilter('e')}
       GROUP BY l.account`,
     [companyId, year]
   );
@@ -211,7 +212,7 @@ export async function runControls(companyId, year) {
   // Mois de l'année sans relevé bancaire alors qu'il y a des opérations.
   const { rows: months } = await query(
     `SELECT to_char(e.entry_date, 'MM') AS m, bool_or(e.journal = 'BQ') AS bank
-       FROM entries e WHERE e.company_id = $1 AND date_part('year', e.entry_date) = $2 GROUP BY 1 ORDER BY 1`,
+       FROM entries e WHERE e.company_id = $1 AND e.journal <> 'AN' AND date_part('year', e.entry_date) = $2 GROUP BY 1 ORDER BY 1`,
     [companyId, year]
   );
   const missing = months.filter((m) => !m.bank).map((m) => m.m);

@@ -139,6 +139,8 @@ MIGRATIONS.push(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS allow_duplicate 
 MIGRATIONS.push(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS duplicate_of INTEGER`);
 MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS documents_hash_idx ON documents(company_id, file_hash)`);
 // Document séparé automatiquement d'un envoi qui en contenait plusieurs.
+// À-nouveaux : 'auto' (calculés) ou 'manual' (balance d'ouverture saisie ou importée).
+MIGRATIONS.push(`ALTER TABLE entries ADD COLUMN IF NOT EXISTS opening TEXT`);
 MIGRATIONS.push(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS parent_id INTEGER REFERENCES documents(id) ON DELETE SET NULL`);
 // Plan comptable propre à chaque société (initialisé avec le plan tunisien).
 MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS accounts (
