@@ -8,7 +8,7 @@ import { accountsRouter } from './routes/accounts.js';
 import { membersRouter } from './routes/members.js';
 import { openingsRouter } from './routes/openings.js';
 import { startWorker } from './worker.js';
-import { aiConfigured, aiDescription } from './ai/extract.js';
+import { aiConfigured, aiDescription, checkAI } from './ai/extract.js';
 import { authRouter } from './routes/auth.js';
 import { documentsRouter } from './routes/documents.js';
 import { entriesRouter } from './routes/entries.js';
@@ -65,6 +65,7 @@ async function main() {
   await ensureAllPlans();
   app.listen(port, () => console.log(`EasyCompta en ligne sur le port ${port}`));
   if (process.env.WORKER_DISABLED !== '1') startWorker();
+  checkAI();
 }
 
 main().catch((err) => {
