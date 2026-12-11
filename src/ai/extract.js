@@ -280,12 +280,16 @@ function mockOne(typeHint) {
       invoice: emptyInvoice,
       bank: {
         ...emptyBank, bank_name: 'Banque Démo', account_number: '10 000 0000000000000 00', currency: 'TND',
-        period_start: '2026-10-01', period_end: '2026-10-31', opening_balance: 5000, closing_balance: 6430.5,
+        period_start: '2026-10-01', period_end: '2026-10-31', opening_balance: 5000, closing_balance: 6197.21,
         transactions: [
           { date: '2026-10-03', label: 'VIR RECU CLIENT ALPHA SARL', amount_out: 0, amount_in: 2380, category: 'encaissement_client', counterparty: 'Alpha SARL' },
           { date: '2026-10-10', label: 'CHQ 1234567 STEG', amount_out: 214.5, amount_in: 0, category: 'paiement_fournisseur', counterparty: 'STEG' },
           { date: '2026-10-28', label: 'VIR SALAIRES OCT', amount_out: 700, amount_in: 0, category: 'salaire', counterparty: '' },
           { date: '2026-10-31', label: 'FRAIS TENUE DE COMPTE', amount_out: 35, amount_in: 0, category: 'frais_bancaires', counterparty: '' },
+          { date: '2026-10-15', label: 'VIR EMIS TUNISIE TELECOM', amount_out: 1179.09, amount_in: 0, category: 'autre', counterparty: '' },
+          { date: '2026-10-18', label: 'VIR RECU REF 99812', amount_out: 0, amount_in: 1191, category: 'autre', counterparty: '' },
+          { date: '2026-10-20', label: 'PRLV STEG FACT 88123', amount_out: 45.2, amount_in: 0, category: 'autre', counterparty: '' },
+          { date: '2026-10-22', label: 'RETRAIT DAB 4512 SOUSSE', amount_out: 200, amount_in: 0, category: 'autre', counterparty: '' },
         ],
       },
     };
@@ -342,6 +346,73 @@ async function askClaude(system, messages) {
   });
   if (message.stop_reason === 'refusal') throw new PermanentError('L\'assistant a refusé de répondre.');
   return message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+}
+
+// --- Agent : compte proposé pour les mouvements bancaires inconnus ----------------
+// Un seul appel par relevé, effort faible : l'IA choisit parmi les comptes du plan du
+// dossier. Simple suggestion affichée dans « À vérifier », jamais validée seule.
+const SUGGEST_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['suggestions'],
+  properties: {
+    suggestions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['i', 'account', 'reason'],
+        properties: { i: { type: 'integer' }, account: { type: 'string' }, reason: { type: 'string' } },
+      },
+    },
+  },
+};
+
+const MOCK_SUGGEST = [
+  [/steg|sonede/, '606', 'Eau, électricité (mode démo)'],
+  [/loyer/, '613', 'Loyer (mode démo)'],
+  [/dab|retrait|espece/, '5411', 'Retrait d\'espèces (mode démo)'],
+  [/cnss/, '45311', 'Cotisations CNSS (mode démo)'],
+  [/ooredoo|orange|telecom|\btt\b/, '626', 'Téléphone, internet (mode démo)'],
+  [/carburant|agil|shell|total/, '606', 'Carburant (mode démo)'],
+];
+
+/**
+ * @param {object} company
+ * @param {{code:string,label:string}[]} accounts  comptes de détail du dossier
+ * @param {{i:number,date:string,label:string,partner:string,amount:number,sens:'entree'|'sortie'}[]} items
+ * @returns {Promise<{i:number,account:string,reason:string}[]>}
+ */
+export async function suggestBankAccounts(company, accounts, items) {
+  if (!items.length) return [];
+  if (process.env.AI_MOCK === '1') {
+    return items.flatMap((it) => {
+      const text = `${it.label} ${it.partner}`.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      const hit = MOCK_SUGGEST.find(([re]) => re.test(text));
+      return hit ? [{ i: it.i, account: hit[1], reason: hit[2] }] : [];
+    });
+  }
+  if (PROVIDER !== 'claude') return [];
+  const system = `Tu es l'assistant d'un cabinet d'expertise comptable tunisien (plan comptable des entreprises tunisiennes).
+Pour chaque mouvement bancaire de la société « ${company.name} » dont la nature est inconnue, propose le compte de contrepartie le plus probable,
+choisi UNIQUEMENT dans la liste des comptes du dossier ci-dessous, avec une raison courte en français (10 mots maximum).
+Si tu n'as pas d'indice sérieux, n'inclus pas le mouvement. N'invente jamais de compte.
+Comptes du dossier (code — intitulé) :
+${accounts.map((a) => `${a.code} — ${a.label}`).join('\n')}`;
+  const message = await getClient().messages.create({
+    model: MODEL,
+    max_tokens: 8000,
+    thinking: { type: 'adaptive' },
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: SUGGEST_SCHEMA } },
+    system,
+    messages: [{ role: 'user', content: `Mouvements (JSON) :\n${JSON.stringify(items)}` }],
+  });
+  const text = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  try {
+    return JSON.parse(text).suggestions || [];
+  } catch {
+    return [];
+  }
 }
 
 // Au démarrage : vérifie que la clé Claude est acceptée, pour le voir dans les logs.

@@ -36,6 +36,7 @@ documentsRouter.get('/companies', async (req, res) => {
     `SELECT c.*, ${access.role} AS role,
             (SELECT count(*) FROM documents d WHERE d.company_id = c.id)::int AS documents,
             (SELECT count(*) FROM documents d WHERE d.company_id = c.id AND d.status = 'review')::int AS to_review,
+            (SELECT count(*) FROM entries e WHERE e.company_id = c.id AND e.status = 'draft' AND e.opening IS NULL)::int AS to_check,
             (SELECT count(*) FROM documents d WHERE d.company_id = c.id AND d.status IN ('pending', 'processing'))::int AS in_progress,
             (SELECT count(*) FROM documents d WHERE d.company_id = c.id AND d.status = 'error')::int AS errors,
             (SELECT max(created_at) FROM documents d WHERE d.company_id = c.id) AS last_document,

@@ -707,3 +707,17 @@ body.embed .page-head.sticky-head { top: 0; margin: -16px -18px 16px; padding: 1
 .cabinet-link:hover { opacity: 1; text-decoration: underline; }
 .activity-table td { vertical-align: top; }
 .nowrap { white-space: nowrap; }
+
+/* Agent : file « À vérifier » */
+.agent-table td { vertical-align: top; }
+.agent-table tr.changed td { background: color-mix(in srgb, var(--primary) 6%, transparent); }
+.agent-table .pos { color: var(--success, #12805c); font-weight: 600; }
+.agent-table .neg { color: var(--danger); font-weight: 600; }
+.agent-table .aq-acc { font-variant-numeric: tabular-nums; margin-bottom: 4px; }
+.agent-table .aq-lab { font-size: 0.8rem; }
+.agent-note { margin: 6px 0; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--warn-soft); color: var(--warn); font-size: 0.82rem; line-height: 1.35; }
+.agent-sugs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.agent-sugs .sug { text-align: left; white-space: normal; max-width: 100%; }
+.agent-level { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; cursor: pointer; }
+.agent-level input { margin-top: 4px; width: auto; }
+.agent-table input[type=checkbox], #aq-all { width: auto; min-height: 0; }

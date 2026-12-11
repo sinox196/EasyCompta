@@ -83,18 +83,25 @@ export function isBalanced(lines) {
  * @param {object} data       réponse de l'IA (EXTRACTION_SCHEMA)
  * @param {object} company    { name, sales_type }
  * @param {Map<string,{account:string,account_label:string}>} rules  règles apprises par tiers
- * @returns {{ entries: object[], warnings: string[], needsReview: boolean, summary: string }}
+ * @returns {{ entries: object[], warnings: string[], needsReview: boolean, reviewReasons: string[], summary: string }}
+ *   needsReview / reviewReasons : doute sur tout le document (montants, lisibilité...).
+ *   Chaque écriture porte aussi ses propres doutes (e.review) et l'origine de son compte
+ *   (e.source : regle = appris du cabinet, categorie = nature lue par l'IA, inconnu).
  */
 export function buildEntries(data, company, rules = new Map()) {
   const warnings = [];
+  const reviewReasons = [];
   let needsReview = false;
   const flag = (msg, review = true) => {
     warnings.push(msg);
-    if (review) needsReview = true;
+    if (review) {
+      needsReview = true;
+      reviewReasons.push(msg);
+    }
   };
 
   if (!data || typeof data !== 'object') {
-    return { entries: [], warnings: ['Aucune donnée extraite'], needsReview: true, summary: '' };
+    return { entries: [], warnings: ['Aucune donnée extraite'], needsReview: true, reviewReasons: ['Aucune donnée extraite'], summary: '' };
   }
   if (data.readable === false) flag('Document peu lisible : vérifiez les montants ou rescannez-le.');
   if (typeof data.confidence === 'number' && data.confidence < MIN_CONFIDENCE) {
@@ -127,7 +134,11 @@ export function buildEntries(data, company, rules = new Map()) {
       flag(`Écriture "${e.label}" déséquilibrée.`);
     }
   }
-  return { entries: result.entries, warnings, needsReview, summary: result.summary };
+  for (const e of result.entries) {
+    e.review = e.review || [];
+    e.source = e.source || 'categorie';
+  }
+  return { entries: result.entries, warnings, needsReview, reviewReasons, summary: result.summary };
 }
 
 // Taux de conversion d'une facture en devise (inv.fx = { currency, rate, date, source }).
@@ -223,7 +234,7 @@ function buildPurchase(data, rules, flag) {
   if (isCredit) lines = reverse(lines);
 
   return {
-    entries: [{ journal, date, piece_ref: piece, label, lines, partner: supplier, partner_scope: 'achat' }],
+    entries: [{ journal, date, piece_ref: piece, label, lines, partner: supplier, partner_scope: 'achat', source: learned ? 'regle' : 'categorie' }],
     summary: `${label} — ${fromMillimes(ttc)} DT TTC`,
   };
 }
@@ -261,7 +272,7 @@ function buildSale(data, company, rules, flag) {
   if (isCredit) lines = reverse(lines);
 
   return {
-    entries: [{ journal: 'VTE', date, piece_ref: piece, label, lines, partner: customer, partner_scope: 'vente' }],
+    entries: [{ journal: 'VTE', date, piece_ref: piece, label, lines, partner: customer, partner_scope: 'vente', source: learned ? 'regle' : 'categorie' }],
     summary: `${label} — ${fromMillimes(ttc)} DT TTC`,
   };
 }
@@ -298,30 +309,41 @@ function buildBank(data, rules, flag) {
     totalOut += amountOut;
     if (amountIn - amountOut === 0) return;
 
+    const review = [];
     let date = validDate(tx.date);
     if (!date) {
       date = validDate(bank.period_end) || new Date().toISOString().slice(0, 10);
-      flag(`Ligne ${i + 1} : date illisible.`);
+      // Doute limité à ce mouvement : les autres lignes du relevé restent fiables.
+      flag(`Ligne ${i + 1} : date illisible.`, false);
+      review.push('Date illisible sur le relevé : vérifiez-la.');
     }
     const net = toTnd(amountIn - amountOut, rateFor(date));
     const category = BANK_CATEGORIES[tx.category] || BANK_CATEGORIES.autre;
     const partner = tx.counterparty || '';
     const learned = (partner ? rules.get(partnerKey('banque', partner)) : null) || rules.get(bankLabelKey(tx.label)) || null;
     const counterAccount = learned?.account || category.account;
-    if (!learned && counterAccount === '461') unknown.push(i + 1);
+    if (!learned && counterAccount === '461') {
+      unknown.push(i + 1);
+      review.push('Nature du mouvement inconnue : mis en compte d\'attente 461.');
+    }
 
     const label = String(tx.label || category.label).slice(0, 200);
     const lines =
       net > 0
         ? [line(bankAccount, label, bankName, net, 0), line(counterAccount, label, partner, 0, net, learned?.account_label)]
         : [line(counterAccount, label, partner, -net, 0, learned?.account_label), line(bankAccount, label, bankName, 0, -net)];
-    entries.push({ journal: 'BQ', date, piece_ref: `${bankName} L${i + 1}`, label, lines, partner, partner_scope: 'banque' });
+    entries.push({
+      journal: 'BQ', date, piece_ref: `${bankName} L${i + 1}`, label, lines, partner, partner_scope: 'banque',
+      review, source: learned ? 'regle' : counterAccount === '461' ? 'inconnu' : 'categorie', category: tx.category || '',
+    });
   });
 
   if (unknown.length) {
+    // Chaque mouvement inconnu est signalé sur sa ligne (file « À vérifier ») ; les autres
+    // mouvements du relevé ne sont pas bloqués pour autant.
     flag(unknown.length === 1
       ? `Ligne ${unknown[0]} : nature inconnue, mise en compte d'attente 461 (à classer).`
-      : `${unknown.length} mouvements de nature inconnue mis en compte d'attente 461 (à classer) : lignes ${unknown.slice(0, 15).join(', ')}${unknown.length > 15 ? '…' : ''}.`);
+      : `${unknown.length} mouvements de nature inconnue mis en compte d'attente 461 (à classer) : lignes ${unknown.slice(0, 15).join(', ')}${unknown.length > 15 ? '…' : ''}.`, false);
   }
   const unit = foreign ? currency : 'DT';
   const opening = toMillimes(bank.opening_balance);

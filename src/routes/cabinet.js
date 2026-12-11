@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { query, withTransaction } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { createPasswordReset } from './auth.js';
+import { AGENT_LEVELS } from '../agent.js';
 
 // Espace du cabinet : chaque cabinet est séparé des autres. Ses utilisateurs
 // (administrateurs et collaborateurs) voient tous les dossiers du cabinet et le
@@ -40,7 +41,7 @@ cabinetRouter.use('/cabinet', requireAuth, requireCabinetUser);
 cabinetRouter.get('/cabinet', async (req, res) => {
   const cab = req.user.cabinet_id;
   const { rows: cabinet } = await query(
-    `SELECT cb.id, cb.name, cb.created_at,
+    `SELECT cb.id, cb.name, cb.created_at, cb.agent_level, cb.agent_ai,
             (SELECT count(*) FROM companies WHERE cabinet_id = cb.id)::int AS dossiers
        FROM cabinets cb WHERE cb.id = $1`,
     [cab]
@@ -148,6 +149,14 @@ cabinetRouter.put('/cabinet/members/:userId', requireAdmin, async (req, res) => 
     if (!admins[0].n) return res.status(400).json({ error: 'Le cabinet doit garder au moins un administrateur' });
   }
   await query('UPDATE users SET cabinet_role = $2 WHERE id = $1', [id, role]);
+  res.json({ ok: true });
+});
+
+// Agent de traitement : niveau d'autonomie et suggestions par l'IA, pour tout le cabinet.
+cabinetRouter.put('/cabinet/agent', requireAdmin, async (req, res) => {
+  const level = AGENT_LEVELS[req.body?.level] ? req.body.level : null;
+  if (!level) return res.status(400).json({ error: 'Niveau inconnu' });
+  await query('UPDATE cabinets SET agent_level = $2, agent_ai = $3 WHERE id = $1', [req.user.cabinet_id, level, req.body?.ai !== false]);
   res.json({ ok: true });
 });
 

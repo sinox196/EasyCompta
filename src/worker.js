@@ -6,6 +6,7 @@ import { fromMillimes } from './accounting/money.js';
 import { runLettrage, syncImmobilisations, findDuplicate } from './accounting/automation.js';
 import { ensurePlan, mapEntriesToPlan } from './accounting/plan.js';
 import { syncOpenings } from './accounting/opening.js';
+import { runAgent } from './agent.js';
 
 // File de traitement en arrière-plan, stockée dans PostgreSQL : chaque document
 // envoyé (web ou téléphone) est pris par le worker, lu par l'IA, puis transformé
@@ -36,13 +37,15 @@ async function loadRules(companyId) {
   return new Map(rows.map((r) => [r.partner_key, { account: r.account, account_label: r.account_label }]));
 }
 
+// Statut de chaque écriture décidé par l'agent (e.status), sinon `status`.
 export async function saveEntries(client, doc, entries, status) {
   await client.query('DELETE FROM entries WHERE document_id = $1', [doc.id]);
   for (const e of entries) {
     const { rows } = await client.query(
-      `INSERT INTO entries (company_id, document_id, journal, entry_date, piece_ref, label, partner, partner_scope, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-      [doc.company_id, doc.id, e.journal, e.date, e.piece_ref, e.label, e.partner || '', e.partner_scope || '', status]
+      `INSERT INTO entries (company_id, document_id, journal, entry_date, piece_ref, label, partner, partner_scope, status, agent_note, agent_suggestions)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+      [doc.company_id, doc.id, e.journal, e.date, e.piece_ref, e.label, e.partner || '', e.partner_scope || '', e.status || status,
+        e.agent_note || null, e.suggestions?.length ? JSON.stringify(e.suggestions) : null]
     );
     let n = 0;
     for (const l of e.lines) {
@@ -112,7 +115,6 @@ async function saveExtraction(doc, company, extracted, rules, splitNote) {
   const built = buildEntries(extracted, company, rules);
   const { entries, summary } = built;
   const warnings = splitNote ? [splitNote, ...built.warnings] : built.warnings;
-  let { needsReview } = built;
   // Document déjà importé (même facture ou même relevé) : aucune écriture n'est
   // passée, sauf si l'utilisateur a confirmé que ce n'est pas un doublon.
   const duplicateOf = doc.allow_duplicate ? null : await findDuplicate(doc, extracted);
@@ -133,11 +135,12 @@ async function saveExtraction(doc, company, extracted, rules, splitNote) {
   // clients -> leur compte auxiliaire (créé à la première facture). Pas de création
   // de tiers depuis un libellé de relevé bancaire.
   await mapEntriesToPlan(company.id, entries, { createAuxiliaries: extracted.doc_type !== 'releve_bancaire' });
-  const docStatus = needsReview ? 'review' : 'done';
-  const entryStatus = needsReview ? 'draft' : 'validated';
+  // L'agent décide écriture par écriture : validée seule ou « À vérifier » avec sa question.
+  const agent = await runAgent(company.id, company, built, { ai: true, documentId: doc.id });
+  const docStatus = agent.drafts || !entries.length ? 'review' : 'done';
 
   await withTransaction(async (client) => {
-    await saveEntries(client, doc, entries, entryStatus);
+    await saveEntries(client, doc, entries, 'draft');
     await client.query(
       `UPDATE documents SET status = $2, doc_type = $3, extracted = $4, warnings = $5, summary = $6,
               processed_at = now(), error = NULL
@@ -156,9 +159,14 @@ export async function rebuildDocument(doc, extracted, { review = true, after = t
   await attachFx(extracted, isForeignCurrency);
   const built = buildEntries(extracted, rows[0], await loadRules(doc.company_id));
   await mapEntriesToPlan(doc.company_id, built.entries, { createAuxiliaries: extracted.doc_type !== 'releve_bancaire' });
-  const toReview = review || built.needsReview;
+  // Recalcul : pas de nouvel appel à l'IA (suggestions par l'historique et les factures seulement).
+  const agent = await runAgent(doc.company_id, rows[0], built, {
+    documentId: doc.id,
+    forceReason: review ? 'Écritures recalculées après modification du taux de change : vérifiez-les.' : '',
+  });
+  const toReview = agent.drafts > 0 || !built.entries.length;
   await withTransaction(async (client) => {
-    await saveEntries(client, doc, built.entries, toReview ? 'draft' : 'validated');
+    await saveEntries(client, doc, built.entries, 'draft');
     await client.query(
       `UPDATE documents SET status = $5, extracted = $2, warnings = $3, summary = $4, error = NULL WHERE id = $1`,
       [doc.id, JSON.stringify(extracted), JSON.stringify(built.warnings), built.summary, toReview ? 'review' : 'done']

@@ -187,3 +187,32 @@ test('relevé bancaire : compte appris par libellé (sans les numéros) et 461 r
   assert.ok(r.entries[1].lines.some((l) => l.account.startsWith('461')));
   assert.equal(r.warnings.filter((w) => w.includes('461')).length, 1);
 });
+
+test('agent : le doute d\'un mouvement inconnu reste sur sa ligne, le relevé n\'est pas bloqué', () => {
+  const bank = {
+    ...emptyBank, bank_name: 'BIAT',
+    transactions: [
+      { date: '2026-11-02', label: 'FRAIS TENUE COMPTE', amount_out: 10, amount_in: 0, category: 'frais_bancaires', counterparty: '' },
+      { date: '2026-11-03', label: 'VIR RECU REF 99812', amount_out: 0, amount_in: 50, category: 'autre', counterparty: '' },
+      { date: 'illisible', label: 'PRLV STEG FACT 1', amount_out: 20, amount_in: 0, category: 'autre', counterparty: '' },
+    ],
+  };
+  const rules = new Map([[bankLabelKey('PRLV STEG FACT 9'), { account: '60610000', account_label: 'Électricité' }]]);
+  const r = buildEntries(doc('releve_bancaire', baseInvoice, bank), {}, rules);
+  assert.equal(r.needsReview, false);
+  assert.deepEqual(r.entries.map((e) => e.source), ['categorie', 'inconnu', 'regle']);
+  assert.equal(r.entries[0].review.length, 0);
+  assert.ok(r.entries[1].review[0].includes('461'));
+  assert.ok(r.entries[2].review[0].includes('Date illisible'));
+  // Doute sur tout le relevé (solde) : remonté au niveau du document.
+  const bad = buildEntries(doc('releve_bancaire', baseInvoice, { ...bank, opening_balance: 1, closing_balance: 999 }), {}, rules);
+  assert.equal(bad.needsReview, true);
+  assert.ok(bad.reviewReasons[0].includes('Contrôle du relevé'));
+});
+
+test('agent : facture d\'un fournisseur déjà classé = règle', () => {
+  const rules = new Map([[partnerKey('achat', 'Tunisie Telecom'), { account: '62620000', account_label: 'Télécom' }]]);
+  const known = buildEntries(doc('facture_achat'), {}, rules);
+  assert.equal(known.entries[0].source, 'regle');
+  assert.equal(buildEntries(doc('facture_achat'), {}).entries[0].source, 'categorie');
+});
