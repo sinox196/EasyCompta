@@ -196,6 +196,65 @@ MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS immobilisations (
    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
  )`);
 
+// Cabinets : chaque cabinet comptable est un espace séparé. Tous ses utilisateurs
+// voient tous ses dossiers et le travail des autres ; un cabinet ne voit jamais
+// les dossiers d'un autre cabinet. Les clients (kind = 'client') n'ont pas de cabinet.
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS cabinets (
+   id         SERIAL PRIMARY KEY,
+   name       TEXT NOT NULL DEFAULT '',
+   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ )`);
+MIGRATIONS.push(`ALTER TABLE users ADD COLUMN IF NOT EXISTS cabinet_id INTEGER REFERENCES cabinets(id) ON DELETE SET NULL`);
+MIGRATIONS.push(`ALTER TABLE users ADD COLUMN IF NOT EXISTS cabinet_role TEXT NOT NULL DEFAULT 'admin'`);
+MIGRATIONS.push(`ALTER TABLE companies ADD COLUMN IF NOT EXISTS cabinet_id INTEGER REFERENCES cabinets(id) ON DELETE SET NULL`);
+MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS companies_cabinet_idx ON companies(cabinet_id)`);
+MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS users_cabinet_idx ON users(cabinet_id)`);
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS cabinet_invitations (
+   token      TEXT PRIMARY KEY,
+   cabinet_id INTEGER NOT NULL REFERENCES cabinets(id) ON DELETE CASCADE,
+   created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+   role       TEXT NOT NULL DEFAULT 'member',
+   label      TEXT NOT NULL DEFAULT '',
+   expires_at TIMESTAMPTZ NOT NULL,
+   used_at    TIMESTAMPTZ,
+   used_by    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ )`);
+// Comptes existants : un cabinet par compte comptable, avec ses dossiers.
+MIGRATIONS.push(`DO $mig$
+ DECLARE r RECORD; cid INTEGER;
+ BEGIN
+   FOR r IN SELECT id, name, email FROM users WHERE kind <> 'client' AND cabinet_id IS NULL LOOP
+     INSERT INTO cabinets (name) VALUES (COALESCE(NULLIF(r.name, ''), r.email)) RETURNING id INTO cid;
+     UPDATE users SET cabinet_id = cid, cabinet_role = 'admin' WHERE id = r.id;
+   END LOOP;
+ END $mig$`);
+MIGRATIONS.push(`UPDATE companies c SET cabinet_id = u.cabinet_id FROM users u
+  WHERE c.user_id = u.id AND c.cabinet_id IS NULL AND u.cabinet_id IS NOT NULL`);
+
+// Une seule fois : les collaborateurs déjà invités sur des dossiers (« collaborateur
+// du cabinet ») rejoignent le cabinet de ces dossiers, si leur propre espace est vide.
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS app_flags (name TEXT PRIMARY KEY, done_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+MIGRATIONS.push(`DO $mig$
+ DECLARE r RECORD;
+ BEGIN
+   IF EXISTS (SELECT 1 FROM app_flags WHERE name = 'staff_to_cabinet') THEN RETURN; END IF;
+   FOR r IN SELECT u.id, u.cabinet_id AS old, min(c.cabinet_id) AS target
+              FROM users u
+              JOIN company_members m ON m.user_id = u.id AND m.role = 'staff'
+              JOIN companies c ON c.id = m.company_id
+             WHERE u.kind <> 'client' AND c.cabinet_id IS NOT NULL AND c.cabinet_id IS DISTINCT FROM u.cabinet_id
+               AND NOT EXISTS (SELECT 1 FROM companies c2 WHERE c2.cabinet_id = u.cabinet_id)
+               AND NOT EXISTS (SELECT 1 FROM users u2 WHERE u2.cabinet_id = u.cabinet_id AND u2.id <> u.id)
+             GROUP BY u.id, u.cabinet_id
+            HAVING count(DISTINCT c.cabinet_id) = 1
+   LOOP
+     UPDATE users SET cabinet_id = r.target, cabinet_role = 'member' WHERE id = r.id;
+     DELETE FROM cabinets WHERE id = r.old AND NOT EXISTS (SELECT 1 FROM users WHERE cabinet_id = r.old);
+   END LOOP;
+   INSERT INTO app_flags (name) VALUES ('staff_to_cabinet');
+ END $mig$`);
+
 export async function migrate() {
   for (const sql of MIGRATIONS) {
     await pool.query(sql);

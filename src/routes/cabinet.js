@@ -1,0 +1,206 @@
+import { Router } from 'express';
+import crypto from 'node:crypto';
+import QRCode from 'qrcode';
+import { query, withTransaction } from '../db.js';
+import { requireAuth } from '../auth.js';
+
+// Espace du cabinet : chaque cabinet est séparé des autres. Ses utilisateurs
+// (administrateurs et collaborateurs) voient tous les dossiers du cabinet et le
+// travail des uns et des autres (documents importés, écritures validées).
+export const cabinetRouter = Router();
+
+export const CABINET_ROLES = { admin: 'Administrateur', member: 'Collaborateur' };
+const INVITE_DAYS = 14;
+
+function publicBaseUrl(req) {
+  if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/$/, '');
+  if (process.env.RAILWAY_PUBLIC_DOMAIN) return `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`;
+  return `${req.protocol}://${req.get('host')}`;
+}
+
+// Nouveau cabinet pour un utilisateur (inscription, ou utilisateur retiré d'un cabinet).
+export async function createCabinetFor(db, userId, name) {
+  const { rows } = await db.query('INSERT INTO cabinets (name) VALUES ($1) RETURNING id', [String(name || '').trim().slice(0, 120) || 'Mon cabinet']);
+  await db.query(`UPDATE users SET cabinet_id = $2, cabinet_role = 'admin' WHERE id = $1`, [userId, rows[0].id]);
+  return rows[0].id;
+}
+
+function requireCabinetUser(req, res, next) {
+  if (req.user.kind === 'client' || !req.user.cabinet_id) return res.status(403).json({ error: 'Réservé aux utilisateurs d\'un cabinet' });
+  next();
+}
+function requireAdmin(req, res, next) {
+  if (req.user.cabinet_role !== 'admin') return res.status(403).json({ error: 'Réservé aux administrateurs du cabinet' });
+  next();
+}
+
+cabinetRouter.use('/cabinet', requireAuth, requireCabinetUser);
+
+cabinetRouter.get('/cabinet', async (req, res) => {
+  const cab = req.user.cabinet_id;
+  const { rows: cabinet } = await query(
+    `SELECT cb.id, cb.name, cb.created_at,
+            (SELECT count(*) FROM companies WHERE cabinet_id = cb.id)::int AS dossiers
+       FROM cabinets cb WHERE cb.id = $1`,
+    [cab]
+  );
+  // Travail de chacun ce mois-ci, sur les dossiers du cabinet.
+  const { rows: members } = await query(
+    `SELECT u.id, u.name, u.email, u.cabinet_role AS role, u.created_at,
+            (SELECT count(*) FROM documents d JOIN companies c ON c.id = d.company_id
+              WHERE d.user_id = u.id AND c.cabinet_id = $1 AND d.parent_id IS NULL
+                AND d.created_at >= date_trunc('month', now()))::int AS documents_month,
+            (SELECT coalesce(sum(d.page_count), 0) FROM documents d JOIN companies c ON c.id = d.company_id
+              WHERE d.user_id = u.id AND c.cabinet_id = $1 AND d.parent_id IS NULL
+                AND d.created_at >= date_trunc('month', now()))::int AS pages_month,
+            (SELECT count(*) FROM entries e JOIN companies c ON c.id = e.company_id
+              WHERE e.validated_by = u.id AND c.cabinet_id = $1
+                AND e.validated_at >= date_trunc('month', now()))::int AS validated_month,
+            GREATEST(
+              (SELECT max(d.created_at) FROM documents d JOIN companies c ON c.id = d.company_id WHERE d.user_id = u.id AND c.cabinet_id = $1),
+              (SELECT max(e.validated_at) FROM entries e JOIN companies c ON c.id = e.company_id WHERE e.validated_by = u.id AND c.cabinet_id = $1)
+            ) AS last_activity
+       FROM users u WHERE u.cabinet_id = $1
+      ORDER BY u.cabinet_role, u.name, u.email`,
+    [cab]
+  );
+  let invitations = [];
+  if (req.user.cabinet_role === 'admin') {
+    const { rows } = await query(
+      `SELECT token, role, label, expires_at, created_at FROM cabinet_invitations
+        WHERE cabinet_id = $1 AND used_at IS NULL AND expires_at > now() ORDER BY created_at DESC`,
+      [cab]
+    );
+    const base = publicBaseUrl(req);
+    invitations = rows.map((i) => ({ ...i, url: `${base}/invite?token=${i.token}` }));
+  }
+  res.json({ cabinet: cabinet[0], me: { id: req.user.id, role: req.user.cabinet_role }, members, invitations });
+});
+
+cabinetRouter.put('/cabinet', requireAdmin, async (req, res) => {
+  const name = String(req.body?.name || '').trim().slice(0, 120);
+  if (!name) return res.status(400).json({ error: 'Nom du cabinet obligatoire' });
+  await query('UPDATE cabinets SET name = $2 WHERE id = $1', [req.user.cabinet_id, name]);
+  res.json({ ok: true, name });
+});
+
+// Activité de l'équipe : documents importés et écritures validées (regroupées par
+// document et par minute : valider 300 mouvements d'un relevé = une seule ligne).
+cabinetRouter.get('/cabinet/activity', async (req, res) => {
+  const cab = req.user.cabinet_id;
+  const params = [cab];
+  let userFilter = '';
+  if (req.query.user) {
+    params.push(Number(req.query.user));
+    userFilter = `AND who = $${params.length}`;
+  }
+  const limit = Math.min(Number(req.query.limit) || 60, 200);
+  const { rows } = await query(
+    `SELECT * FROM (
+       SELECT 'document' AS kind, d.created_at AS at, d.user_id AS who, c.id AS company_id, c.name AS company_name,
+              d.id AS document_id, COALESCE(NULLIF(d.summary, ''), d.original_name) AS label, d.page_count AS n
+         FROM documents d JOIN companies c ON c.id = d.company_id
+        WHERE c.cabinet_id = $1 AND d.parent_id IS NULL AND d.created_at > now() - interval '90 days'
+       UNION ALL
+       SELECT 'validation', max(e.validated_at), e.validated_by, c.id, c.name,
+              e.document_id, COALESCE(max(NULLIF(d.summary, '')), max(d.original_name), 'Écritures manuelles'), count(*)::int
+         FROM entries e JOIN companies c ON c.id = e.company_id LEFT JOIN documents d ON d.id = e.document_id
+        WHERE c.cabinet_id = $1 AND e.validated_by IS NOT NULL AND e.validated_at > now() - interval '90 days'
+        GROUP BY e.validated_by, c.id, c.name, e.document_id, date_trunc('minute', e.validated_at)
+     ) a
+     WHERE true ${userFilter}
+     ORDER BY at DESC LIMIT ${limit}`,
+    params
+  );
+  const { rows: users } = await query('SELECT id, name, email FROM users WHERE id = ANY($1::int[])', [[...new Set(rows.map((r) => r.who).filter(Boolean))]]);
+  const byId = new Map(users.map((u) => [u.id, u.name || u.email]));
+  res.json({ activity: rows.map((r) => ({ ...r, who_name: byId.get(r.who) || 'Ancien utilisateur' })) });
+});
+
+cabinetRouter.post('/cabinet/invitations', requireAdmin, async (req, res) => {
+  const role = CABINET_ROLES[req.body?.role] ? req.body.role : 'member';
+  const label = String(req.body?.label || '').trim().slice(0, 120);
+  const token = crypto.randomBytes(18).toString('base64url');
+  const expires = new Date(Date.now() + INVITE_DAYS * 24 * 3600 * 1000);
+  await query(
+    'INSERT INTO cabinet_invitations (token, cabinet_id, created_by, role, label, expires_at) VALUES ($1, $2, $3, $4, $5, $6)',
+    [token, req.user.cabinet_id, req.user.id, role, label, expires]
+  );
+  const url = `${publicBaseUrl(req)}/invite?token=${token}`;
+  const qr = await QRCode.toString(url, { type: 'svg', margin: 1, width: 220 });
+  res.json({ token, url, qr, role, expires_at: expires });
+});
+
+cabinetRouter.delete('/cabinet/invitations/:token', requireAdmin, async (req, res) => {
+  await query('DELETE FROM cabinet_invitations WHERE token = $1 AND cabinet_id = $2', [req.params.token, req.user.cabinet_id]);
+  res.json({ ok: true });
+});
+
+cabinetRouter.put('/cabinet/members/:userId', requireAdmin, async (req, res) => {
+  const role = CABINET_ROLES[req.body?.role] ? req.body.role : null;
+  if (!role) return res.status(400).json({ error: 'Rôle inconnu' });
+  const id = Number(req.params.userId);
+  const { rows } = await query('SELECT id FROM users WHERE id = $1 AND cabinet_id = $2', [id, req.user.cabinet_id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Utilisateur introuvable dans ce cabinet' });
+  if (role !== 'admin') {
+    const { rows: admins } = await query(`SELECT count(*)::int AS n FROM users WHERE cabinet_id = $1 AND cabinet_role = 'admin' AND id <> $2`, [req.user.cabinet_id, id]);
+    if (!admins[0].n) return res.status(400).json({ error: 'Le cabinet doit garder au moins un administrateur' });
+  }
+  await query('UPDATE users SET cabinet_role = $2 WHERE id = $1', [id, role]);
+  res.json({ ok: true });
+});
+
+// Retirer un utilisateur : il perd l'accès à tous les dossiers du cabinet (y compris
+// ceux qu'il a créés) et repart avec un espace vide à son nom.
+cabinetRouter.delete('/cabinet/members/:userId', requireAdmin, async (req, res) => {
+  const id = Number(req.params.userId);
+  if (id === req.user.id) return res.status(400).json({ error: 'Vous ne pouvez pas vous retirer vous-même : nommez un autre administrateur, qui pourra le faire.' });
+  const { rows } = await query('SELECT id, name, email FROM users WHERE id = $1 AND cabinet_id = $2', [id, req.user.cabinet_id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Utilisateur introuvable dans ce cabinet' });
+  await withTransaction(async (client) => {
+    await client.query(
+      'DELETE FROM company_members WHERE user_id = $1 AND company_id IN (SELECT id FROM companies WHERE cabinet_id = $2)',
+      [id, req.user.cabinet_id]
+    );
+    await createCabinetFor(client, id, rows[0].name || rows[0].email);
+  });
+  res.json({ ok: true });
+});
+
+// --- Invitation à rejoindre un cabinet (utilisée par /invitations/:token) ------------
+
+export async function loadCabinetInvitation(token) {
+  const { rows } = await query(
+    `SELECT i.*, cb.name AS cabinet_name, u.name AS inviter_name
+       FROM cabinet_invitations i JOIN cabinets cb ON cb.id = i.cabinet_id JOIN users u ON u.id = i.created_by
+      WHERE i.token = $1`,
+    [String(token || '')]
+  );
+  const inv = rows[0];
+  if (!inv) return null;
+  if (inv.used_at) return { error: 'Cette invitation a déjà été utilisée. Connectez-vous avec votre compte.' };
+  if (new Date(inv.expires_at) < new Date()) return { error: 'Invitation expirée : demandez un nouveau lien à l\'administrateur du cabinet.' };
+  return { inv };
+}
+
+// Un compte rejoint le cabinet. Un compte qui gère déjà ses propres dossiers (ou
+// une équipe) dans un autre cabinet ne peut pas changer de cabinet : ses dossiers
+// ne doivent pas passer chez quelqu'un d'autre.
+export async function joinCabinet(client, inv, user) {
+  if (user.kind === 'client') throw Object.assign(new Error('Ce compte est un accès client : utilisez une autre adresse email pour rejoindre le cabinet.'), { status: 400 });
+  const old = user.cabinet_id;
+  if (old && old !== inv.cabinet_id) {
+    const { rows } = await client.query(
+      `SELECT (SELECT count(*) FROM companies WHERE cabinet_id = $1)::int AS dossiers,
+              (SELECT count(*) FROM users WHERE cabinet_id = $1 AND id <> $2)::int AS others,
+              (SELECT name FROM cabinets WHERE id = $1) AS name`,
+      [old, user.id]
+    );
+    if (rows[0].dossiers || rows[0].others) {
+      throw Object.assign(new Error(`Ce compte appartient déjà au cabinet « ${rows[0].name} » (avec ses dossiers) : utilisez une autre adresse email pour rejoindre ce cabinet.`), { status: 400 });
+    }
+  }
+  await client.query('UPDATE users SET cabinet_id = $2, cabinet_role = $3, kind = $4 WHERE id = $1', [user.id, inv.cabinet_id, inv.role, 'cabinet']);
+  if (old && old !== inv.cabinet_id) await client.query('DELETE FROM cabinets WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM users WHERE cabinet_id = $1)', [old]);
+  await client.query('UPDATE cabinet_invitations SET used_at = now(), used_by = $2 WHERE token = $1', [inv.token, user.id]);
+}

@@ -4,13 +4,14 @@ import bcrypt from 'bcryptjs';
 import QRCode from 'qrcode';
 import { query, withTransaction } from '../db.js';
 import { requireAuth, loadCompany, requireCabinet, setSession } from '../auth.js';
+import { loadCabinetInvitation, joinCabinet, createCabinetFor, CABINET_ROLES } from './cabinet.js';
 
 // Cabinet multi-clients : invitations et accès aux dossiers.
 //  - client : le client envoie ses documents (site ou téléphone) et suit leur traitement
 //  - staff  : collaborateur du cabinet, accès complet au dossier
 export const membersRouter = Router();
 
-const ROLES = { client: 'Client', staff: 'Collaborateur du cabinet' };
+const ROLES = { client: 'Client', staff: 'Collaborateur externe (ce dossier seulement)' };
 const INVITE_DAYS = 14;
 
 function publicBaseUrl(req) {
@@ -80,6 +81,11 @@ async function loadInvitation(token) {
 }
 
 membersRouter.get('/invitations/:token', async (req, res) => {
+  const cab = await loadCabinetInvitation(req.params.token);
+  if (cab) {
+    if (cab.error) return res.status(400).json({ error: cab.error });
+    return res.json({ kind: 'cabinet', cabinet_name: cab.inv.cabinet_name, inviter_name: cab.inv.inviter_name, role: cab.inv.role, role_label: CABINET_ROLES[cab.inv.role] });
+  }
   const { inv, error } = await loadInvitation(req.params.token);
   if (error) return res.status(400).json({ error });
   res.json({ company_name: inv.company_name, inviter_name: inv.inviter_name, role: inv.role, role_label: ROLES[inv.role] });
@@ -97,7 +103,9 @@ async function addMember(client, inv, userId) {
 // Acceptation : nouveau compte (nom, email, mot de passe) ou compte existant
 // (email + mot de passe). Le dossier est ensuite accessible avec ce compte.
 membersRouter.post('/invitations/:token/accept', async (req, res) => {
-  const { inv, error } = await loadInvitation(req.params.token);
+  const cab = await loadCabinetInvitation(req.params.token);
+  if (cab?.error) return res.status(400).json({ error: cab.error });
+  const { inv, error } = cab ? { inv: null } : await loadInvitation(req.params.token);
   if (error) return res.status(400).json({ error });
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
@@ -115,11 +123,21 @@ membersRouter.post('/invitations/:token/accept', async (req, res) => {
     const hash = await bcrypt.hash(password, 10);
     const { rows } = await query(
       'INSERT INTO users (email, name, password_hash, kind) VALUES ($1, $2, $3, $4) RETURNING *',
-      [email, name, hash, inv.role === 'client' ? 'client' : 'cabinet']
+      [email, name, hash, cab || inv.role !== 'client' ? 'cabinet' : 'client']
     );
     user = rows[0];
   }
-  await withTransaction((client) => addMember(client, inv, user.id));
+  try {
+    await withTransaction(async (client) => {
+      if (cab) return joinCabinet(client, cab.inv, user);
+      // Collaborateur invité sur un seul dossier : il a aussi son propre espace.
+      if (user.kind !== 'client' && !user.cabinet_id) await createCabinetFor(client, user.id, user.name || user.email);
+      return addMember(client, inv, user.id);
+    });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    throw err;
+  }
   setSession(res, user);
-  res.json({ user: { id: user.id, email: user.email, name: user.name, kind: user.kind }, company_id: inv.company_id });
+  res.json({ user: { id: user.id, email: user.email, name: user.name, kind: cab ? 'cabinet' : user.kind }, company_id: cab ? null : inv.company_id, cabinet: Boolean(cab) });
 });

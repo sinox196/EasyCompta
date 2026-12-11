@@ -30,7 +30,11 @@ export async function requireAuth(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Non connecté' });
   try {
     const payload = jwt.verify(token, secret);
-    const { rows } = await query('SELECT id, email, name, kind FROM users WHERE id = $1', [payload.uid]);
+    const { rows } = await query(
+      `SELECT u.id, u.email, u.name, u.kind, u.cabinet_id, u.cabinet_role, cb.name AS cabinet_name
+         FROM users u LEFT JOIN cabinets cb ON cb.id = u.cabinet_id WHERE u.id = $1`,
+      [payload.uid]
+    );
     if (!rows[0]) return res.status(401).json({ error: 'Session invalide' });
     req.user = rows[0];
     req.device = payload.device;
@@ -40,15 +44,24 @@ export async function requireAuth(req, res, next) {
   }
 }
 
-// Rôle de l'utilisateur sur un dossier : owner (cabinet qui l'a créé), staff
-// (collaborateur invité, mêmes droits), client (le client lui-même), ou null.
+// Accès d'un utilisateur (paramètre SQL `u`) à un dossier (alias SQL `c`) :
+//  - les dossiers de son cabinet : tous les utilisateurs du cabinet y ont accès ;
+//  - un dossier sans cabinet qu'il a créé (ancien compte) ;
+//  - une invitation sur ce dossier (client, ou collaborateur d'un autre cabinet).
+// Rôle : owner (créateur ou administrateur du cabinet), staff (collaborateur), client.
+export function accessSql(c, u) {
+  const cab = `(SELECT cabinet_id FROM users WHERE id = ${u} AND kind <> 'client')`;
+  const mine = `((${c}.cabinet_id IS NOT NULL AND ${c}.cabinet_id = ${cab}) OR (${c}.cabinet_id IS NULL AND ${c}.user_id = ${u}))`;
+  return {
+    where: `(${mine} OR EXISTS (SELECT 1 FROM company_members am WHERE am.company_id = ${c}.id AND am.user_id = ${u}))`,
+    role: `CASE WHEN ${mine} THEN (CASE WHEN ${c}.user_id = ${u} OR (SELECT cabinet_role FROM users WHERE id = ${u}) = 'admin' THEN 'owner' ELSE 'staff' END)
+                ELSE (SELECT am.role FROM company_members am WHERE am.company_id = ${c}.id AND am.user_id = ${u}) END`,
+  };
+}
+
 export async function companyRole(userId, companyId) {
-  const { rows } = await query(
-    `SELECT c.*, CASE WHEN c.user_id = $2 THEN 'owner' ELSE m.role END AS role
-       FROM companies c LEFT JOIN company_members m ON m.company_id = c.id AND m.user_id = $2
-      WHERE c.id = $1 AND (c.user_id = $2 OR m.user_id IS NOT NULL)`,
-    [companyId, userId]
-  );
+  const a = accessSql('c', '$2');
+  const { rows } = await query(`SELECT c.*, ${a.role} AS role FROM companies c WHERE c.id = $1 AND ${a.where}`, [companyId, userId]);
   return rows[0] || null;
 }
 
