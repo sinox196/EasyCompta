@@ -799,7 +799,99 @@ function bindRotation(box, docId) {
     apply();
   }));
   box.querySelectorAll('.page-wrap img').forEach((img) => img.addEventListener('load', apply));
+  // Clic sur une image : visionneuse plein écran (pivoter, zoomer, pages), au lieu
+  // d'ouvrir le fichier brut dans un autre onglet.
+  const imgs = [...box.querySelectorAll('.page-wrap img')];
+  imgs.forEach((img, i) => img.closest('a')?.addEventListener('click', (ev) => {
+    if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button === 1) return; // nouvel onglet demandé
+    ev.preventDefault();
+    openViewer(imgs.map((im) => im.src), i, deg, (d) => { deg = d; store(key, String(deg)); apply(); });
+  }));
   apply();
+}
+
+function openViewer(srcs, start, startDeg, onRotate) {
+  let index = start;
+  let deg = startDeg;
+  let zoom = 1;
+  let pan = { x: 0, y: 0 };
+  const wrap = document.createElement('div');
+  wrap.className = 'viewer';
+  wrap.setAttribute('role', 'dialog');
+  wrap.setAttribute('aria-modal', 'true');
+  wrap.setAttribute('aria-label', 'Aperçu du document');
+  wrap.innerHTML = `
+    <div class="viewer-bar">
+      <span class="viewer-page"></span>
+      <span class="spacer"></span>
+      <button data-v="rot-l" title="Pivoter à gauche (Maj + R)">↺ <span class="hide-sm">Pivoter à gauche</span></button>
+      <button data-v="rot-r" title="Pivoter à droite (R)">↻ <span class="hide-sm">Pivoter à droite</span></button>
+      <button data-v="zoom-out" title="Zoom arrière (−)" aria-label="Zoom arrière">−</button>
+      <span class="viewer-zoom"></span>
+      <button data-v="zoom-in" title="Zoom avant (+)" aria-label="Zoom avant">＋</button>
+      <button data-v="fit" title="Ajuster à l'écran (0)">⤢ <span class="hide-sm">Ajuster</span></button>
+      <a class="btn" data-v="open" target="_blank" rel="noopener" title="Ouvrir le fichier d'origine dans un nouvel onglet">⬈</a>
+      <button data-v="close" title="Fermer (Échap)" aria-label="Fermer">✕</button>
+    </div>
+    <div class="viewer-stage"><img alt="" draggable="false"></div>
+    <button class="viewer-nav prev" data-v="prev" aria-label="Page précédente">‹</button>
+    <button class="viewer-nav next" data-v="next" aria-label="Page suivante">›</button>`;
+  document.body.appendChild(wrap);
+  const img = wrap.querySelector('img');
+  const stage = wrap.querySelector('.viewer-stage');
+  const layout = () => {
+    if (!img.naturalWidth) return;
+    const side = deg % 180 !== 0;
+    const rw = side ? img.naturalHeight : img.naturalWidth;
+    const rh = side ? img.naturalWidth : img.naturalHeight;
+    const fit = Math.min((stage.clientWidth - 24) / rw, (stage.clientHeight - 24) / rh);
+    img.style.width = `${img.naturalWidth * fit * zoom}px`;
+    img.style.transform = `translate(calc(-50% + ${pan.x}px), calc(-50% + ${pan.y}px)) rotate(${deg}deg)`;
+    wrap.querySelector('.viewer-zoom').textContent = `${Math.round(zoom * 100)} %`;
+    stage.classList.toggle('zoomed', zoom > 1);
+  };
+  const show = () => {
+    zoom = 1; pan = { x: 0, y: 0 };
+    img.src = srcs[index];
+    wrap.querySelector('.viewer-page').textContent = srcs.length > 1 ? `Page ${index + 1} / ${srcs.length}` : 'Aperçu';
+    wrap.querySelector('[data-v=open]').href = srcs[index];
+    wrap.querySelectorAll('.viewer-nav').forEach((b) => b.classList.toggle('hidden', srcs.length < 2));
+    if (img.complete) layout();
+  };
+  img.addEventListener('load', layout);
+  const rotate = (d) => { deg = (((deg + d) % 360) + 360) % 360; pan = { x: 0, y: 0 }; layout(); onRotate?.(deg); };
+  const setZoom = (z) => { zoom = Math.min(6, Math.max(1, z)); if (zoom === 1) pan = { x: 0, y: 0 }; layout(); };
+  const go = (d) => { index = (index + d + srcs.length) % srcs.length; show(); };
+  const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); window.removeEventListener('resize', layout); };
+  const actions = {
+    'rot-l': () => rotate(-90), 'rot-r': () => rotate(90), 'zoom-in': () => setZoom(zoom * 1.25), 'zoom-out': () => setZoom(zoom / 1.25),
+    fit: () => setZoom(1), prev: () => go(-1), next: () => go(1), close,
+  };
+  wrap.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-v]');
+    if (b && actions[b.dataset.v]) actions[b.dataset.v]();
+    else if (ev.target === stage) close();
+  });
+  function onKey(ev) {
+    if (ev.key === 'Escape') close();
+    else if (ev.key === 'ArrowLeft') go(-1);
+    else if (ev.key === 'ArrowRight') go(1);
+    else if (ev.key === 'r' || ev.key === 'R') rotate(ev.shiftKey ? -90 : 90);
+    else if (ev.key === '+' || ev.key === '=') setZoom(zoom * 1.25);
+    else if (ev.key === '-') setZoom(zoom / 1.25);
+    else if (ev.key === '0') setZoom(1);
+  }
+  document.addEventListener('keydown', onKey);
+  window.addEventListener('resize', layout);
+  stage.addEventListener('wheel', (ev) => { ev.preventDefault(); setZoom(zoom * (ev.deltaY < 0 ? 1.15 : 1 / 1.15)); }, { passive: false });
+  // Image agrandie : on la déplace en la faisant glisser. Double-clic : zoom.
+  let drag = null;
+  img.addEventListener('pointerdown', (ev) => { if (zoom <= 1) return; drag = { x: ev.clientX - pan.x, y: ev.clientY - pan.y }; img.setPointerCapture(ev.pointerId); });
+  img.addEventListener('pointermove', (ev) => { if (!drag) return; pan = { x: ev.clientX - drag.x, y: ev.clientY - drag.y }; layout(); });
+  img.addEventListener('pointerup', () => { drag = null; });
+  img.addEventListener('dblclick', () => setZoom(zoom > 1 ? 1 : 2.5));
+  show();
+  wrap.querySelector('[data-v=close]').focus();
 }
 function rotatePage(wrap, deg) {
   const el = wrap.querySelector('img, iframe');
