@@ -139,3 +139,33 @@ test('faible confiance : à vérifier', () => {
   const r = buildEntries({ ...doc('facture_achat'), confidence: 0.4 }, {});
   assert.equal(r.needsReview, true);
 });
+
+test('relevé en devise : chaque mouvement converti au taux de sa date, compte en devises', () => {
+  const bank = { ...emptyBank, bank_name: 'BIAT', currency: 'EUR', opening_balance: 1000, closing_balance: 1050,
+    transactions: [
+      { date: '2026-10-01', label: 'VIR CLIENT', amount_in: 100, amount_out: 0, category: 'encaissement_client', counterparty: 'ALPHA' },
+      { date: '2026-10-02', label: 'FRAIS', amount_in: 0, amount_out: 50, category: 'frais_bancaires', counterparty: '' },
+    ],
+    fx: { currency: 'EUR', rates: { '2026-10-01': 3.4, '2026-10-02': 3.5 }, default: 3.5, rate: 0 } };
+  const r = buildEntries(doc('releve_bancaire', baseInvoice, bank), {});
+  assert.equal(r.entries.length, 2);
+  assert.equal(byAccount(r.entries[0].lines)['5324'].debit, 340000);
+  assert.equal(byAccount(r.entries[1].lines)['5324'].credit, 175000);
+  assert.ok(r.entries.every((e) => isBalanced(e.lines)));
+  assert.ok(!r.warnings.some((w) => w.includes('Contrôle du relevé')));
+  // Taux unique saisi : appliqué à tous les mouvements.
+  const r2 = buildEntries(doc('releve_bancaire', baseInvoice, { ...bank, fx: { ...bank.fx, rate: 3 } }), {});
+  assert.equal(byAccount(r2.entries[1].lines)['5324'].credit, 150000);
+});
+
+test('relevé en devise sans taux : signalé', () => {
+  const bank = { ...emptyBank, currency: 'USD', transactions: [{ date: '2026-10-01', label: 'X', amount_in: 10, amount_out: 0, category: 'autre', counterparty: '' }] };
+  const r = buildEntries(doc('releve_bancaire', baseInvoice, bank), {});
+  assert.equal(r.needsReview, true);
+  assert.ok(r.warnings.some((w) => w.includes('taux de change introuvable')));
+});
+
+test('relevé en dinars : compte 5321 inchangé', () => {
+  const bank = { ...emptyBank, currency: 'TND', transactions: [{ date: '2026-10-01', label: 'X', amount_in: 10, amount_out: 0, category: 'autre', counterparty: '' }] };
+  assert.ok(byAccount(buildEntries(doc('releve_bancaire', baseInvoice, bank), {}).entries[0].lines)['5321']);
+});

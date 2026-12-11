@@ -256,6 +256,20 @@ function buildBank(data, rules, flag) {
   const entries = [];
   let totalIn = 0;
   let totalOut = 0;
+  // Relevé en devise : chaque mouvement est converti en dinars au taux de sa date
+  // (ou au taux unique saisi par l'utilisateur), sur le compte bancaire en devises.
+  const currency = String(bank.currency || '').trim().toUpperCase();
+  const foreign = isForeignCurrency(currency);
+  const fx = bank.fx || {};
+  const bankAccount = foreign ? '5324' : '5321';
+  const missingRate = [];
+  const rateFor = (date) => {
+    if (!foreign) return 1;
+    const r = Number(fx.rate) || Number(fx.rates?.[date]) || Number(fx.default) || 0;
+    if (!r) missingRate.push(date);
+    return r || 1;
+  };
+  const toTnd = (amount, rate) => (foreign ? toMillimes(fromMillimes(amount) * rate) : amount);
 
   if (txs.length === 0) flag('Aucun mouvement trouvé sur le relevé.');
 
@@ -264,14 +278,14 @@ function buildBank(data, rules, flag) {
     const amountOut = toMillimes(tx.amount_out);
     totalIn += amountIn;
     totalOut += amountOut;
-    const net = amountIn - amountOut;
-    if (net === 0) return;
+    if (amountIn - amountOut === 0) return;
 
     let date = validDate(tx.date);
     if (!date) {
       date = validDate(bank.period_end) || new Date().toISOString().slice(0, 10);
       flag(`Ligne ${i + 1} : date illisible.`);
     }
+    const net = toTnd(amountIn - amountOut, rateFor(date));
     const category = BANK_CATEGORIES[tx.category] || BANK_CATEGORIES.autre;
     const partner = tx.counterparty || '';
     const learned = partner ? rules.get(partnerKey('banque', partner)) : null;
@@ -281,24 +295,35 @@ function buildBank(data, rules, flag) {
     const label = String(tx.label || category.label).slice(0, 200);
     const lines =
       net > 0
-        ? [line('5321', label, bankName, net, 0), line(counterAccount, label, partner, 0, net, learned?.account_label)]
-        : [line(counterAccount, label, partner, -net, 0, learned?.account_label), line('5321', label, bankName, 0, -net)];
+        ? [line(bankAccount, label, bankName, net, 0), line(counterAccount, label, partner, 0, net, learned?.account_label)]
+        : [line(counterAccount, label, partner, -net, 0, learned?.account_label), line(bankAccount, label, bankName, 0, -net)];
     entries.push({ journal: 'BQ', date, piece_ref: `${bankName} L${i + 1}`, label, lines, partner, partner_scope: 'banque' });
   });
 
+  const unit = foreign ? currency : 'DT';
   const opening = toMillimes(bank.opening_balance);
   const closing = toMillimes(bank.closing_balance);
   if (opening !== 0 || closing !== 0) {
+    // Contrôle dans la devise du relevé (avant conversion).
     const expected = opening + totalIn - totalOut;
     if (expected !== closing) {
       flag(
-        `Contrôle du relevé : solde initial + mouvements = ${fromMillimes(expected)} DT mais solde final imprimé = ${fromMillimes(closing)} DT. Une ligne a peut-être été mal lue.`
+        `Contrôle du relevé : solde initial + mouvements = ${fromMillimes(expected)} ${unit} mais solde final imprimé = ${fromMillimes(closing)} ${unit}. Une ligne a peut-être été mal lue.`
       );
+    }
+  }
+  if (foreign) {
+    if (missingRate.length) {
+      flag(`Relevé en ${currency} : taux de change introuvable pour ${[...new Set(missingRate)].length} date(s) ; saisissez un taux pour convertir en dinars.`);
+    } else if (entries.length) {
+      flag(Number(fx.rate)
+        ? `Relevé en ${currency} converti en dinars au taux unique de ${fx.rate} (taux saisi) : modifiable.`
+        : `Relevé en ${currency} : chaque mouvement est converti en dinars au taux de sa date (${fx.source || 'taux de marché'}), compte bancaire en devises. Taux modifiable.`);
     }
   }
 
   return {
     entries,
-    summary: `Relevé ${bankName}${bank.period_start ? ` du ${bank.period_start} au ${bank.period_end}` : ''} — ${entries.length} mouvement(s)`,
+    summary: `Relevé ${bankName}${foreign ? ` en ${currency}` : ''}${bank.period_start ? ` du ${bank.period_start} au ${bank.period_end}` : ''} — ${entries.length} mouvement(s)`,
   };
 }

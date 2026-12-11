@@ -265,8 +265,18 @@ documentsRouter.post('/documents/:id/not-duplicate', loadDocument, async (req, r
 // Taux de change d'une facture en devise, corrigé par l'utilisateur : les écritures
 // sont recalculées en dinars (sans relancer l'IA).
 documentsRouter.post('/documents/:id/fx', loadDocument, async (req, res) => {
-  const rate = Number(String(req.body?.rate ?? '').replace(',', '.'));
+  const raw = String(req.body?.rate ?? '').trim();
+  const rate = Number(raw.replace(',', '.'));
   const extracted = req.doc.extracted;
+  if (extracted?.doc_type === 'releve_bancaire') {
+    // Relevé : taux unique pour tous les mouvements, ou vide = taux du jour de chaque mouvement.
+    const bank = extracted.bank;
+    if (!bank || !isForeignCurrency(bank.currency)) return res.status(400).json({ error: 'Ce relevé n\'est pas en devise' });
+    if (raw && !(rate > 0 && rate < 100000)) return res.status(400).json({ error: 'Taux invalide' });
+    bank.fx = { ...(bank.fx || {}), currency: String(bank.currency).trim().toUpperCase(), rate: raw ? rate : 0 };
+    await rebuildDocument(req.doc, extracted);
+    return res.json({ ok: true });
+  }
   const inv = extracted?.invoice;
   if (!inv || !isForeignCurrency(inv.currency)) return res.status(400).json({ error: 'Ce document n\'est pas une facture en devise' });
   if (!(rate > 0 && rate < 100000)) return res.status(400).json({ error: 'Taux invalide' });
