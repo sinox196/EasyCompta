@@ -276,6 +276,18 @@ MIGRATIONS.push(`ALTER TABLE cabinets ADD COLUMN IF NOT EXISTS agent_level TEXT 
 MIGRATIONS.push(`ALTER TABLE cabinets ADD COLUMN IF NOT EXISTS agent_ai BOOLEAN NOT NULL DEFAULT true`);
 MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS entries_draft_idx ON entries(company_id) WHERE status = 'draft'`);
 
+// Agent du chat : chaque action appliquée après confirmation est journalisée.
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS agent_actions (
+   id         SERIAL PRIMARY KEY,
+   company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+   user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+   kind       TEXT NOT NULL,
+   summary    TEXT NOT NULL,
+   payload    JSONB,
+   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ )`);
+MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS agent_actions_company_idx ON agent_actions(company_id, created_at DESC)`);
+
 export async function migrate() {
   for (const sql of MIGRATIONS) {
     await pool.query(sql);

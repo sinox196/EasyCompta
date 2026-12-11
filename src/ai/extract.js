@@ -348,6 +348,24 @@ async function askClaude(system, messages) {
   return message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
 }
 
+// --- Agent du chat : un tour de la boucle d'outils ---------------------------------
+// Claude uniquement (Gemini répond sans outils, voir chat-agent.js).
+export const agentToolsAvailable = () => process.env.AI_MOCK !== '1' && PROVIDER === 'claude';
+export const agentFallbackToText = (err) => geminiBackup(err);
+
+export async function agentStep({ system, messages, tools }) {
+  return getClient().messages.create({
+    model: MODEL,
+    max_tokens: 4096,
+    thinking: { type: 'adaptive' },
+    output_config: { effort: 'low' },
+    cache_control: { type: 'ephemeral' },
+    system,
+    tools,
+    messages,
+  });
+}
+
 // --- Agent : compte proposé pour les mouvements bancaires inconnus ----------------
 // Un seul appel par relevé, effort faible : l'IA choisit parmi les comptes du plan du
 // dossier. Simple suggestion affichée dans « À vérifier », jamais validée seule.

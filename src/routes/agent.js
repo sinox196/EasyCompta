@@ -15,7 +15,7 @@ agentRouter.get('/agent/levels', requireAuth, (req, res) => res.json({ levels: A
 
 // Ligne principale d'une écriture, celle dont on choisit le compte : contrepartie de la
 // banque, charge d'une facture d'achat, produit d'une facture de vente.
-function mainLine(e, lines) {
+export function mainLine(e, lines) {
   if (e.journal === 'BQ') return lines.length === 2 ? lines.find((l) => !l.account.startsWith('532')) : null;
   if (e.partner_scope === 'achat') return lines.find((l) => /^[26]/.test(l.account));
   if (e.partner_scope === 'vente') return lines.find((l) => l.account.startsWith('7'));
@@ -80,11 +80,11 @@ agentRouter.get('/companies/:companyId/queue', requireAuth, loadCompany, require
 });
 
 // Réponses : compte choisi (facultatif) et validation, pour une ou plusieurs écritures.
-agentRouter.post('/companies/:companyId/queue/resolve', requireAuth, loadCompany, requireCabinet, async (req, res) => {
-  const companyId = req.company.id;
-  const raw = Array.isArray(req.body?.items) ? req.body.items.slice(0, 2000) : [];
-  const validate = req.body?.validate !== false;
-  if (!raw.length) return res.status(400).json({ error: 'Aucune écriture choisie' });
+// Utilisé par la file « À vérifier » et par l'agent du chat (après confirmation).
+export class ResolveError extends Error {}
+
+export async function resolveEntries(companyId, userId, raw, { validate = true } = {}) {
+  if (!raw.length) throw new ResolveError('Aucune écriture choisie');
   const ids = raw.map((i) => Number(i?.entry_id)).filter(Boolean);
   const { rows: entries } = await query(
     'SELECT id, document_id, journal, label, partner, partner_scope FROM entries WHERE company_id = $1 AND id = ANY($2::int[])',
@@ -112,15 +112,15 @@ agentRouter.post('/companies/:companyId/queue/resolve', requireAuth, loadCompany
   const steps = [];
   for (const i of raw) {
     const e = byId.get(Number(i?.entry_id));
-    if (!e) return res.status(400).json({ error: 'Écriture introuvable dans ce dossier' });
+    if (!e) throw new ResolveError('Écriture introuvable dans ce dossier');
     const step = { e };
     const code = String(i?.account || '').trim();
     if (code) {
       const acc = plan.get(code);
-      if (!acc) return res.status(400).json({ error: `Le compte ${code} n'existe pas dans le plan comptable : saisissez son intitulé pour le créer` });
-      if (acc.nature === 'R') return res.status(400).json({ error: `Le compte ${code} est un compte de regroupement : choisissez un compte de détail` });
+      if (!acc) throw new ResolveError(`Le compte ${code} n'existe pas dans le plan comptable : saisissez son intitulé pour le créer`);
+      if (acc.nature === 'R') throw new ResolveError(`Le compte ${code} est un compte de regroupement : choisissez un compte de détail`);
       const main = mainLine(e, linesOf.get(e.id) || []);
-      if (!main) return res.status(400).json({ error: `« ${e.label} » a plusieurs lignes : modifiez-la dans le document` });
+      if (!main) throw new ResolveError(`« ${e.label} » a plusieurs lignes : modifiez-la dans le document`);
       step.main = main;
       step.acc = acc;
       step.third_party = i.third_party === undefined ? undefined : String(i.third_party || '').slice(0, 200);
@@ -155,7 +155,7 @@ agentRouter.post('/companies/:companyId/queue/resolve', requireAuth, loadCompany
       if (validate) {
         await client.query(
           `UPDATE entries SET status = 'validated', validated_by = $2, validated_at = now(), agent_suggestions = NULL WHERE id = $1`,
-          [e.id, req.user.id]
+          [e.id, userId]
         );
       }
     }
@@ -165,5 +165,15 @@ agentRouter.post('/companies/:companyId/queue/resolve', requireAuth, loadCompany
     }
   });
   await afterChange(companyId);
-  res.json({ updated: steps.filter((s) => s.acc).length, validated: validate ? steps.length : 0, accounts });
+  return { updated: steps.filter((s) => s.acc).length, validated: validate ? steps.length : 0, accounts };
+}
+
+agentRouter.post('/companies/:companyId/queue/resolve', requireAuth, loadCompany, requireCabinet, async (req, res) => {
+  const raw = Array.isArray(req.body?.items) ? req.body.items.slice(0, 2000) : [];
+  try {
+    res.json(await resolveEntries(req.company.id, req.user.id, raw, { validate: req.body?.validate !== false }));
+  } catch (err) {
+    if (err instanceof ResolveError) return res.status(400).json({ error: err.message });
+    throw err;
+  }
 });

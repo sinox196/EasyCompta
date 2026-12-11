@@ -1,13 +1,16 @@
 import { Router } from 'express';
 import { query } from '../db.js';
-import { requireAuth, loadCompany } from '../auth.js';
+import { requireAuth, loadCompany, requireCabinet } from '../auth.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { financialStatements } from '../accounting/etats.js';
 import {
   runLettrage, clearLettrage, echeancier, immobilisationsWithSchedule, generateDotations, runControls, syncImmobilisations,
 } from '../accounting/automation.js';
-import { askAI, aiConfigured } from '../ai/extract.js';
+import { aiConfigured } from '../ai/extract.js';
 import { openingFilter } from '../accounting/opening.js';
+import { loadPlan } from '../accounting/plan.js';
+import { chatWithAgent } from '../chat-agent.js';
+import { resolveEntries, ResolveError } from './agent.js';
 
 export const analyseRouter = Router();
 analyseRouter.use('/companies/:companyId', requireAuth, loadCompany);
@@ -175,7 +178,7 @@ const ASSISTANT_PROMPT = `Tu es l'assistant comptable d'EasyCompta, une applicat
 
 Règles :
 - Réponds dans la langue de la question (français, arabe ou dialecte tunisien en lettres latines).
-- Utilise UNIQUEMENT les données JSON fournies ci-dessous. Si l'information n'y est pas, dis-le et indique quel document scanner.
+- Utilise UNIQUEMENT les données fournies (le JSON ci-dessous et, si tu en as, les résultats de tes outils). Si l'information n'y est pas, dis-le et indique quel document scanner.
 - Montants en dinars tunisiens avec 3 décimales.
 - Pour une question fiscale ou juridique, donne la réponse générale puis recommande de la faire confirmer par un expert-comptable.
 - Réponses courtes : quelques phrases ou une petite liste.
@@ -193,9 +196,72 @@ analyseRouter.post('/companies/:companyId/assistant', async (req, res) => {
   if (!messages.length || messages[messages.length - 1].role !== 'user') return res.status(400).json({ error: 'Question manquante' });
   const context = await assistantContext(req.company, yearOf(req));
   try {
-    const answer = await askAI(ASSISTANT_PROMPT + JSON.stringify(context), messages);
-    res.json({ answer });
+    const { answer, actions } = await chatWithAgent({
+      company: req.company, canAct: req.role !== 'client', messages, basePrompt: ASSISTANT_PROMPT + JSON.stringify(context),
+    });
+    res.json({ answer, actions });
   } catch (err) {
-    res.status(502).json({ error: err.message || 'L\'assistant ne répond pas, réessayez.' });
+    console.warn('[assistant]', err.status || '', err.message);
+    res.status(502).json({ error: 'L\'assistant ne répond pas, réessayez.' });
   }
+});
+
+// Action proposée par l'agent du chat, appliquée après le clic « Appliquer ». La demande
+// est contrôlée à nouveau ici (dossier, brouillons, compte du plan) : le navigateur ne
+// fait que transmettre ce que l'utilisateur a accepté. Chaque action est journalisée.
+analyseRouter.post('/companies/:companyId/assistant/apply', requireCabinet, async (req, res) => {
+  const a = req.body?.action || {};
+  const cid = req.company.id;
+  const ids = [...new Set((Array.isArray(a.entry_ids) ? a.entry_ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 500);
+  if (!ids.length) return res.status(400).json({ error: 'Aucune écriture dans cette proposition' });
+  const summary = String(a.resume || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  try {
+    let result;
+    let payload;
+    if (a.type === 'valider') {
+      const { rows } = await query(`SELECT id FROM entries WHERE company_id = $1 AND id = ANY($2::int[]) AND status = 'draft'`, [cid, ids]);
+      if (!rows.length) return res.status(400).json({ error: 'Ces écritures sont déjà validées' });
+      result = await resolveEntries(cid, req.user.id, rows.map((r) => ({ entry_id: r.id })), { validate: true });
+      payload = { entry_ids: rows.map((r) => r.id) };
+    } else if (a.type === 'compte') {
+      const code = String(a.account || '').trim();
+      if (!/^\d{2,10}$/.test(code)) return res.status(400).json({ error: 'Compte invalide' });
+      // L'intitulé ne sert qu'à créer un compte absent : jamais à renommer un compte existant.
+      const plan = await loadPlan(cid);
+      const label = plan.has(code) ? '' : String(a.account_label || '').slice(0, 200);
+      const validate = a.validate === true;
+      // Déjà fait (second clic, autre onglet) : rien à refaire ni à journaliser.
+      const { rows } = await query(
+        `SELECT id FROM entries e WHERE company_id = $1 AND id = ANY($2::int[])
+            AND (NOT EXISTS (SELECT 1 FROM entry_lines l WHERE l.entry_id = e.id AND l.account = $3) OR ($4 AND status = 'draft'))`,
+        [cid, ids, code, validate]
+      );
+      if (!rows.length) return res.status(400).json({ error: 'Déjà appliqué' });
+      const todo = rows.map((r) => r.id);
+      result = await resolveEntries(cid, req.user.id, todo.map((id) => ({ entry_id: id, account: code, account_label: label })), { validate });
+      payload = { entry_ids: todo, account: code, validate, ...(label ? { new_account: label } : {}) };
+    } else {
+      return res.status(400).json({ error: 'Action inconnue' });
+    }
+    const kind = a.type;
+    const text = summary || (kind === 'valider' ? `Valider ${payload.entry_ids.length} écriture(s)` : `Passer ${payload.entry_ids.length} écriture(s) en ${payload.account}`);
+    await query('INSERT INTO agent_actions (company_id, user_id, kind, summary, payload) VALUES ($1, $2, $3, $4, $5)', [
+      cid, req.user.id, kind, text, JSON.stringify({ ...payload, updated: result.updated, validated: result.validated }),
+    ]);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    if (err instanceof ResolveError) return res.status(400).json({ error: err.message });
+    throw err;
+  }
+});
+
+// Journal des actions de l'assistant appliquées dans ce dossier.
+analyseRouter.get('/companies/:companyId/assistant/actions', requireCabinet, async (req, res) => {
+  const { rows } = await query(
+    `SELECT a.id, a.kind, a.summary, a.payload, a.created_at, COALESCE(NULLIF(u.name, ''), u.email) AS user_name
+       FROM agent_actions a LEFT JOIN users u ON u.id = a.user_id
+      WHERE a.company_id = $1 ORDER BY a.created_at DESC, a.id DESC LIMIT 30`,
+    [req.company.id]
+  );
+  res.json({ actions: rows });
 });
