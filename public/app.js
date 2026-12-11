@@ -805,6 +805,7 @@ function rotatePage(wrap, deg) {
 
 // Facture en devise : taux de conversion en dinars, modifiable.
 function fxCard(doc) {
+  if (doc.extracted?.doc_type === 'releve_bancaire') return bankFxCard(doc.extracted.bank);
   const inv = doc.extracted?.invoice;
   const cur = String(inv?.currency || '').trim().toUpperCase();
   if (!inv || ['', 'TND', 'DT', 'DTN', 'TD'].includes(cur)) return '';
@@ -823,6 +824,30 @@ function fxCard(doc) {
   </div>`;
 }
 
+// Relevé en devise : taux du jour de chaque mouvement, ou un taux unique saisi.
+function bankFxCard(bank) {
+  const cur = String(bank?.currency || '').trim().toUpperCase();
+  if (!bank || ['', 'TND', 'DT', 'DTN', 'TD'].includes(cur)) return '';
+  const fx = bank.fx || {};
+  const single = Number(fx.rate) || 0;
+  const dates = Object.keys(fx.rates || {}).sort();
+  const vals = dates.map((d) => fx.rates[d]);
+  const range = vals.length ? (Math.min(...vals) === Math.max(...vals) ? `${vals[0]}` : `de ${Math.min(...vals)} à ${Math.max(...vals)}`) : '';
+  return `<div class="card fx-card" style="margin-bottom:14px">
+    <h2 style="margin-bottom:6px">Relevé en ${esc(cur)}</h2>
+    <p class="small muted" style="margin-top:0">${single
+      ? `Tous les mouvements sont convertis au taux unique de <b>${single}</b> DT pour 1 ${esc(cur)} (taux saisi). Videz le champ pour revenir au taux du jour de chaque mouvement.`
+      : dates.length
+        ? `Chaque mouvement est converti en dinars au taux de sa date (${esc(fx.source || 'taux de marché')}, ${range} DT pour 1 ${esc(cur)}), sur le compte bancaire en devises (5324). Vous pouvez imposer un taux unique.`
+        : `Taux de change introuvable : saisissez un taux pour convertir les mouvements en dinars.`}</p>
+    <div class="row">
+      <div><label for="fx-rate">Taux unique : 1 ${esc(cur)} =</label><input id="fx-rate" inputmode="decimal" value="${single || ''}" placeholder="${dates.length ? 'taux du jour' : 'ex. 3,4210'}" style="width:140px"></div>
+      <span class="small muted" style="align-self:end;padding-bottom:10px">DT</span>
+      <button class="primary" id="fx-apply" style="align-self:end">Recalculer en dinars</button>
+    </div>
+  </div>`;
+}
+
 // Résumé de ce que l'IA a lu (page du document et panneau « à côté »).
 function extractedDetails(x = {}) {
   const inv = x.invoice || {};
@@ -832,7 +857,7 @@ function extractedDetails(x = {}) {
     ${isBank ? `
       <dt>Banque</dt><dd>${esc(x.bank?.bank_name)} ${esc(x.bank?.account_number)}</dd>
       <dt>Période</dt><dd>${fmtDate(x.bank?.period_start)} → ${fmtDate(x.bank?.period_end)}</dd>
-      <dt>Solde initial / final</dt><dd class="mono">${money(x.bank?.opening_balance)} / ${money(x.bank?.closing_balance)}</dd>
+      <dt>Solde initial / final</dt><dd class="mono">${money(x.bank?.opening_balance)} / ${money(x.bank?.closing_balance)}${x.bank?.currency && !['TND', 'DT', 'DTN', 'TD'].includes(String(x.bank.currency).toUpperCase()) ? ` ${esc(x.bank.currency)}` : ''}</dd>
       <dt>Mouvements</dt><dd>${x.bank?.transactions?.length || 0}</dd>` : `
       <dt>Fournisseur</dt><dd>${esc(inv.supplier_name)} <span class="muted small">${esc(inv.supplier_tax_id)}</span></dd>
       <dt>Client</dt><dd>${esc(inv.customer_name)} <span class="muted small">${esc(inv.customer_tax_id)}</span></dd>

@@ -44,8 +44,9 @@ export async function fetchRate(currency, date) {
   return null;
 }
 
-/** Ajoute inv.fx (taux de conversion) à une facture en devise. Ne fait rien en dinars. */
+/** Ajoute le taux de conversion (inv.fx ou bank.fx) à un document en devise. Ne fait rien en dinars. */
 export async function attachFx(extracted, isForeign) {
+  if (extracted?.doc_type === 'releve_bancaire') return attachBankFx(extracted, isForeign);
   const inv = extracted?.invoice;
   if (!inv || !isForeign(inv.currency) || Number(inv.fx?.rate) > 0) return extracted;
   const currency = String(inv.currency).trim().toUpperCase();
@@ -56,5 +57,23 @@ export async function attachFx(extracted, isForeign) {
     const r = await fetchRate(currency, inv.date);
     inv.fx = r ? { currency, ...r } : { currency, rate: 0, date: inv.date || '', source: '' };
   }
+  return extracted;
+}
+
+// Relevé bancaire en devise : un taux par date de mouvement (bank.fx.rates), et un
+// taux de repli (le plus récent trouvé) pour les dates sans cotation.
+async function attachBankFx(extracted, isForeign) {
+  const bank = extracted.bank;
+  if (!bank || !isForeign(bank.currency) || bank.fx?.rates) return extracted;
+  const currency = String(bank.currency).trim().toUpperCase();
+  const dates = [...new Set((bank.transactions || []).map((t) => t.date).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '')))].sort();
+  const rates = {};
+  for (const d of dates) {
+    const r = await fetchRate(currency, d);
+    if (!r) break; // source injoignable : inutile d'essayer les autres dates
+    rates[d] = r.rate;
+  }
+  const found = Object.keys(rates).sort();
+  bank.fx = { currency, rates, default: found.length ? rates[found[found.length - 1]] : 0, rate: 0, source: found.length ? 'taux de marché du jour' : '' };
   return extracted;
 }
