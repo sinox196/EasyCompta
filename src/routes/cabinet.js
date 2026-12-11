@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import { query, withTransaction } from '../db.js';
 import { requireAuth } from '../auth.js';
+import { createPasswordReset } from './auth.js';
 
 // Espace du cabinet : chaque cabinet est séparé des autres. Ses utilisateurs
 // (administrateurs et collaborateurs) voient tous les dossiers du cabinet et le
@@ -148,6 +149,16 @@ cabinetRouter.put('/cabinet/members/:userId', requireAdmin, async (req, res) => 
   }
   await query('UPDATE users SET cabinet_role = $2 WHERE id = $1', [id, role]);
   res.json({ ok: true });
+});
+
+// Mot de passe oublié d'un collaborateur : l'administrateur crée un lien à usage
+// unique (24 h) qu'il lui transmet (WhatsApp, e-mail...).
+cabinetRouter.post('/cabinet/members/:userId/reset-link', requireAdmin, async (req, res) => {
+  const id = Number(req.params.userId);
+  const { rows } = await query('SELECT id, name, email FROM users WHERE id = $1 AND cabinet_id = $2', [id, req.user.cabinet_id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Utilisateur introuvable dans ce cabinet' });
+  const link = await createPasswordReset(id, { createdBy: req.user.id, minutes: 24 * 60, req });
+  res.json({ ...link, user: rows[0] });
 });
 
 // Retirer un utilisateur : il perd l'accès à tous les dossiers du cabinet (y compris

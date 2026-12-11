@@ -19,6 +19,7 @@ const company = () => state.companies.find((c) => c.id === state.companyId);
 
 async function boot() {
   if (location.pathname === '/invite') return renderInvite(new URLSearchParams(location.search).get('token'));
+  if (location.pathname === '/reset') return renderReset(new URLSearchParams(location.search).get('token'));
   try {
     const { user } = await api('/auth/me');
     state.user = user;
@@ -178,6 +179,7 @@ function renderAuth(mode = 'login') {
           <div class="field"><label for="f-cabinet">Nom de votre cabinet (ou de votre société)</label><input id="f-cabinet" name="cabinet_name" required></div>` : ''}
         <div class="field"><label for="f-email">Email</label><input id="f-email" name="email" type="email" autocomplete="email" required></div>
         <div class="field"><label for="f-pass">Mot de passe</label><input id="f-pass" name="password" type="password" minlength="8" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" required></div>
+        ${mode === 'login' ? '<p class="small" style="margin:-4px 0 12px;text-align:right"><a href="#" id="forgot-link">Mot de passe oublié ?</a></p>' : ''}
         <div id="auth-error" class="alert error hidden"></div>
         <button class="primary" style="width:100%;justify-content:center;min-height:46px">${mode === 'login' ? 'Se connecter' : 'Créer mon compte'}</button>
       </form>
@@ -185,6 +187,7 @@ function renderAuth(mode = 'login') {
     </div>
   </div>`;
   root.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => renderAuth(b.dataset.mode)));
+  root.querySelector('#forgot-link')?.addEventListener('click', (e) => { e.preventDefault(); renderForgot(root.querySelector('#f-email').value); });
   root.querySelector('#auth-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target));
@@ -195,6 +198,91 @@ function renderAuth(mode = 'login') {
     } catch (err) {
       errBox.textContent = err.message;
       errBox.classList.remove('hidden');
+    }
+  });
+}
+
+// Mot de passe oublié : lien par e-mail, ou à demander à l'administrateur du cabinet.
+function authPage(inner) {
+  root.innerHTML = `
+  <div class="auth-wrap">
+    <section class="auth-hero">
+      <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
+      ${logo('', true)}
+      <h1>Mot de passe oublié ?</h1>
+      <p class="lead">Choisissez-en un nouveau en quelques secondes : vos dossiers et votre travail ne changent pas.</p>
+    </section>
+    <div class="auth-side"><div class="card auth-card">
+      <div style="text-align:center">${logo()}</div>
+      ${inner}
+    </div></div>
+  </div>`;
+}
+
+function renderForgot(email = '') {
+  authPage(`
+      <h2 style="text-align:center;margin-top:8px">Réinitialiser le mot de passe</h2>
+      <p class="muted small" style="text-align:center">Indiquez l'adresse e-mail de votre compte : nous vous envoyons un lien pour choisir un nouveau mot de passe.</p>
+      <form id="forgot-form">
+        <div class="field"><label for="fg-email">Email</label><input id="fg-email" name="email" type="email" autocomplete="email" required value="${esc(email)}"></div>
+        <div id="forgot-msg"></div>
+        <button class="primary" style="width:100%;justify-content:center;min-height:46px">Recevoir le lien</button>
+      </form>
+      <p class="small" style="text-align:center;margin-top:14px"><a href="#" id="back-login">← Retour à la connexion</a></p>`);
+  root.querySelector('#back-login').addEventListener('click', (e) => { e.preventDefault(); renderAuth('login'); });
+  root.querySelector('#forgot-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const box = root.querySelector('#forgot-msg');
+    const btn = e.target.querySelector('button');
+    btn.disabled = true;
+    try {
+      const r = await api('/auth/forgot', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
+      box.innerHTML = r.mail
+        ? `<div class="alert info">Si un compte existe pour cette adresse, un e-mail vient de lui être envoyé avec un lien valable 1 heure. Pensez à regarder dans les spams.</div>
+           <p class="small muted">Rien reçu ? L'administrateur de votre cabinet peut aussi vous créer un lien depuis « 🏢 Mon cabinet ».</p>`
+        : `<div class="alert warn">L'envoi d'e-mails n'est pas encore activé. Demandez à l'administrateur de votre cabinet de vous créer un lien de réinitialisation : menu « 🏢 Mon cabinet » → bouton « 🔑 Mot de passe » à côté de votre nom.</div>
+           <p class="small muted">Client d'un cabinet ? Contactez votre comptable.</p>`;
+    } catch (err) {
+      box.innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+async function renderReset(token) {
+  let info;
+  try { info = await api(`/auth/reset/${encodeURIComponent(token || '')}`); } catch (err) { info = { error: err.message }; }
+  if (info.error) {
+    authPage(`<div class="alert error" style="margin-top:14px">${esc(info.error)}</div>
+      <a class="btn primary" href="/" style="width:100%;justify-content:center">Aller à la connexion</a>`);
+    return;
+  }
+  authPage(`
+      <h2 style="text-align:center;margin-top:8px">Nouveau mot de passe</h2>
+      <p class="muted small" style="text-align:center">Compte : <b>${esc(info.email)}</b></p>
+      <form id="reset-form">
+        <div class="field"><label for="rs-pass">Nouveau mot de passe</label><input id="rs-pass" name="password" type="password" minlength="8" autocomplete="new-password" required></div>
+        <div class="field"><label for="rs-pass2">Confirmez le mot de passe</label><input id="rs-pass2" type="password" minlength="8" autocomplete="new-password" required></div>
+        <p class="small muted" style="margin-top:-4px">8 caractères minimum. Les autres appareils connectés à ce compte seront déconnectés.</p>
+        <div id="reset-error" class="alert error hidden"></div>
+        <button class="primary" style="width:100%;justify-content:center;min-height:46px">Enregistrer et me connecter</button>
+      </form>`);
+  root.querySelector('#reset-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = root.querySelector('#reset-error');
+    const password = root.querySelector('#rs-pass').value;
+    if (password !== root.querySelector('#rs-pass2').value) {
+      err.textContent = 'Les deux mots de passe ne sont pas identiques.';
+      err.classList.remove('hidden');
+      return;
+    }
+    try {
+      await api(`/auth/reset/${encodeURIComponent(token)}`, { method: 'POST', body: { password } });
+      location.href = '/';
+    } catch (ex) {
+      err.textContent = ex.message;
+      err.classList.remove('hidden');
     }
   });
 }
@@ -3014,7 +3102,8 @@ async function viewCabinet() {
           <td class="small">${m.last_activity ? fmtDateTime(m.last_activity) : '<span class="muted">—</span>'}</td>
           <td class="nowrap">
             <button class="small" data-act-user="${m.id}">Voir son activité</button>
-            ${admin && m.id !== me.id ? `<button class="small danger" data-remove="${m.id}">Retirer</button>` : ''}
+            ${admin && m.id !== me.id ? `<button class="small" data-reset="${m.id}" title="Créer un lien pour choisir un nouveau mot de passe">🔑 Mot de passe</button>
+              <button class="small danger" data-remove="${m.id}">Retirer</button>` : ''}
           </td>
         </tr>`).join('')}</tbody>
       </table></div>
@@ -3073,6 +3162,24 @@ async function viewCabinet() {
       await api(`/cabinet/members/${b.dataset.remove}`, { method: 'DELETE' });
       toast('Utilisateur retiré du cabinet');
       viewCabinet();
+    } catch (err) { toast(err.message, 'error'); }
+  }));
+  main().querySelectorAll('[data-reset]').forEach((b) => b.addEventListener('click', async () => {
+    const m = members.find((x) => String(x.id) === b.dataset.reset);
+    if (!confirm(`Créer un lien de réinitialisation du mot de passe pour ${m.name || m.email} ?\n\nTransmettez-le uniquement à cette personne : il permet d'entrer dans son compte.`)) return;
+    try {
+      const r = await api(`/cabinet/members/${m.id}/reset-link`, { method: 'POST' });
+      const msg = `Bonjour${m.name ? ` ${m.name}` : ''}, voici le lien pour choisir un nouveau mot de passe EasyCompta (valable 24 h, une seule fois) : ${r.url}`;
+      const { el } = openModal(`Mot de passe de ${m.name || m.email}`, `<div style="padding:18px 20px">
+        <p style="margin-top:0">Envoyez ce lien à <b>${esc(m.name || m.email)}</b> : il choisira lui-même son nouveau mot de passe.</p>
+        <input readonly value="${esc(r.url)}" aria-label="Lien de réinitialisation">
+        <div class="row" style="margin-top:8px">
+          <button class="small" id="rs-copy">📋 Copier le lien</button>
+          <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">WhatsApp</a>
+          <a class="btn small" href="mailto:${encodeURIComponent(m.email)}?subject=${encodeURIComponent('EasyCompta : nouveau mot de passe')}&body=${encodeURIComponent(msg)}">E-mail</a>
+        </div>
+        <p class="small muted" style="margin:10px 0 0">Lien à usage unique, valable 24 h (jusqu'au ${fmtDateTime(r.expires_at)}). Ne le partagez qu'avec cette personne.</p></div>`, { width: 560 });
+      el.querySelector('#rs-copy').addEventListener('click', () => copyText(r.url));
     } catch (err) { toast(err.message, 'error'); }
   }));
   main().querySelectorAll('[data-act-user]').forEach((b) => b.addEventListener('click', () => {

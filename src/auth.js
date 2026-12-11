@@ -31,11 +31,15 @@ export async function requireAuth(req, res, next) {
   try {
     const payload = jwt.verify(token, secret);
     const { rows } = await query(
-      `SELECT u.id, u.email, u.name, u.kind, u.cabinet_id, u.cabinet_role, cb.name AS cabinet_name
+      `SELECT u.id, u.email, u.name, u.kind, u.cabinet_id, u.cabinet_role, cb.name AS cabinet_name, u.password_changed_at
          FROM users u LEFT JOIN cabinets cb ON cb.id = u.cabinet_id WHERE u.id = $1`,
       [payload.uid]
     );
     if (!rows[0]) return res.status(401).json({ error: 'Session invalide' });
+    // Mot de passe changé depuis l'ouverture de cette session (autre appareil) : reconnexion.
+    const changed = rows[0].password_changed_at;
+    delete rows[0].password_changed_at;
+    if (changed && Math.floor(changed.getTime() / 1000) > payload.iat) return res.status(401).json({ error: 'Mot de passe modifié : reconnectez-vous' });
     req.user = rows[0];
     req.device = payload.device;
     next();

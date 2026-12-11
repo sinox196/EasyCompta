@@ -6,6 +6,7 @@ import { query, withTransaction } from '../db.js';
 import { createCabinetFor } from './cabinet.js';
 import { setSession, clearSession, requireAuth, companyRole } from '../auth.js';
 import { ensurePlan } from '../accounting/plan.js';
+import { sendMail, mailConfigured } from '../mail.js';
 
 export const authRouter = Router();
 
@@ -114,3 +115,104 @@ authRouter.post('/pairing/claim', async (req, res) => {
   setSession(res, users[0], { days: 180, device: 'mobile' });
   res.json({ user: users[0], company_id: rows[0].company_id });
 });
+
+// --- Mot de passe oublié -------------------------------------------------------
+// Lien à usage unique : envoyé par e-mail (si un service d'envoi est configuré) ou
+// créé par l'administrateur du cabinet depuis « Mon cabinet ».
+const RESET_MINUTES = 60;
+const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
+
+export async function createPasswordReset(userId, { createdBy = null, minutes = RESET_MINUTES, req }) {
+  const token = crypto.randomBytes(24).toString('base64url');
+  const expires = new Date(Date.now() + minutes * 60 * 1000);
+  await query('INSERT INTO password_resets (token_hash, user_id, created_by, expires_at) VALUES ($1, $2, $3, $4)', [
+    hashToken(token),
+    userId,
+    createdBy,
+    expires,
+  ]);
+  return { url: `${publicBaseUrl(req)}/reset?token=${token}`, expires_at: expires };
+}
+
+authRouter.post('/auth/forgot', async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'Email invalide' });
+  const configured = mailConfigured();
+  // Même réponse que le compte existe ou non (on ne révèle pas les adresses inscrites).
+  const answer = { ok: true, mail: configured };
+  if (!configured) return res.json(answer);
+  const { rows } = await query('SELECT id, name FROM users WHERE email = $1', [email]);
+  const user = rows[0];
+  if (!user) return res.json(answer);
+  // Au plus 3 liens par heure et par compte.
+  const { rows: recent } = await query(
+    `SELECT count(*)::int AS n FROM password_resets WHERE user_id = $1 AND created_by IS NULL AND created_at > now() - interval '1 hour'`,
+    [user.id]
+  );
+  if (recent[0].n >= 3) return res.json(answer);
+  const { url } = await createPasswordReset(user.id, { req });
+  const hello = user.name ? `Bonjour ${user.name},` : 'Bonjour,';
+  const text = `${hello}\n\nPour choisir un nouveau mot de passe EasyCompta, ouvrez ce lien (valable ${RESET_MINUTES} minutes, une seule fois) :\n${url}\n\nSi vous n'avez rien demandé, ignorez ce message : votre mot de passe ne change pas.`;
+  const html = `<p>${esc(hello)}</p><p>Pour choisir un nouveau mot de passe EasyCompta, cliquez sur le bouton ci-dessous (lien valable ${RESET_MINUTES} minutes, une seule fois).</p>
+<p><a href="${url}" style="display:inline-block;background:#4f46e5;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:600">Choisir un nouveau mot de passe</a></p>
+<p style="color:#666;font-size:13px">Ou copiez ce lien : ${url}</p>
+<p style="color:#666;font-size:13px">Si vous n'avez rien demandé, ignorez ce message : votre mot de passe ne change pas.</p>`;
+  try {
+    await sendMail({ to: email, subject: 'EasyCompta : réinitialiser votre mot de passe', html, text });
+  } catch (err) {
+    console.error('[mail] envoi impossible :', err.message);
+  }
+  res.json(answer);
+});
+
+async function findReset(token) {
+  const { rows } = await query(
+    `SELECT r.user_id, r.expires_at, r.used_at, u.email, u.name FROM password_resets r JOIN users u ON u.id = r.user_id WHERE r.token_hash = $1`,
+    [hashToken(String(token || ''))]
+  );
+  const r = rows[0];
+  if (!r) return { error: 'Lien de réinitialisation inconnu. Demandez-en un nouveau.' };
+  if (r.used_at) return { error: 'Ce lien a déjà été utilisé. Demandez-en un nouveau si besoin.' };
+  if (r.expires_at < new Date()) return { error: 'Ce lien a expiré. Demandez-en un nouveau.' };
+  return { reset: r };
+}
+
+authRouter.get('/auth/reset/:token', async (req, res) => {
+  const { error, reset } = await findReset(req.params.token);
+  if (error) return res.status(400).json({ error });
+  res.json({ email: reset.email, name: reset.name });
+});
+
+authRouter.post('/auth/reset/:token', async (req, res) => {
+  const password = String(req.body?.password || '');
+  if (password.length < 8) return res.status(400).json({ error: 'Mot de passe : 8 caractères minimum' });
+  const hash = await bcrypt.hash(password, 10);
+  const user = await withTransaction(async (client) => {
+    // Le jeton est consommé dans la même requête : un double envoi ne passe qu'une fois.
+    const { rows } = await client.query(
+      `UPDATE password_resets SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING user_id`,
+      [hashToken(req.params.token)]
+    );
+    if (!rows[0]) return null;
+    const uid = rows[0].user_id;
+    await client.query('UPDATE password_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [uid]);
+    // Horodatage arrondi à la seconde : la nouvelle session (iat en secondes) reste valable,
+    // les sessions plus anciennes (autres appareils) sont fermées.
+    const { rows: u } = await client.query(
+      `UPDATE users SET password_hash = $2, password_changed_at = date_trunc('second', now()) WHERE id = $1 RETURNING id, email, name, kind`,
+      [uid, hash]
+    );
+    await client.query('UPDATE pairing_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [uid]);
+    return u[0];
+  });
+  if (!user) {
+    const { error } = await findReset(req.params.token);
+    return res.status(400).json({ error: error || 'Lien invalide' });
+  }
+  setSession(res, user);
+  res.json({ user });
+});
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
