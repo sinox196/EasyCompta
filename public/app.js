@@ -20,6 +20,7 @@ const company = () => state.companies.find((c) => c.id === state.companyId);
 async function boot() {
   if (location.pathname === '/invite') return renderInvite(new URLSearchParams(location.search).get('token'));
   if (location.pathname === '/reset') return renderReset(new URLSearchParams(location.search).get('token'));
+  if (location.pathname === '/support') return renderSupport();
   try {
     const { user } = await api('/auth/me');
     state.user = user;
@@ -247,6 +248,33 @@ function renderForgot(email = '') {
       box.innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
     } finally {
       btn.disabled = false;
+    }
+  });
+}
+
+// Support EasyCompta : lien de réinitialisation pour un compte (clé SUPPORT_KEY du serveur).
+function renderSupport() {
+  authPage(`
+      <h2 style="text-align:center;margin-top:8px">Support EasyCompta</h2>
+      <p class="muted small" style="text-align:center">Créer un lien de réinitialisation du mot de passe pour un compte. Clé : variable <b>SUPPORT_KEY</b> du serveur (Railway).</p>
+      <form id="support-form">
+        <div class="field"><label for="sp-key">Clé support</label><input id="sp-key" name="key" type="password" autocomplete="off" required></div>
+        <div class="field"><label for="sp-email">Email du compte</label><input id="sp-email" name="email" type="email" autocomplete="off" required></div>
+        <div id="support-msg"></div>
+        <button class="primary" style="width:100%;justify-content:center;min-height:46px">Créer le lien</button>
+      </form>
+      <p class="small" style="text-align:center;margin-top:14px"><a href="/">← Connexion</a></p>`);
+  root.querySelector('#support-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const box = root.querySelector('#support-msg');
+    try {
+      const r = await api('/support/reset-link', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
+      box.innerHTML = `<div class="alert info">Lien créé pour <b>${esc(r.user.name || r.user.email)}</b> (valable 1 h, une seule fois).
+          <input readonly value="${esc(r.url)}" style="margin-top:8px" aria-label="Lien de réinitialisation">
+          <div class="row" style="margin-top:8px"><a class="btn small primary" href="${esc(r.url)}">Ouvrir le lien</a><button type="button" class="small" id="sp-copy">📋 Copier</button></div></div>`;
+      box.querySelector('#sp-copy').addEventListener('click', () => copyText(r.url));
+    } catch (err) {
+      box.innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
     }
   });
 }

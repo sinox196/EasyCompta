@@ -213,6 +213,33 @@ authRouter.post('/auth/reset/:token', async (req, res) => {
   res.json({ user });
 });
 
+// --- Support EasyCompta -------------------------------------------------------
+// Pour l'exploitant de la plateforme : créer un lien de réinitialisation pour n'importe
+// quel compte (administrateur seul qui a perdu son mot de passe, sans e-mail configuré).
+// Actif seulement si la variable SUPPORT_KEY (12 caractères minimum) est définie sur le
+// serveur : qui la connaît contrôle déjà l'hébergement. Page : /support
+const supportFails = new Map();
+authRouter.post('/support/reset-link', async (req, res) => {
+  const key = process.env.SUPPORT_KEY || '';
+  if (key.length < 12) return res.status(404).json({ error: 'Accès support non activé (variable SUPPORT_KEY absente sur le serveur).' });
+  const ip = req.ip;
+  const now = Date.now();
+  const f = supportFails.get(ip);
+  if (f && f.n >= 5 && now - f.at < 15 * 60 * 1000) return res.status(429).json({ error: 'Trop d\'essais : réessayez dans 15 minutes.' });
+  const digest = (v) => crypto.createHash('sha256').update(String(v)).digest();
+  if (!crypto.timingSafeEqual(digest(req.body?.key || ''), digest(key))) {
+    supportFails.set(ip, { n: (f && now - f.at < 15 * 60 * 1000 ? f.n : 0) + 1, at: now });
+    return res.status(403).json({ error: 'Clé support incorrecte' });
+  }
+  supportFails.delete(ip);
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const { rows } = await query('SELECT id, name, email FROM users WHERE email = $1', [email]);
+  if (!rows[0]) return res.status(404).json({ error: 'Aucun compte avec cet email' });
+  const link = await createPasswordReset(rows[0].id, { req });
+  console.log(`[support] lien de réinitialisation créé pour ${rows[0].email}`);
+  res.json({ ...link, user: rows[0] });
+});
+
 // Changer son mot de passe une fois connecté (mot de passe actuel demandé).
 authRouter.post('/auth/password', requireAuth, async (req, res) => {
   const current = String(req.body?.current || '');
