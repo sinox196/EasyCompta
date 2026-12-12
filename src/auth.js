@@ -74,6 +74,7 @@ export async function companyRole(userId, companyId) {
 const CLIENT_ALLOWED = [
   ['GET', /^\/api\/companies\/\d+\/(documents|stats)(\?|$)/],
   ['POST', /^\/api\/companies\/\d+\/documents(\?|$)/],
+  ['POST', /^\/api\/companies\/\d+\/export\/xlsx$/],
 ];
 export function clientAllowed(method, url) {
   return CLIENT_ALLOWED.some(([m, re]) => m === method && re.test(url));

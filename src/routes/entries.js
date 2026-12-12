@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { query, withTransaction } from '../db.js';
 import { requireAuth, loadCompany, accessSql } from '../auth.js';
+import { sendWorkbook } from '../xlsx-export.js';
 import { entriesWithLines } from './documents.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { partnerKey, localCurrencySql } from '../accounting/entries.js';
@@ -379,29 +380,64 @@ export async function declarationData(company, monthArg) {
   };
 }
 
-function csvCell(v) {
-  const s = String(v ?? '');
-  return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+const fr = (d) => d.split('-').reverse().join('/');
+export function periodText(q) {
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(q.from || '') ? q.from : '';
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(q.to || '') ? q.to : '';
+  if (from && to) return `Du ${fr(from)} au ${fr(to)}`;
+  if (from) return `À partir du ${fr(from)}`;
+  if (to) return `Jusqu'au ${fr(to)}`;
+  return 'Toutes les dates';
 }
 
-entriesRouter.get('/companies/:companyId/export.csv', loadCompany, async (req, res) => {
+export function companyHeader(company) {
+  return company.matricule_fiscal ? `${company.name} · MF ${company.matricule_fiscal}` : company.name;
+}
+
+// Journal des écritures en Excel : une ligne d'en-tête par écriture puis ses lignes, comme à l'écran.
+entriesRouter.get('/companies/:companyId/export.xlsx', loadCompany, async (req, res) => {
   const params = [req.company.id];
   const where = 'e.company_id = $1' + periodFilter(req, params);
   const entries = await entriesWithLines(where, params);
-  const header = ['Date', 'Journal', 'N° pièce', 'Compte', 'Intitulé compte', 'Libellé', 'Tiers', 'Débit', 'Crédit', 'Statut'];
-  const out = [header.join(';')];
+  const rows = [];
+  let lines = 0;
   for (const e of entries) {
+    rows.push({ style: 'entry', cells: [e.entry_date, e.journal, e.piece_ref, '', '', e.label, '', null, null, e.status === 'validated' ? 'Validée' : 'Brouillon'] });
     for (const l of e.lines) {
-      out.push(
-        [e.entry_date, e.journal, e.piece_ref, l.account, l.account_label, l.label || e.label, l.third_party,
-          String(l.debit).replace('.', ','), String(l.credit).replace('.', ','), e.status === 'validated' ? 'Validée' : 'Brouillon']
-          .map(csvCell)
-          .join(';')
-      );
+      lines++;
+      rows.push([null, null, null, l.account, l.account_label, l.label || e.label, l.third_party, Number(l.debit) || null, Number(l.credit) || null, null]);
     }
   }
-  const filename = `ecritures-${req.company.name.replace(/[^a-z0-9]+/gi, '-')}.csv`;
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-  res.send('﻿' + out.join('\r\n'));
+  await sendWorkbook(res, `ecritures-${req.company.name}`, {
+    company: companyHeader(req.company),
+    title: 'Journal des écritures',
+    subtitle: `${periodText(req.query)} · ${entries.length} écritures, ${lines} lignes · montants en dinars`,
+    sheets: [{
+      name: 'Écritures',
+      columns: [
+        { header: 'Date', type: 'date' }, { header: 'Journal', type: 'text' }, { header: 'N° pièce', type: 'text' },
+        { header: 'Compte', type: 'code' }, { header: 'Intitulé compte', type: 'text', width: 38 }, { header: 'Libellé', type: 'text', width: 40 },
+        { header: 'Tiers', type: 'text', width: 24 }, { header: 'Débit', type: 'money' }, { header: 'Crédit', type: 'money' }, { header: 'Statut', type: 'text' },
+      ],
+      rows,
+      totals: `Total (${entries.length} écritures)`,
+      filter: false,
+    }],
+  });
+});
+
+// Export Excel générique des tableaux de l'application (balance, grand livre, TVA, états...).
+// Le navigateur envoie le tableau tel qu'affiché ; le serveur le met en forme.
+entriesRouter.post('/companies/:companyId/export/xlsx', loadCompany, async (req, res) => {
+  const b = req.body || {};
+  const sheets = Array.isArray(b.sheets) ? b.sheets : [{ name: b.title, columns: b.columns, rows: b.rows, totals: b.totals }];
+  if (!sheets.length || sheets.length > 20 || sheets.some((s) => !Array.isArray(s?.columns) || !Array.isArray(s?.rows))) {
+    return res.status(400).json({ error: 'Tableau à exporter invalide' });
+  }
+  await sendWorkbook(res, b.filename || b.title || 'export', {
+    company: companyHeader(req.company),
+    title: String(b.title || ''),
+    subtitle: b.subtitle ? String(b.subtitle) : '',
+    sheets,
+  });
 });
