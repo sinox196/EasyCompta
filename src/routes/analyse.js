@@ -4,6 +4,9 @@ import { requireAuth, loadCompany, requireCabinet } from '../auth.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { financialStatements } from '../accounting/etats.js';
 import {
+  bilanTN, resultatTN, sigTN, fluxTN, treasury, openingBalances, immobilisationsNote, capitauxNote, netResult,
+} from '../accounting/etats-tn.js';
+import {
   runLettrage, clearLettrage, echeancier, immobilisationsWithSchedule, generateDotations, runControls, syncImmobilisations,
 } from '../accounting/automation.js';
 import { aiConfigured } from '../ai/extract.js';
@@ -107,6 +110,70 @@ analyseRouter.get('/companies/:companyId/etats', async (req, res) => {
       passif: passif.map(mapMoney),
       totalActif: fromMillimes(bilan.totalActif),
       totalPassif: fromMillimes(passif.reduce((s, l) => s + l.amount, 0)),
+    },
+  });
+});
+
+// États financiers complets (système comptable tunisien, NC 01) : exercice N et N-1.
+async function movementsOf(companyId, from, to) {
+  const { rows } = await query(
+    `SELECT l.account, sum(l.debit) AS debit, sum(l.credit) AS credit
+       FROM entries e JOIN entry_lines l ON l.entry_id = e.id
+      WHERE e.company_id = $1 AND e.entry_date BETWEEN $2::date AND $3::date AND e.journal <> 'AN'
+      GROUP BY l.account`,
+    [companyId, from, to]
+  );
+  return rows.map((r) => ({ account: r.account, debit: toMillimes(r.debit), credit: toMillimes(r.credit) }));
+}
+
+async function yearData(companyId, year) {
+  const [cumul, annee, moves] = await Promise.all([
+    balanceUntil(companyId, '1900-01-01', `${year}-12-31`),
+    balanceUntil(companyId, `${year}-01-01`, `${year}-12-31`),
+    movementsOf(companyId, `${year}-01-01`, `${year}-12-31`),
+  ]);
+  const opening = openingBalances(cumul, moves);
+  return { cumul, annee, moves, opening, hasData: annee.length > 0 || cumul.length > 0 };
+}
+
+const amounts = (v) => (v === null ? null : fromMillimes(v));
+// Fusionne les colonnes N et N-1 d'un état (mêmes rubriques, même ordre).
+const twoCols = (cur, prev) => cur.map((l, i) => ({ ...l, amount: amounts(l.amount), prev: prev ? amounts(prev[i].amount) : null }));
+
+analyseRouter.get('/companies/:companyId/etats-financiers', async (req, res) => {
+  const year = yearOf(req);
+  const id = req.company.id;
+  const [n, p, plan, drafts] = await Promise.all([
+    yearData(id, year),
+    yearData(id, year - 1),
+    loadPlan(id),
+    query(`SELECT count(*)::int AS n FROM entries WHERE company_id = $1 AND status = 'draft' AND date_part('year', entry_date) = $2`, [id, year]),
+  ]);
+  const withPrev = p.hasData;
+  const bilanN = bilanTN(n.cumul, n.annee);
+  const bilanP = withPrev ? bilanTN(p.cumul, p.annee) : null;
+  const fluxN = fluxTN(n.moves, treasury(n.opening));
+  const fluxP = withPrev ? fluxTN(p.moves, treasury(p.opening)) : null;
+  const immo = immobilisationsNote(n.cumul, n.moves, (g) => plan.get(g)?.label);
+  const startEquity = bilanTN(n.opening, []).equity;
+  const cp = capitauxNote(startEquity, bilanN.equity, withPrev ? netResult(p.annee) : 0);
+  const mapObj = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? fromMillimes(v) : v]));
+  res.json({
+    year,
+    with_prev: withPrev,
+    company: { name: req.company.name, matricule_fiscal: req.company.matricule_fiscal, activity: req.company.activity },
+    drafts: drafts.rows[0].n,
+    bilan: {
+      actif: twoCols(bilanN.actif, bilanP?.actif),
+      passif: twoCols(bilanN.passif, bilanP?.passif),
+      ecart: fromMillimes(bilanN.ecart),
+    },
+    resultat: twoCols(resultatTN(n.annee), withPrev ? resultatTN(p.annee) : null),
+    flux: { lines: twoCols(fluxN.lines, fluxP?.lines), ecart: fromMillimes(fluxN.variation - fluxN.treasuryMove) },
+    sig: twoCols(sigTN(n.annee), withPrev ? sigTN(p.annee) : null),
+    notes: {
+      immobilisations: { rows: immo.rows.map(mapObj), total: mapObj(immo.total) },
+      capitaux: cp.map(mapObj),
     },
   });
 });
