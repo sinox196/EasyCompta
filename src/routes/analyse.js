@@ -4,7 +4,7 @@ import { requireAuth, loadCompany, requireCabinet } from '../auth.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { financialStatements } from '../accounting/etats.js';
 import {
-  bilanTN, resultatTN, sigTN, fluxTN, treasury, openingBalances, immobilisationsNote, capitauxNote, netResult,
+  bilanTN, resultatTN, sigTN, fluxTN, fluxDirectTN, treasury, openingBalances, immobilisationsNote, capitauxNote, netResult,
 } from '../accounting/etats-tn.js';
 import {
   runLettrage, clearLettrage, echeancier, immobilisationsWithSchedule, generateDotations, runControls, syncImmobilisations,
@@ -126,14 +126,33 @@ async function movementsOf(companyId, from, to) {
   return rows.map((r) => ({ account: r.account, debit: toMillimes(r.debit), credit: toMillimes(r.credit) }));
 }
 
+// Écritures de l'exercice qui touchent la trésorerie (53 à 58, 506), avec toutes leurs lignes.
+async function treasuryEntriesOf(companyId, from, to) {
+  const { rows } = await query(
+    `SELECT e.id, l.account, l.debit, l.credit
+       FROM entries e JOIN entry_lines l ON l.entry_id = e.id
+      WHERE e.company_id = $1 AND e.entry_date BETWEEN $2::date AND $3::date AND e.journal <> 'AN'
+        AND EXISTS (SELECT 1 FROM entry_lines t WHERE t.entry_id = e.id AND t.account ~ '^(5[3-8]|506)')
+      ORDER BY e.id`,
+    [companyId, from, to]
+  );
+  const map = new Map();
+  for (const r of rows) {
+    if (!map.has(r.id)) map.set(r.id, { lines: [] });
+    map.get(r.id).lines.push({ account: r.account, debit: toMillimes(r.debit), credit: toMillimes(r.credit) });
+  }
+  return [...map.values()];
+}
+
 async function yearData(companyId, year) {
-  const [cumul, annee, moves] = await Promise.all([
+  const [cumul, annee, moves, cashEntries] = await Promise.all([
     balanceUntil(companyId, '1900-01-01', `${year}-12-31`),
     balanceUntil(companyId, `${year}-01-01`, `${year}-12-31`),
     movementsOf(companyId, `${year}-01-01`, `${year}-12-31`),
+    treasuryEntriesOf(companyId, `${year}-01-01`, `${year}-12-31`),
   ]);
   const opening = openingBalances(cumul, moves);
-  return { cumul, annee, moves, opening, hasData: annee.length > 0 || cumul.length > 0 };
+  return { cumul, annee, moves, cashEntries, opening, hasData: annee.length > 0 || cumul.length > 0 };
 }
 
 const amounts = (v) => (v === null ? null : fromMillimes(v));
@@ -154,6 +173,8 @@ analyseRouter.get('/companies/:companyId/etats-financiers', async (req, res) => 
   const bilanP = withPrev ? bilanTN(p.cumul, p.annee) : null;
   const fluxN = fluxTN(n.moves, treasury(n.opening));
   const fluxP = withPrev ? fluxTN(p.moves, treasury(p.opening)) : null;
+  const directN = fluxDirectTN(n.cashEntries, treasury(n.opening));
+  const directP = withPrev ? fluxDirectTN(p.cashEntries, treasury(p.opening)) : null;
   const immo = immobilisationsNote(n.cumul, n.moves, (g) => plan.get(g)?.label);
   const startEquity = bilanTN(n.opening, []).equity;
   const cp = capitauxNote(startEquity, bilanN.equity, withPrev ? netResult(p.annee) : 0);
@@ -169,7 +190,13 @@ analyseRouter.get('/companies/:companyId/etats-financiers', async (req, res) => 
       ecart: fromMillimes(bilanN.ecart),
     },
     resultat: twoCols(resultatTN(n.annee), withPrev ? resultatTN(p.annee) : null),
-    flux: { lines: twoCols(fluxN.lines, fluxP?.lines), ecart: fromMillimes(fluxN.variation - fluxN.treasuryMove) },
+    flux: {
+      lines: twoCols(fluxN.lines, fluxP?.lines),
+      ecart: fromMillimes(fluxN.variation - fluxN.treasuryMove),
+      direct: twoCols(directN.lines, directP?.lines),
+      direct_ecart: fromMillimes(directN.variation - fluxN.treasuryMove),
+      attente: fromMillimes(directN.attente),
+    },
     sig: twoCols(sigTN(n.annee), withPrev ? sigTN(p.annee) : null),
     notes: {
       immobilisations: { rows: immo.rows.map(mapObj), total: mapObj(immo.total) },

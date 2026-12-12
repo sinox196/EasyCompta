@@ -1,6 +1,6 @@
 // États financiers selon le système comptable des entreprises tunisien (NC 01) :
-// bilan, état de résultat (modèle de référence), état des flux de trésorerie (modèle
-// autorisé, méthode indirecte), soldes intermédiaires de gestion et notes
+// bilan, état de résultat (modèle de référence), état des flux de trésorerie (modèle de
+// référence, méthode directe, et modèle autorisé, méthode indirecte), soldes intermédiaires de gestion et notes
 // (immobilisations, capitaux propres). Fonctions pures, montants en millimes.
 //
 // Entrées : soldes par compte {account, debit, credit}
@@ -281,6 +281,85 @@ export function fluxTN(moves, cashStart) {
     ],
     variation,
     treasuryMove: -v('tresorerie'),
+  };
+}
+
+// État des flux de trésorerie — modèle de référence (méthode directe).
+// Chaque écriture qui touche la trésorerie est ventilée selon ses comptes de contrepartie :
+// une ligne non financière crédit − débit = sa part du mouvement de trésorerie (l'écriture
+// étant équilibrée, ces parts additionnées donnent exactement la variation de trésorerie).
+// entries : [{ lines: [{account, debit, credit}] }], hors à-nouveaux.
+function directGroup(account, c, entryHas) {
+  const s = (list) => starts(account, list);
+  if (s(['655', '755'])) return 'change';
+  if (s(['651'])) return 'interets';
+  if (s(['66', '69'])) return 'impots';
+  if (s(['43'])) return entryHas('7') ? 'clients' : entryHas('6') ? 'fournisseurs' : 'impots';
+  if (s(['20', '21', '22', '23', '24', '404'])) return c < 0 || s(['404']) ? 'acq_corp' : 'cess_corp';
+  if (s(['452', '736'])) return 'cess_corp';
+  if (s(['25', '26', '27', '51', '52'])) return c < 0 ? 'acq_fin' : 'cess_fin';
+  if (s(['455', '757'])) return 'cess_fin';
+  if (s(['14'])) return 'subventions';
+  if (s(['10', '11'])) return c > 0 ? 'emission' : 'dividendes';
+  if (s(['12', '13', '447'])) return 'dividendes';
+  if (s(['44'])) return 'associes';
+  if (s(['16', '17', '18', '19', '50'])) return c > 0 ? 'emprunts_in' : 'emprunts_out';
+  if (s(['46'])) return 'attente';
+  if (s(['41', '70', '71', '72', '73', '74'])) return 'clients';
+  if (s(['40', '42', '453', '60', '61', '62', '63', '64', '67', '3'])) return 'fournisseurs';
+  return 'autres_exp';
+}
+
+export function fluxDirectTN(entries, cashStart) {
+  const g = {};
+  for (const e of entries) {
+    const treasuryNet = e.lines.filter((l) => starts(l.account, TREASURY)).reduce((t, l) => t + l.debit - l.credit, 0);
+    if (!treasuryNet) continue; // virement entre comptes de trésorerie
+    const others = e.lines.filter((l) => !starts(l.account, TREASURY));
+    const entryHas = (cls) => others.some((l) => l.account.startsWith(cls));
+    for (const l of others) {
+      const c = l.credit - l.debit;
+      if (!c) continue;
+      const k = directGroup(l.account, c, entryHas);
+      g[k] = (g[k] || 0) + c;
+    }
+  }
+  const v = (k) => g[k] || 0;
+  const exp = v('clients') + v('fournisseurs') + v('interets') + v('impots') + v('autres_exp') + v('attente');
+  const inv = v('acq_corp') + v('cess_corp') + v('acq_fin') + v('cess_fin');
+  const fin = v('emission') + v('dividendes') + v('subventions') + v('associes') + v('emprunts_in') + v('emprunts_out');
+  const variation = exp + inv + fin + v('change');
+  return {
+    lines: [
+      L('h_exp', 'Flux de trésorerie liés à l\'exploitation', null, 'head', 0),
+      L('clients', 'Encaissements reçus des clients', v('clients')),
+      L('fournisseurs', 'Sommes versées aux fournisseurs et au personnel', v('fournisseurs')),
+      L('interets', 'Intérêts payés', v('interets')),
+      L('impots', 'Impôts et taxes payés', v('impots')),
+      L('autres_exp', 'Autres flux liés à l\'exploitation', v('autres_exp')),
+      L('attente', 'Mouvements en attente d\'imputation (comptes d\'attente 46)', v('attente')),
+      L('t_exp', 'Flux de trésorerie provenant de (affectés à) l\'exploitation', exp, 'total', 0),
+      L('h_inv', 'Flux de trésorerie liés aux activités d\'investissement', null, 'head', 0),
+      L('acq_corp', 'Décaissements provenant de l\'acquisition d\'immobilisations corporelles et incorporelles', v('acq_corp')),
+      L('cess_corp', 'Encaissements provenant de la cession d\'immobilisations corporelles et incorporelles', v('cess_corp')),
+      L('acq_fin', 'Décaissements provenant de l\'acquisition d\'immobilisations financières', v('acq_fin')),
+      L('cess_fin', 'Encaissements provenant de la cession d\'immobilisations financières', v('cess_fin')),
+      L('t_inv', 'Flux de trésorerie provenant des (affectés aux) activités d\'investissement', inv, 'total', 0),
+      L('h_fin', 'Flux de trésorerie liés aux activités de financement', null, 'head', 0),
+      L('emission', 'Encaissements suite à l\'émission d\'actions', v('emission')),
+      L('dividendes', 'Dividendes et autres distributions', v('dividendes')),
+      L('subventions', 'Encaissements provenant des subventions d\'investissement', v('subventions')),
+      L('associes', 'Comptes courants des associés et du groupe', v('associes')),
+      L('emprunts_in', 'Encaissements provenant des emprunts', v('emprunts_in')),
+      L('emprunts_out', 'Remboursements d\'emprunts', v('emprunts_out')),
+      L('t_fin', 'Flux de trésorerie provenant des (affectés aux) activités de financement', fin, 'total', 0),
+      L('change', 'Incidences des variations des taux de change sur les liquidités et équivalents de liquidités', v('change'), 'line', 0),
+      L('variation', 'Variation de trésorerie', variation, 'grand', 0),
+      L('debut', 'Trésorerie au début de l\'exercice', cashStart, 'line', 0),
+      L('fin_tresorerie', 'Trésorerie à la clôture de l\'exercice', cashStart + variation, 'grand', 0),
+    ],
+    variation,
+    attente: v('attente'),
   };
 }
 
