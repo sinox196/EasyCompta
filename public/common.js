@@ -131,23 +131,35 @@ export function uploadWithProgress(path, form, onProgress) {
   });
 }
 
-// Export CSV lisible directement par Excel (séparateur « ; », virgule décimale, BOM UTF-8).
-// Les cellules numériques (type number) sont écrites avec 3 décimales.
-export function downloadCSV(filename, headers, rows) {
-  const cell = (v) => {
-    if (typeof v === 'number') return v.toFixed(3).replace('.', ',');
-    const s = String(v ?? '');
-    return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const csv = [headers, ...rows].map((r) => r.map(cell).join(';')).join('\r\n');
-  const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  const safe = filename.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9_-]+/gi, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
-  a.download = `${safe}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+// Export Excel (.xlsx) mis en forme par le serveur : en-tête société, colonnes séparées,
+// montants en nombres, totaux. spec = { filename, title, subtitle, columns, rows, totals } ou { ..., sheets: [...] }.
+export async function downloadExcel(companyId, spec, button) {
+  if (button) button.disabled = true;
+  try {
+    const res = await fetch(`/api/companies/${companyId}/export/xlsx`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(spec),
+    });
+    if (!res.ok) {
+      let msg = `Erreur ${res.status}`;
+      try { msg = (await res.json()).error || msg; } catch { /* pas de JSON */ }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1] || 'export.xlsx';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  } catch (err) {
+    toast(`Export impossible : ${err.message}`, 'error');
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 
 // Logo adapté au thème (clair / sombre).

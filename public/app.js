@@ -1,4 +1,4 @@
-import { api, esc, money, fmtDate, fmtDateTime, badge, toast, compressImage, uploadWithProgress, DOC_TYPE_LABELS, STATUS_LABELS as STATUS_TEXT, logo, countUp, downloadCSV, autocomplete } from './common.js';
+import { api, esc, money, fmtDate, fmtDateTime, badge, toast, compressImage, uploadWithProgress, DOC_TYPE_LABELS, STATUS_LABELS as STATUS_TEXT, logo, countUp, downloadExcel, autocomplete } from './common.js';
 
 const root = document.getElementById('root');
 const state = { user: null, companies: [], companyId: null, plan: null, year: new Date().getFullYear() };
@@ -808,9 +808,12 @@ async function viewDocuments(seq = routeSeq) {
       viewDocuments();
     } catch (err) { toast(err.message, 'error'); ev.target.disabled = false; }
   });
-  main().querySelector('#docs-export').addEventListener('click', () => {
-    downloadCSV(`documents-${c.name}`, ['N°', 'Reçu le', 'Source', 'Type', 'Document', 'Statut', 'Erreur'],
-      documents.map((d) => [d.id, fmtDateTime(d.created_at), d.source === 'mobile' ? 'Téléphone' : 'Web', DOC_TYPE_LABELS[d.doc_type] || '', d.summary || d.original_name, STATUS_TEXT[d.status] || d.status, d.error || '']));
+  main().querySelector('#docs-export').addEventListener('click', (ev) => {
+    downloadExcel(c.id, {
+      filename: `documents-${c.name}`, title: 'Documents reçus', subtitle: `${documents.length} documents`,
+      columns: [{ header: 'N°', type: 'int' }, { header: 'Reçu le', type: 'datetime' }, 'Source', 'Type', { header: 'Document', width: 45 }, 'Statut', { header: 'Erreur', width: 40 }],
+      rows: documents.map((d) => [d.id, d.created_at, d.source === 'mobile' ? 'Téléphone' : 'Web', DOC_TYPE_LABELS[d.doc_type] || '', d.summary || d.original_name, STATUS_TEXT[d.status] || d.status, d.error || '']),
+    }, ev.currentTarget);
   });
   main().querySelector('#retry-errors')?.addEventListener('click', async () => {
     const { count } = await api(`/companies/${c.id}/documents/retry-errors`, { method: 'POST' });
@@ -1807,6 +1810,13 @@ function presetRange(preset) {
 }
 const PRESETS = [['all', 'Toutes les dates'], ['year', 'Cette année'], ['last-year', 'L\'année dernière'], ['month', 'Ce mois'], ['last-month', 'Mois dernier'], ['custom', 'Personnalisée']];
 
+const periodText = () => {
+  const f = (d) => d.split('-').reverse().join('/');
+  if (period.from && period.to) return `Du ${f(period.from)} au ${f(period.to)}`;
+  if (period.from) return `À partir du ${f(period.from)}`;
+  if (period.to) return `Jusqu'au ${f(period.to)}`;
+  return 'Toutes les dates';
+};
 const periodSlug = () => (period.from || period.to ? `${period.from || 'debut'}-${period.to || 'fin'}` : 'toutes-dates');
 
 function periodForm(withJournal) {
@@ -1866,7 +1876,7 @@ async function viewJournal() {
   main().innerHTML = `
     <div class="page-head"><h1>Écritures comptables</h1><span class="spacer"></span>
       <button class="primary" id="new-entry">＋ Nouvelle écriture</button>
-      <a class="btn" href="/api/companies/${c.id}/export.csv?${qs}">⬇ Exporter (Excel)</a></div>
+      <a class="btn" href="/api/companies/${c.id}/export.xlsx?${qs}" download>⬇ Exporter (Excel)</a></div>
     <div class="card" style="margin-bottom:14px"><div class="filters">${periodForm(true)}
       <div><label for="j-search">Rechercher</label><input type="search" id="j-search" placeholder="Libellé, compte, tiers, pièce…" value="${esc(journalSearch)}"></div></div></div>
     ${otherPeriodsHint(totalAll, shown.length, viewJournal)}
@@ -2068,9 +2078,13 @@ async function viewBalance() {
   autocomplete(main().querySelector('#f-acc'), { source: () => accountItems(false) });
   autocomplete(main().querySelector('#f-lab'), { source: () => accountItems(false), fill: 'label' });
   main().querySelectorAll('[data-cls]').forEach((b) => b.addEventListener('click', () => { balanceFilter.cls = b.dataset.cls; shown = render(); }));
-  main().querySelector('#bal-export').addEventListener('click', () => {
-    downloadCSV(`balance-${c.name}-${periodSlug()}`, ['Compte', 'Intitulé', 'Débit', 'Crédit', 'Solde débiteur', 'Solde créditeur'],
-      shown.map((a) => { const so = Number(a.debit) - Number(a.credit); return [a.account, a.label, Number(a.debit), Number(a.credit), so > 0 ? so : 0, so < 0 ? -so : 0]; }));
+  main().querySelector('#bal-export').addEventListener('click', (ev) => {
+    downloadExcel(c.id, {
+      filename: `balance-${c.name}-${periodSlug()}`, title: 'Balance générale', subtitle: `${periodText()} · montants en dinars`,
+      columns: [{ header: 'Compte', type: 'code' }, { header: 'Intitulé', width: 40 }, { header: 'Débit', type: 'money' }, { header: 'Crédit', type: 'money' }, { header: 'Solde débiteur', type: 'money' }, { header: 'Solde créditeur', type: 'money' }],
+      rows: shown.map((a) => { const so = Math.round((Number(a.debit) - Number(a.credit)) * 1000) / 1000; return [a.account, a.label, Number(a.debit), Number(a.credit), so > 0 ? so : null, so < 0 ? -so : null]; }),
+      totals: `Total (${shown.length} comptes)`, zebra: 'row',
+    }, ev.currentTarget);
   });
 }
 
@@ -2126,10 +2140,32 @@ async function viewLedger(account = '') {
   acc.addEventListener('change', () => { location.hash = acc.value.trim() ? `#/ledger/${encodeURIComponent(acc.value.trim())}` : '#/ledger'; });
   main().querySelector('#gl-q').addEventListener('input', (ev) => { ledgerFilter.q = ev.target.value; shown = render(); });
   main().querySelectorAll('[data-side]').forEach((b) => b.addEventListener('click', () => { ledgerFilter.side = b.dataset.side; shown = render(); }));
-  main().querySelector('#gl-export').addEventListener('click', () => {
-    downloadCSV(`grand-livre-${c.name}-${account || 'tous'}-${periodSlug()}`,
-      ['Compte', 'Intitulé compte', 'Date', 'Journal', 'Pièce', 'Libellé', 'Tiers', 'Débit', 'Crédit'],
-      shown.map((l) => [l.account, accountLabelOf(l.account) || l.account_label, l.entry_date, l.journal, l.piece_ref, l.label, l.third_party, Number(l.debit), Number(l.credit)]));
+  main().querySelector('#gl-export').addEventListener('click', (ev) => {
+    // Même présentation qu'à l'écran : un bloc par compte, solde progressif, sous-total.
+    const groups = new Map();
+    for (const l of shown) (groups.get(l.account) || groups.set(l.account, []).get(l.account)).push(l);
+    const r3 = (x) => Math.round(x * 1000) / 1000;
+    const rows = [];
+    let td = 0, tc = 0;
+    for (const [acc, ls] of groups) {
+      rows.push({ style: 'group', cells: [`${acc} — ${accountLabelOf(acc) || ls[0].account_label || ''}`] });
+      let solde = 0, gd = 0, gc = 0;
+      for (const l of ls) {
+        const d = Number(l.debit), cr = Number(l.credit);
+        solde += d - cr; gd += d; gc += cr;
+        rows.push([l.entry_date, l.journal, l.piece_ref, l.label, l.third_party, d || null, cr || null, r3(solde)]);
+      }
+      td += gd; tc += gc;
+      rows.push({ style: 'sub', cells: [`Total ${acc}`, null, null, null, null, r3(gd), r3(gc), r3(gd - gc)] });
+    }
+    rows.push({ style: 'grand', cells: [`Total général (${shown.length} lignes)`, null, null, null, null, r3(td), r3(tc), r3(td - tc)] });
+    downloadExcel(c.id, {
+      filename: `grand-livre-${c.name}-${account || 'tous'}-${periodSlug()}`,
+      title: `Grand livre — ${account ? `${account} ${accountLabelOf(account) || ''}`.trim() : 'tous les comptes'}`,
+      subtitle: `${periodText()} · montants en dinars`,
+      columns: [{ header: 'Date', type: 'date' }, 'Journal', 'Pièce', { header: 'Libellé', width: 40 }, { header: 'Tiers', width: 24 }, { header: 'Débit', type: 'money' }, { header: 'Crédit', type: 'money' }, { header: 'Solde', type: 'money' }],
+      rows, filter: false,
+    }, ev.currentTarget);
   });
 }
 
@@ -2156,13 +2192,18 @@ async function viewTva() {
       <tbody>${rows || '<tr><td colspan="6" class="muted">Aucune donnée pour cette année.</td></tr>'}</tbody>
     </table></div></div>`;
   main().querySelector('#tva-year').addEventListener('change', (e) => { setYear(Number(e.target.value)); viewTva(); });
-  main().querySelector('#tva-export').addEventListener('click', () => {
+  main().querySelector('#tva-export').addEventListener('click', (ev) => {
     let cr = 0;
-    downloadCSV(`tva-${c.name}-${state.year}`, ['Mois', 'CA HT', 'TVA collectée', 'TVA déductible', 'TVA à payer', 'Crédit reporté'], months.map((m) => {
-      const net = Number(m.collectee) - Number(m.deductible) - cr;
-      cr = net < 0 ? -net : 0;
-      return [m.month, Number(m.chiffre_affaires), Number(m.collectee), Number(m.deductible), net > 0 ? net : 0, cr];
-    }));
+    downloadExcel(c.id, {
+      filename: `tva-${c.name}-${state.year}`, title: `TVA ${state.year}`, subtitle: 'Récapitulatif mensuel · montants en dinars',
+      columns: [{ header: 'Mois', type: 'month' }, { header: 'CA HT', type: 'money' }, { header: 'TVA collectée', type: 'money' }, { header: 'TVA déductible', type: 'money' }, { header: 'TVA à payer', type: 'money' }, { header: 'Crédit reporté', type: 'money', total: false }],
+      rows: months.map((m) => {
+        const net = Math.round((Number(m.collectee) - Number(m.deductible) - cr) * 1000) / 1000;
+        cr = net < 0 ? -net : 0;
+        return [m.month, Number(m.chiffre_affaires), Number(m.collectee), Number(m.deductible), net > 0 ? net : 0, cr];
+      }),
+      totals: `Total ${state.year}`, filter: false,
+    }, ev.currentTarget);
   });
 }
 
@@ -2236,17 +2277,25 @@ async function viewDeclaration() {
       <p class="small muted" style="margin-top:16px">Ces montants sont indicatifs et calculés automatiquement à partir des écritures. Les charges sur salaires (retenues sur salaires, TFP, FOPROLOS) ne sont pas encore calculées. Faites vérifier la déclaration avant de la déposer.</p>
     </div>`;
   main().querySelector('#decl-month').addEventListener('change', (e) => { if (e.target.value) { declMonth = e.target.value; if (Number(declMonth.slice(0, 4)) !== state.year) setYear(Number(declMonth.slice(0, 4))); else viewDeclaration(); } });
-  main().querySelector('#decl-export').addEventListener('click', () => {
-    downloadCSV(`declaration-${c.name}-${d.month}`, ['Rubrique', 'Base', 'Montant'], [
-      ['Chiffre d\'affaires HT', '', Number(d.chiffreAffairesHt)],
-      ['TVA collectée', '', Number(d.tva.collectee)],
-      ['TVA déductible', '', Number(d.tva.deductible)],
-      ['Crédit de TVA reporté', '', Number(d.tva.creditReporte)],
-      ['Crédit de TVA à reporter', '', Number(d.tva.creditAReporter)],
-      ...d.lines.map((l) => [l.label, l.base === null ? '' : Number(l.base), Number(l.amount)]),
-      ['Total à payer', '', Number(d.total)],
-      ['Date limite de dépôt', '', d.deadline],
-    ]);
+  main().querySelector('#decl-export').addEventListener('click', (ev) => {
+    const monthLabel = new Date(`${d.month}-01T00:00:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+    downloadExcel(c.id, {
+      filename: `declaration-${c.name}-${d.month}`, title: `Déclaration mensuelle — ${monthLabel}`,
+      subtitle: `Date limite de dépôt : ${fmtDate(d.deadline)} · montants en dinars`,
+      columns: [{ header: 'Rubrique', width: 50 }, { header: 'Base', type: 'money' }, { header: 'Montant', type: 'money' }],
+      rows: [
+        { style: 'head', cells: ['TVA'] },
+        ['Chiffre d\'affaires HT', null, Number(d.chiffreAffairesHt)],
+        ['TVA collectée', null, Number(d.tva.collectee)],
+        ['TVA déductible', null, Number(d.tva.deductible)],
+        ['Crédit de TVA reporté', null, Number(d.tva.creditReporte)],
+        ['Crédit de TVA à reporter', null, Number(d.tva.creditAReporter)],
+        { style: 'head', cells: ['Montants à payer'] },
+        ...d.lines.map((l) => [l.label, l.base === null ? null : Number(l.base), Number(l.amount)]),
+        { style: 'grand', cells: ['Total à payer', null, Number(d.total)] },
+      ],
+      filter: false,
+    }, ev.currentTarget);
   });
   main().querySelector('#print').addEventListener('click', () => window.print());
 }
@@ -2397,19 +2446,26 @@ async function viewOuverture() {
       box.innerHTML = `<div class="alert error" style="margin-top:10px">${esc(err.message)}</div>`;
     }
   });
-  main().querySelector('#an-template').addEventListener('click', () => {
-    downloadCSV(`modele-balance-ouverture-${state.year}`, ['Compte', 'Intitulé', 'Débit', 'Crédit'], [
-      ['10100000', 'Capital social', '', 10000],
-      ['53210000', 'Banque', 12000, ''],
-      ['40110001', 'Fournisseur X', '', 2000],
-    ]);
+  const anColumns = [{ header: 'Compte', type: 'code' }, { header: 'Intitulé', width: 40 }, { header: 'Débit', type: 'money' }, { header: 'Crédit', type: 'money' }];
+  main().querySelector('#an-template').addEventListener('click', (ev) => {
+    downloadExcel(c.id, {
+      filename: `modele-balance-ouverture-${state.year}`, title: `Balance d'ouverture ${state.year} (modèle)`,
+      subtitle: 'Remplacez les exemples par vos soldes au 01/01 · comptes de bilan (classes 1 à 5) · total débit = total crédit',
+      columns: anColumns,
+      rows: [['10100000', 'Capital social', null, 10000], ['53210000', 'Banque', 12000, null], ['40110001', 'Fournisseur X', null, 2000]],
+      filter: false,
+    }, ev.currentTarget);
   });
   main().querySelector('#an-manual').addEventListener('click', () => openEntryModal(null, viewOuverture, {
     journal: 'AN', entry_date: `${state.year}-01-01`, label: `Balance d'ouverture ${state.year}`, piece_ref: `AN-${state.year}`,
   }));
-  main().querySelector('#an-export')?.addEventListener('click', () => {
-    downloadCSV(`a-nouveaux-${c.name}-${state.year}`, ['Compte', 'Intitulé', 'Débit', 'Crédit'],
-      d.lines.map((l) => [l.account, accountLabelOf(l.account) || l.account_label, Number(l.debit), Number(l.credit)]));
+  main().querySelector('#an-export')?.addEventListener('click', (ev) => {
+    downloadExcel(c.id, {
+      filename: `a-nouveaux-${c.name}-${state.year}`, title: `Balance d'ouverture (à-nouveaux) ${state.year}`, subtitle: `Soldes au 01/01/${state.year} · montants en dinars`,
+      columns: anColumns,
+      rows: d.lines.map((l) => [l.account, accountLabelOf(l.account) || l.account_label, Number(l.debit) || null, Number(l.credit) || null]),
+      totals: `Total (${d.lines.length} comptes)`,
+    }, ev.currentTarget);
   });
 }
 
@@ -2492,9 +2548,20 @@ async function viewEcheancier() {
           <td>${i === 0 ? `<button class="ghost small" data-unletter="${esc(code)}">Défaire</button>` : ''}</td></tr>`).join('')).join('')}
       </tbody></table></div>` : '<p class="muted">Aucun rapprochement pour l\'instant : scannez vos relevés bancaires.</p>'}
     </div>`;
-  main().querySelector('#ech-export').addEventListener('click', () => {
-    downloadCSV(`echeancier-${c.name}`, ['Type', 'Tiers', 'Pièce', 'Date', 'Échéance', 'Jours de retard', 'Montant'],
-      items.map((i) => [i.type === 'a_encaisser' ? 'À encaisser' : 'À payer', i.partner, i.piece_ref, i.date, i.due_date, i.days_late, Number(i.amount)]));
+  main().querySelector('#ech-export').addEventListener('click', (ev) => {
+    const rows = [];
+    for (const [type, label] of [['a_encaisser', 'À encaisser (clients)'], ['a_payer', 'À payer (fournisseurs)']]) {
+      const list = items.filter((i) => i.type === type);
+      if (!list.length) continue;
+      rows.push({ style: 'head', cells: [label] });
+      rows.push(...list.map((i) => [i.partner, i.piece_ref, i.date, i.due_date, Number(i.days_late) > 0 ? Number(i.days_late) : null, Number(i.amount)]));
+      rows.push({ style: 'sub', cells: [`Total ${label.split(' (')[0].toLowerCase()}`, null, null, null, null, Math.round(list.reduce((s, i) => s + Number(i.amount), 0) * 1000) / 1000] });
+    }
+    downloadExcel(c.id, {
+      filename: `echeancier-${c.name}`, title: 'Échéancier', subtitle: 'Factures non réglées · montants en dinars',
+      columns: [{ header: 'Tiers', width: 32 }, 'Pièce', { header: 'Date', type: 'date' }, { header: 'Échéance', type: 'date' }, { header: 'Jours de retard', type: 'int' }, { header: 'Montant', type: 'money' }],
+      rows, filter: false,
+    }, ev.currentTarget);
   });
   main().querySelector('#auto-lettrage').addEventListener('click', async () => {
     const { matched } = await api(`/companies/${c.id}/lettrage/auto`, { method: 'POST' });
@@ -2580,16 +2647,35 @@ async function viewEtats() {
     window.print();
     setTimeout(() => document.body.classList.remove('print-all-etats'), 500);
   });
-  main().querySelector('#etats-export').addEventListener('click', () => {
-    const lines = (etat, ls) => ls.filter((l) => l.kind !== 'head' && l.label).map((l) => [etat, l.label, Number(l.amount), two ? Number(l.prev) : '']);
-    downloadCSV(`etats-financiers-${c.name}-${N}`, ['État', 'Rubrique', String(N), two ? String(P) : ''], [
-      ...lines('Bilan - actifs', d.bilan.actif),
-      ...lines('Bilan - capitaux propres et passifs', d.bilan.passif),
-      ...lines('État de résultat', d.resultat),
-      ...lines('Flux de trésorerie', d.flux.lines),
-      ...lines('Soldes intermédiaires de gestion', d.sig),
-      ...imm.rows.map((r) => ['Note immobilisations', `${r.group} ${r.label}`, Number(r.vnc), '']),
-    ]);
+  main().querySelector('#etats-export').addEventListener('click', (ev) => {
+    // Un onglet Excel par état, avec les mêmes titres, sous-totaux et totaux qu'à l'écran.
+    const amountCols = [{ header: String(N), type: 'money' }, ...(two ? [{ header: String(P), type: 'money' }] : [])];
+    const lineRows = (ls) => ls.map((l) => (l.kind === 'head'
+      ? { style: 'head', level: l.level, cells: [l.label] }
+      : { style: l.kind === 'line' ? 'line' : l.kind, level: l.level, cells: [l.label, Number(l.amount), ...(two ? [Number(l.prev)] : [])] }));
+    const etat = (name, title, subtitle, first, ls, extra = []) => ({
+      name, title, subtitle: `${subtitle} · montants en dinars tunisiens`, negative: 'paren', filter: false,
+      columns: [{ header: first, width: 55 }, ...amountCols], rows: [...lineRows(ls), ...extra],
+    });
+    const sheets = [
+      etat('Bilan', 'Bilan', `Arrêté au 31/12/${N}`, 'Actifs', d.bilan.actif,
+        [{ style: 'blank' }, { style: 'colhead', cells: ['Capitaux propres et passifs', N, ...(two ? [P] : [])] }, ...lineRows(d.bilan.passif)]),
+      etat('État de résultat', 'État de résultat', `Période du 01/01/${N} au 31/12/${N}`, 'Rubriques', d.resultat),
+      etat('Flux de trésorerie', 'État des flux de trésorerie', `Exercice ${N} · méthode indirecte`, 'Rubriques', d.flux.lines),
+      etat('SIG', 'Soldes intermédiaires de gestion', `Exercice ${N}`, 'Soldes', d.sig),
+      {
+        name: 'Note 1 Immobilisations', title: 'Note 1 — Immobilisations et amortissements', subtitle: `Exercice ${N} · montants en dinars tunisiens`, negative: 'paren', filter: false,
+        columns: [{ header: 'Rubrique', width: 40 }, ...immCols.map(([, l]) => ({ header: l, type: 'money' }))],
+        rows: [...imm.rows.map((r) => [`${r.group} ${r.label}`, ...immCols.map(([k]) => Number(r[k]))]),
+          ...(imm.rows.length ? [{ style: 'grand', cells: ['Total', ...immCols.map(([k]) => Number(imm.total[k]))] }] : [])],
+      },
+      {
+        name: 'Note 2 Capitaux propres', title: 'Note 2 — Variation des capitaux propres', subtitle: `Exercice ${N} · montants en dinars tunisiens`, negative: 'paren', filter: false,
+        columns: [{ header: '', width: 40 }, ...cpCols.map(([, l]) => ({ header: l, type: 'money' }))],
+        rows: d.notes.capitaux.map((r) => ({ style: r.key === 'debut' || r.key === 'fin' ? 'sub' : 'line', cells: [r.label, ...cpCols.map(([k]) => Number(r[k]))] })),
+      },
+    ];
+    downloadExcel(c.id, { filename: `etats-financiers-${c.name}-${N}`, title: `États financiers ${N}`, sheets }, ev.currentTarget);
   });
 }
 
@@ -2615,9 +2701,14 @@ async function viewImmobilisations() {
       ${items.length ? `<tfoot><tr><td colspan="3">Total</td><td class="num">${money(total('value'))}</td><td></td><td class="num">${money(total('cumul_avant'))}</td><td class="num">${money(total('dotation'))}</td><td class="num">${money(total('vnc'))}</td></tr></tfoot>` : ''}
     </table></div></div>`;
   main().querySelector('#immo-year').addEventListener('change', (e) => { setYear(Number(e.target.value)); viewImmobilisations(); });
-  main().querySelector('#immo-export')?.addEventListener('click', () => {
-    downloadCSV(`immobilisations-${c.name}-${state.year}`, ['Bien', 'Compte', 'Intitulé', 'Acquis le', 'Valeur', 'Taux %', `Amorti avant ${state.year}`, `Dotation ${state.year}`, 'Valeur restante'],
-      items.map((i) => [i.label, i.account, i.account_label, i.acquisition_date, Number(i.value), String(Number(i.rate)).replace('.', ','), Number(i.cumul_avant), Number(i.dotation), Number(i.vnc)]));
+  main().querySelector('#immo-export')?.addEventListener('click', (ev) => {
+    downloadExcel(c.id, {
+      filename: `immobilisations-${c.name}-${state.year}`, title: `Tableau des immobilisations ${state.year}`, subtitle: 'Amortissements linéaires · montants en dinars',
+      columns: [{ header: 'Bien', width: 34 }, { header: 'Compte', type: 'code' }, { header: 'Intitulé', width: 28 }, { header: 'Acquis le', type: 'date' }, { header: 'Valeur', type: 'money' }, { header: 'Taux %', type: 'percent' },
+        { header: `Amorti avant ${state.year}`, type: 'money' }, { header: `Dotation ${state.year}`, type: 'money' }, { header: 'Valeur restante', type: 'money' }],
+      rows: items.map((i) => [i.label, i.account, i.account_label, i.acquisition_date, Number(i.value), Number(i.rate), Number(i.cumul_avant), Number(i.dotation), Number(i.vnc)]),
+      totals: 'Total',
+    }, ev.currentTarget);
   });
   main().querySelectorAll('[data-rate]').forEach((inp) => inp.addEventListener('change', async () => {
     try {
@@ -2911,9 +3002,12 @@ async function viewPlanComptable() {
       box.innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
     }
   });
-  main().querySelector('#plan-export').addEventListener('click', () => {
-    downloadCSV(`plan-comptable-${c.name}`, ['Code', 'Libelle', 'Nature', 'Sens'],
-      shown.map((a) => [a.code, a.label, a.nature === 'R' ? 'Regroupement' : 'Comptable', a.sens]));
+  main().querySelector('#plan-export').addEventListener('click', (ev) => {
+    downloadExcel(c.id, {
+      filename: `plan-comptable-${c.name}`, title: 'Plan comptable', subtitle: `${shown.length} comptes`,
+      columns: [{ header: 'Code', type: 'code' }, { header: 'Libellé', width: 50 }, 'Nature', 'Sens'],
+      rows: shown.map((a) => ({ style: a.nature === 'R' ? 'sub' : 'line', cells: [a.code, a.label, a.nature === 'R' ? 'Regroupement' : 'Comptable', a.sens] })),
+    }, ev.currentTarget);
   });
 }
 
