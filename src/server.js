@@ -9,7 +9,7 @@ import { membersRouter } from './routes/members.js';
 import { cabinetRouter } from './routes/cabinet.js';
 import { agentRouter } from './routes/agent.js';
 import { openingsRouter } from './routes/openings.js';
-import { startWorker } from './worker.js';
+import { startWorker, fixForeignWithholding } from './worker.js';
 import { aiConfigured, aiDescription, checkAI } from './ai/extract.js';
 import { authRouter } from './routes/auth.js';
 import { documentsRouter } from './routes/documents.js';
@@ -70,6 +70,7 @@ async function main() {
   app.listen(port, () => console.log(`EasyCompta en ligne sur le port ${port}`));
   if (process.env.WORKER_DISABLED !== '1') startWorker();
   checkAI();
+  fixForeignWithholding().catch((err) => console.error('[fx] retenues :', err.message));
 }
 
 main().catch((err) => {

@@ -216,3 +216,13 @@ test('agent : facture d\'un fournisseur déjà classé = règle', () => {
   assert.equal(known.entries[0].source, 'regle');
   assert.equal(buildEntries(doc('facture_achat'), {}).entries[0].source, 'categorie');
 });
+
+test('facture d\'achat en devise : pas de retenue à la source', () => {
+  const inv = { ...baseInvoice, currency: 'EUR', fx: { currency: 'EUR', rate: 3.4, source: 'test' }, withholding_tax: 11.91 };
+  const r = buildEntries(doc('facture_achat', inv), {});
+  const a = byAccount(r.entries[0].lines);
+  assert.equal(a['43241'], undefined);
+  assert.equal(a['401'].credit, Math.round(1191 * 3.4 * 1000));
+  assert.ok(isBalanced(r.entries[0].lines));
+  assert.ok(r.warnings.some((w) => /pas de retenue/.test(w)));
+});
