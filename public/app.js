@@ -2613,7 +2613,8 @@ async function viewEtats() {
         <div>${table(d.bilan.passif, 'Capitaux propres et passifs')}</div>
       </div>${warn(d.bilan.ecart, 'le bilan')}`,
     resultat: `${title('État de résultat', `Période du 01/01/${N} au 31/12/${N} · modèle de référence`)}${table(d.resultat, 'Rubriques')}`,
-    flux: `${title('État des flux de trésorerie', `Exercice ${N} · modèle autorisé (méthode indirecte)`)}${table(d.flux.lines, 'Rubriques')}${warn(d.flux.ecart, 'les flux')}`,
+    flux: `${title('État des flux de trésorerie — modèle de référence', `Exercice ${N} · méthode directe : encaissements et décaissements classés selon leur contrepartie`)}${table(d.flux.direct, 'Rubriques')}${warn(d.flux.direct_ecart, 'les flux')}${Number(d.flux.attente) ? `<p class="alert warn small no-print">⚠ ${money(Math.abs(Number(d.flux.attente)))} DT de mouvements bancaires sont encore en compte d'attente (46) : imputez-les au bon compte (client, fournisseur, salaires…) pour qu'ils soient classés dans la bonne rubrique. <a href="#/agent">Voir « À vérifier »</a></p>` : ''}
+      <div class="etat-second">${title('État des flux de trésorerie — modèle autorisé', `Exercice ${N} · méthode indirecte : à partir du résultat net`)}${table(d.flux.lines, 'Rubriques')}${warn(d.flux.ecart, 'les flux')}</div>`,
     sig: `${title('Soldes intermédiaires de gestion', `Exercice ${N}`)}${table(d.sig, 'Soldes')}`,
     notes: `${title('Notes aux états financiers', `Exercice ${N}`)}
       <h3>Note 1 — Immobilisations et amortissements</h3>
@@ -2661,7 +2662,8 @@ async function viewEtats() {
       etat('Bilan', 'Bilan', `Arrêté au 31/12/${N}`, 'Actifs', d.bilan.actif,
         [{ style: 'blank' }, { style: 'colhead', cells: ['Capitaux propres et passifs', N, ...(two ? [P] : [])] }, ...lineRows(d.bilan.passif)]),
       etat('État de résultat', 'État de résultat', `Période du 01/01/${N} au 31/12/${N}`, 'Rubriques', d.resultat),
-      etat('Flux de trésorerie', 'État des flux de trésorerie', `Exercice ${N} · méthode indirecte`, 'Rubriques', d.flux.lines),
+      etat('Flux - modèle de référence', 'État des flux de trésorerie — modèle de référence', `Exercice ${N} · méthode directe`, 'Rubriques', d.flux.direct),
+      etat('Flux - modèle autorisé', 'État des flux de trésorerie — modèle autorisé', `Exercice ${N} · méthode indirecte`, 'Rubriques', d.flux.lines),
       etat('SIG', 'Soldes intermédiaires de gestion', `Exercice ${N}`, 'Soldes', d.sig),
       {
         name: 'Note 1 Immobilisations', title: 'Note 1 — Immobilisations et amortissements', subtitle: `Exercice ${N} · montants en dinars tunisiens`, negative: 'paren', filter: false,

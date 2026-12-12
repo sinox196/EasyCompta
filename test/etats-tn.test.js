@@ -91,3 +91,28 @@ test('exercice suivant : ouverture, report du résultat, notes', () => {
   assert.equal(row('fin').total, 10000000 + 300000 + 1400000);
   assert.equal(row('autres').total, 0);
 });
+
+test('flux de trésorerie, modèle de référence : ventilation par contrepartie', async () => {
+  const { fluxDirectTN } = await import('../src/accounting/etats-tn.js');
+  const E = (...lines) => ({ lines: lines.map(([account, debit, credit]) => ({ account, debit, credit })) });
+  const entries = [
+    E(['53210000', 2380, 0], ['41110000', 0, 2380]), // encaissement client
+    E(['40110001', 1190, 0], ['53210000', 0, 1190]), // paiement fournisseur
+    E(['62700000', 20, 0], ['43660000', 3, 0], ['54100000', 0, 23]), // frais payés en caisse avec TVA
+    E(['43670000', 400, 0], ['43660000', 0, 100], ['53210000', 0, 300]), // TVA reversée à l'État
+    E(['65160000', 50, 0], ['53210000', 0, 50]), // intérêts
+    E(['22800000', 5000, 0], ['53210000', 0, 5000]), // achat d'immobilisation
+    E(['53210000', 20000, 0], ['16100000', 0, 20000]), // emprunt
+    E(['54100000', 500, 0], ['53210000', 0, 500]), // virement banque → caisse : ignoré
+  ];
+  const f = fluxDirectTN(entries, 1000);
+  const v = Object.fromEntries(f.lines.map((l) => [l.key, l.amount]));
+  assert.equal(v.clients, 2380);
+  assert.equal(v.fournisseurs, -1213);
+  assert.equal(v.impots, -300);
+  assert.equal(v.interets, -50);
+  assert.equal(v.acq_corp, -5000);
+  assert.equal(v.emprunts_in, 20000);
+  assert.equal(f.variation, 2380 - 1190 - 23 - 300 - 50 - 5000 + 20000);
+  assert.equal(v.fin_tresorerie, 1000 + f.variation);
+});

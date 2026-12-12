@@ -736,6 +736,8 @@ body.embed .page-head.sticky-head { top: 0; margin: -16px -18px 16px; padding: 1
 .etat-section.active { display: block; }
 .etat-title { margin-bottom: 14px; }
 .etat-title h2 { margin: 4px 0 2px; }
+.etat-second { margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--border, #e5e7eb); }
+@media print { .etat-second { break-before: page; border-top: 0; margin-top: 0; } }
 .etat-grid { align-items: start; }
 table.etat { width: 100%; }
 table.etat td.num, table.etat th.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
