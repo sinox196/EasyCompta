@@ -339,7 +339,7 @@ const NAV = [
   ['balance', 'Balance & grand livre'],
   ['plan', 'Plan comptable'],
   ['ouverture', 'Ouverture d\'exercice'],
-  ['etats', 'Bilan & résultat'],
+  ['etats', 'États financiers'],
   ['immobilisations', 'Immobilisations'],
   ['controles', 'Contrôles'],
   ['declaration', 'Déclaration fiscale'],
@@ -1423,7 +1423,7 @@ function extractedDetails(x = {}) {
 
 const PEEK_PAGES = [
   ['documents', 'Documents'], ['journal', 'Écritures'], ['balance', 'Balance'], ['ledger', 'Grand livre'],
-  ['dashboard', 'Tableau de bord'], ['echeancier', 'Échéancier'], ['etats', 'Bilan & résultat'], ['tva', 'TVA'],
+  ['dashboard', 'Tableau de bord'], ['echeancier', 'Échéancier'], ['etats', 'États financiers'], ['tva', 'TVA'],
   ['declaration', 'Déclaration'], ['immobilisations', 'Immobilisations'], ['controles', 'Contrôles'], ['plan', 'Plan comptable'], ['ouverture', 'Ouverture'],
 ];
 const EMBED_HIDDEN = ['clients', 'dossiers', 'telephone', 'aide', 'assistant'];
@@ -2507,39 +2507,90 @@ async function viewEcheancier() {
   }));
 }
 
-// --- Bilan & résultat --------------------------------------------------------------
+// --- États financiers (système comptable tunisien, NC 01) ---------------------------
+
+const ETAT_TABS = [['bilan', 'Bilan'], ['resultat', 'État de résultat'], ['flux', 'Flux de trésorerie'], ['sig', 'Soldes de gestion'], ['notes', 'Notes']];
+let etatTab = 'bilan';
+
+// Présentation comptable : négatifs entre parenthèses, zéro en tiret.
+function etatAmount(v) {
+  if (v === null || v === undefined) return '';
+  const n = Number(v);
+  if (!n) return '–';
+  return n < 0 ? `(${money(-n)})` : money(n);
+}
 
 async function viewEtats() {
-  const d = await api(`/companies/${company().id}/etats?year=${state.year}`);
-  const rows = (ls) => ls.map((l) => `<tr><td>${esc(l.label)}</td><td class="num">${money(l.amount)}</td></tr>`).join('');
-  const net = Number(d.resultat.net);
+  const c = company();
+  const d = await api(`/companies/${c.id}/etats-financiers?year=${state.year}`);
+  const N = d.year;
+  const P = N - 1;
+  const two = d.with_prev;
+  const head = (first) => `<thead><tr><th>${first}</th><th class="num">${N}</th>${two ? `<th class="num">${P}</th>` : ''}</tr></thead>`;
+  const row = (l) => (l.kind === 'head'
+    ? `<tr class="etat-head lvl${l.level}"><td colspan="${two ? 3 : 2}">${esc(l.label)}</td></tr>`
+    : `<tr class="etat-${l.kind} lvl${l.level}"><td>${esc(l.label)}</td><td class="num">${etatAmount(l.amount)}</td>${two ? `<td class="num">${etatAmount(l.prev)}</td>` : ''}</tr>`);
+  const table = (lines, first) => `<div class="table-wrap"><table class="etat">${head(first)}<tbody>${lines.map(row).join('')}</tbody></table></div>`;
+  const title = (name, sub) => `<div class="etat-title">
+      <div class="small"><b>${esc(d.company.name)}</b>${d.company.matricule_fiscal ? ` · MF ${esc(d.company.matricule_fiscal)}` : ''}</div>
+      <h2>${name}</h2><div class="small muted">${sub} · montants en dinars tunisiens</div></div>`;
+  const warn = (ecart, what) => (Number(ecart) ? `<p class="alert warn small">⚠ Écart de ${money(ecart)} DT dans ${what} : une écriture n'est pas équilibrée, vérifiez le journal.</p>` : '');
+  const imm = d.notes.immobilisations;
+  const immCols = [['brutDebut', 'Brut début'], ['acquisitions', 'Acquisitions'], ['cessions', 'Cessions'], ['brutFin', 'Brut fin'], ['amortDebut', 'Amort. début'], ['dotations', 'Dotations'], ['reprises', 'Reprises'], ['amortFin', 'Amort. fin'], ['vnc', 'VNC']];
+  const cpCols = [['capital', 'Capital'], ['reserves', 'Réserves'], ['autresCP', 'Autres CP'], ['reportes', 'Résultats reportés'], ['resultat', 'Résultat'], ['total', 'Total']];
+
+  const sections = {
+    bilan: `${title('Bilan', `Arrêté au 31/12/${N}`)}
+      <div class="grid-2 etat-grid">
+        <div>${table(d.bilan.actif, 'Actifs')}</div>
+        <div>${table(d.bilan.passif, 'Capitaux propres et passifs')}</div>
+      </div>${warn(d.bilan.ecart, 'le bilan')}`,
+    resultat: `${title('État de résultat', `Période du 01/01/${N} au 31/12/${N} · modèle de référence`)}${table(d.resultat, 'Rubriques')}`,
+    flux: `${title('État des flux de trésorerie', `Exercice ${N} · modèle autorisé (méthode indirecte)`)}${table(d.flux.lines, 'Rubriques')}${warn(d.flux.ecart, 'les flux')}`,
+    sig: `${title('Soldes intermédiaires de gestion', `Exercice ${N}`)}${table(d.sig, 'Soldes')}`,
+    notes: `${title('Notes aux états financiers', `Exercice ${N}`)}
+      <h3>Note 1 — Immobilisations et amortissements</h3>
+      ${imm.rows.length ? `<div class="table-wrap"><table class="etat etat-wide"><thead><tr><th>Rubrique</th>${immCols.map(([, l]) => `<th class="num">${l}</th>`).join('')}</tr></thead>
+        <tbody>${imm.rows.map((r) => `<tr class="etat-line"><td><span class="mono">${esc(r.group)}</span> ${esc(r.label)}</td>${immCols.map(([k]) => `<td class="num">${etatAmount(r[k])}</td>`).join('')}</tr>`).join('')}
+        <tr class="etat-grand"><td>Total</td>${immCols.map(([k]) => `<td class="num">${etatAmount(imm.total[k])}</td>`).join('')}</tr></tbody></table></div>`
+        : '<p class="muted">Aucune immobilisation.</p>'}
+      <h3>Note 2 — Variation des capitaux propres</h3>
+      <div class="table-wrap"><table class="etat etat-wide"><thead><tr><th></th>${cpCols.map(([, l]) => `<th class="num">${l}</th>`).join('')}</tr></thead>
+        <tbody>${d.notes.capitaux.map((r) => `<tr class="${r.key === 'debut' || r.key === 'fin' ? 'etat-sub' : 'etat-line'}"><td>${esc(r.label)}</td>${cpCols.map(([k]) => `<td class="num">${etatAmount(r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`,
+  };
+
   main().innerHTML = `
-    <div class="page-head no-print"><h1>Bilan & état de résultat</h1>${yearSelect('etats-year', state.year)}<span class="spacer"></span><button id="etats-export">⬇ Exporter (Excel)</button><button id="print">🖨 Imprimer / PDF</button></div>
-    <p class="muted no-print">Calculés automatiquement à partir de toutes les écritures. Le <b>résultat</b> dit si la société gagne ou perd de l'argent sur l'année ; le <b>bilan</b> montre ce qu'elle possède (actif) et ce qu'elle doit (passif) au 31/12. Version simplifiée, indicative : les états officiels de fin d'année restent à établir avec l'expert-comptable.</p>
-    <div class="card" style="margin-bottom:16px">
-      <h2>État de résultat ${d.year} — ${esc(company().name)}</h2>
-      <div class="table-wrap"><table><tbody>${rows(d.resultat.lines)}
-        <tr class="entry-head"><td>Résultat d'exploitation</td><td class="num">${money(d.resultat.exploitation)}</td></tr></tbody>
-        <tfoot><tr><td>Résultat net (${net >= 0 ? 'bénéfice' : 'perte'})</td><td class="num" style="color:${net >= 0 ? 'var(--ok)' : 'var(--danger)'}">${money(net)}</td></tr></tfoot></table></div>
-    </div>
-    <div class="grid-2">
-      <div class="card"><h2>Actif au 31/12/${d.year}</h2><div class="table-wrap"><table><tbody>${rows(d.bilan.actif)}</tbody><tfoot><tr><td>Total actif</td><td class="num">${money(d.bilan.totalActif)}</td></tr></tfoot></table></div></div>
-      <div class="card"><h2>Passif au 31/12/${d.year}</h2><div class="table-wrap"><table><tbody>${rows(d.bilan.passif)}</tbody><tfoot><tr><td>Total passif</td><td class="num">${money(d.bilan.totalPassif)}</td></tr></tfoot></table></div></div>
-    </div>
-    ${Math.round(Number(d.bilan.totalActif) * 1000) === Math.round(Number(d.bilan.totalPassif) * 1000) ? '<p class="small" style="color:var(--ok)">✓ Bilan équilibré</p>' : '<p class="small" style="color:var(--danger)">⚠ Bilan déséquilibré : vérifiez les écritures</p>'}`;
+    <div class="page-head no-print"><h1>États financiers</h1>${yearSelect('etats-year', state.year)}<span class="spacer"></span>
+      <button id="etats-export">⬇ Exporter (Excel)</button><button id="print-one">🖨 Imprimer cet état</button><button id="print-all">🖨 Tout imprimer</button></div>
+    <p class="muted no-print">Établis automatiquement selon le système comptable des entreprises (NC 01), à partir de toutes les écritures${two ? `, avec l'exercice ${P} en comparaison` : ''}. À relire et compléter par l'expert-comptable avant dépôt (notes détaillées, engagements, événements postérieurs).</p>
+    ${d.drafts ? `<p class="alert warn no-print">⚠ ${d.drafts} écriture${d.drafts > 1 ? 's' : ''} de ${N} ${d.drafts > 1 ? 'sont' : 'est'} encore à vérifier : ces états sont provisoires. <a href="#/agent">Voir « À vérifier »</a></p>` : ''}
+    <div class="tabs etat-tabs no-print" role="tablist">${ETAT_TABS.map(([k, l]) => `<button role="tab" data-etat="${k}" class="${k === etatTab ? 'active' : ''}">${l}</button>`).join('')}</div>
+    ${ETAT_TABS.map(([k]) => `<section class="card etat-section${k === etatTab ? ' active' : ''}" data-section="${k}">${sections[k]}</section>`).join('')}`;
+
+  const show = (k) => {
+    etatTab = k;
+    main().querySelectorAll('[data-etat]').forEach((b) => b.classList.toggle('active', b.dataset.etat === k));
+    main().querySelectorAll('.etat-section').forEach((s) => s.classList.toggle('active', s.dataset.section === k));
+  };
+  main().querySelectorAll('[data-etat]').forEach((b) => b.addEventListener('click', () => show(b.dataset.etat)));
   main().querySelector('#etats-year').addEventListener('change', (e) => { setYear(Number(e.target.value)); viewEtats(); });
+  main().querySelector('#print-one').addEventListener('click', () => window.print());
+  main().querySelector('#print-all').addEventListener('click', () => {
+    document.body.classList.add('print-all-etats');
+    window.print();
+    setTimeout(() => document.body.classList.remove('print-all-etats'), 500);
+  });
   main().querySelector('#etats-export').addEventListener('click', () => {
-    downloadCSV(`etats-financiers-${company().name}-${d.year}`, ['État', 'Rubrique', 'Montant'], [
-      ...d.resultat.lines.map((l) => ['Résultat', l.label, Number(l.amount)]),
-      ['Résultat', 'Résultat d\'exploitation', Number(d.resultat.exploitation)],
-      ['Résultat', 'Résultat net', Number(d.resultat.net)],
-      ...d.bilan.actif.map((l) => ['Bilan - actif', l.label, Number(l.amount)]),
-      ['Bilan - actif', 'Total actif', Number(d.bilan.totalActif)],
-      ...d.bilan.passif.map((l) => ['Bilan - passif', l.label, Number(l.amount)]),
-      ['Bilan - passif', 'Total passif', Number(d.bilan.totalPassif)],
+    const lines = (etat, ls) => ls.filter((l) => l.kind !== 'head' && l.label).map((l) => [etat, l.label, Number(l.amount), two ? Number(l.prev) : '']);
+    downloadCSV(`etats-financiers-${c.name}-${N}`, ['État', 'Rubrique', String(N), two ? String(P) : ''], [
+      ...lines('Bilan - actifs', d.bilan.actif),
+      ...lines('Bilan - capitaux propres et passifs', d.bilan.passif),
+      ...lines('État de résultat', d.resultat),
+      ...lines('Flux de trésorerie', d.flux.lines),
+      ...lines('Soldes intermédiaires de gestion', d.sig),
+      ...imm.rows.map((r) => ['Note immobilisations', `${r.group} ${r.label}`, Number(r.vnc), '']),
     ]);
   });
-  main().querySelector('#print').addEventListener('click', () => window.print());
 }
 
 // --- Immobilisations -----------------------------------------------------------------

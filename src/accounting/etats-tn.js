@@ -1,0 +1,359 @@
+// États financiers selon le système comptable des entreprises tunisien (NC 01) :
+// bilan, état de résultat (modèle de référence), état des flux de trésorerie (modèle
+// autorisé, méthode indirecte), soldes intermédiaires de gestion et notes
+// (immobilisations, capitaux propres). Fonctions pures, montants en millimes.
+//
+// Entrées : soldes par compte {account, debit, credit}
+//   cumul : toutes les écritures jusqu'au 31/12 (à-nouveaux compris s'ils ouvrent l'historique)
+//   year  : écritures de l'exercice (pour les classes 6 et 7)
+//   moves : mouvements de l'exercice, hors à-nouveaux (flux et notes)
+
+const starts = (acc, list) => list.some((p) => acc.startsWith(p));
+const pick = (bal, inc, exc = []) => bal.filter((a) => starts(a.account, inc) && !starts(a.account, exc));
+const net = (bal, inc, exc) => pick(bal, inc, exc).reduce((s, a) => s + a.debit - a.credit, 0); // > 0 : débiteur
+const debitSide = (bal, inc, exc) => pick(bal, inc, exc).reduce((s, a) => s + Math.max(0, a.debit - a.credit), 0);
+const creditSide = (bal, inc, exc) => pick(bal, inc, exc).reduce((s, a) => s + Math.max(0, a.credit - a.debit), 0);
+const debits = (bal, inc, exc) => pick(bal, inc, exc).reduce((s, a) => s + a.debit, 0);
+const credits = (bal, inc, exc) => pick(bal, inc, exc).reduce((s, a) => s + a.credit, 0);
+
+const MARCH = ['607', '6033', '6037'];
+
+// Ligne d'état : kind = head (titre), line, sub (sous-total), total, grand (total général).
+const L = (key, label, amount, kind = 'line', level = 1) => ({ key, label, amount, kind, level });
+
+/** Résultat net de l'exercice (produits − charges) à partir des soldes de l'année. */
+export const netResult = (year) => -net(year, ['6', '7']);
+
+export function bilanTN(cumul, year) {
+  const R = netResult(year);
+  const prior = -net(cumul, ['6', '7']) - R; // résultats antérieurs non repris en à-nouveaux
+  const v = {
+    incorp: net(cumul, ['21']),
+    amortIncorp: net(cumul, ['281', '291']),
+    corp: net(cumul, ['20', '22', '23', '24']),
+    amortCorp: net(cumul, ['28', '29'], ['281', '291', '295', '296', '297']),
+    fin: net(cumul, ['25', '26']),
+    provFin: net(cumul, ['295', '296']),
+    anc: net(cumul, ['27', '297']),
+    stocks: net(cumul, ['3'], ['39']),
+    provStocks: net(cumul, ['39']),
+    clients: debitSide(cumul, ['41']),
+    provClients: net(cumul, ['491']),
+    autresAC: debitSide(cumul, ['40', '42', '43', '44', '45', '46', '47', '48']) + net(cumul, ['49'], ['491']),
+    placements: debitSide(cumul, ['50', '51', '52']) + net(cumul, ['59']),
+    liquidites: debitSide(cumul, ['53', '54', '55', '56', '57', '58']),
+    capital: -net(cumul, ['10']),
+    reserves: -net(cumul, ['11']),
+    autresCP: -net(cumul, ['14']),
+    reportes: -net(cumul, ['12', '13']) + prior,
+    emprunts: -net(cumul, ['16']),
+    autresPF: -net(cumul, ['17', '18', '19']),
+    provisions: -net(cumul, ['15']),
+    fournisseurs: creditSide(cumul, ['40']),
+    autresPC: creditSide(cumul, ['41', '42', '43', '44', '45', '46', '47', '48']),
+    concours: creditSide(cumul, ['50', '51', '52', '53', '54', '55', '56', '57', '58']),
+  };
+  const immobilises = v.incorp + v.amortIncorp + v.corp + v.amortCorp + v.fin + v.provFin;
+  const anc = immobilises + v.anc;
+  const ac = v.stocks + v.provStocks + v.clients + v.provClients + v.autresAC + v.placements + v.liquidites;
+  const cpAvant = v.capital + v.reserves + v.autresCP + v.reportes;
+  const cp = cpAvant + R;
+  const pnc = v.emprunts + v.autresPF + v.provisions;
+  const pc = v.fournisseurs + v.autresPC + v.concours;
+  const actif = [
+    L('h_anc', 'Actifs non courants', null, 'head', 0),
+    L('h_ai', 'Actifs immobilisés', null, 'head', 1),
+    L('incorp', 'Immobilisations incorporelles', v.incorp, 'line', 2),
+    L('amort_incorp', 'Moins : amortissements', v.amortIncorp, 'line', 2),
+    L('net_incorp', '', v.incorp + v.amortIncorp, 'sub', 2),
+    L('corp', 'Immobilisations corporelles', v.corp, 'line', 2),
+    L('amort_corp', 'Moins : amortissements', v.amortCorp, 'line', 2),
+    L('net_corp', '', v.corp + v.amortCorp, 'sub', 2),
+    L('fin', 'Immobilisations financières', v.fin, 'line', 2),
+    L('prov_fin', 'Moins : provisions', v.provFin, 'line', 2),
+    L('net_fin', '', v.fin + v.provFin, 'sub', 2),
+    L('t_ai', 'Total des actifs immobilisés', immobilises, 'sub', 1),
+    L('anc_autres', 'Autres actifs non courants', v.anc, 'line', 1),
+    L('t_anc', 'Total des actifs non courants', anc, 'total', 0),
+    L('h_ac', 'Actifs courants', null, 'head', 0),
+    L('stocks', 'Stocks', v.stocks, 'line', 1),
+    L('prov_stocks', 'Moins : provisions', v.provStocks, 'line', 1),
+    L('net_stocks', '', v.stocks + v.provStocks, 'sub', 1),
+    L('clients', 'Clients et comptes rattachés', v.clients, 'line', 1),
+    L('prov_clients', 'Moins : provisions', v.provClients, 'line', 1),
+    L('net_clients', '', v.clients + v.provClients, 'sub', 1),
+    L('autres_ac', 'Autres actifs courants', v.autresAC, 'line', 1),
+    L('placements', 'Placements et autres actifs financiers', v.placements, 'line', 1),
+    L('liquidites', 'Liquidités et équivalents de liquidités', v.liquidites, 'line', 1),
+    L('t_ac', 'Total des actifs courants', ac, 'total', 0),
+    L('t_actif', 'Total des actifs', anc + ac, 'grand', 0),
+  ];
+  const passif = [
+    L('h_cp', 'Capitaux propres', null, 'head', 0),
+    L('capital', 'Capital social', v.capital, 'line', 1),
+    L('reserves', 'Réserves', v.reserves, 'line', 1),
+    L('autres_cp', 'Autres capitaux propres', v.autresCP, 'line', 1),
+    L('reportes', 'Résultats reportés', v.reportes, 'line', 1),
+    L('t_cp_avant', 'Total des capitaux propres avant résultat de l\'exercice', cpAvant, 'sub', 1),
+    L('resultat', 'Résultat de l\'exercice', R, 'line', 1),
+    L('t_cp', 'Total des capitaux propres avant affectation', cp, 'total', 0),
+    L('h_p', 'Passifs', null, 'head', 0),
+    L('h_pnc', 'Passifs non courants', null, 'head', 1),
+    L('emprunts', 'Emprunts', v.emprunts, 'line', 2),
+    L('autres_pf', 'Autres passifs financiers', v.autresPF, 'line', 2),
+    L('provisions', 'Provisions', v.provisions, 'line', 2),
+    L('t_pnc', 'Total des passifs non courants', pnc, 'sub', 1),
+    L('h_pc', 'Passifs courants', null, 'head', 1),
+    L('fournisseurs', 'Fournisseurs et comptes rattachés', v.fournisseurs, 'line', 2),
+    L('autres_pc', 'Autres passifs courants', v.autresPC, 'line', 2),
+    L('concours', 'Concours bancaires et autres passifs financiers', v.concours, 'line', 2),
+    L('t_pc', 'Total des passifs courants', pc, 'sub', 1),
+    L('t_passifs', 'Total des passifs', pnc + pc, 'total', 0),
+    L('t_passif', 'Total des capitaux propres et des passifs', cp + pnc + pc, 'grand', 0),
+  ];
+  return { actif, passif, totalActif: anc + ac, totalPassif: cp + pnc + pc, ecart: anc + ac - (cp + pnc + pc), equity: { ...v, resultat: R } };
+}
+
+export function resultatTN(year) {
+  const c = (inc, exc) => net(year, inc, exc); // charge (débit positif)
+  const p = (inc, exc) => -net(year, inc, exc); // produit (crédit positif)
+  const revenus = p(['70']);
+  const autresPE = p(['74', '79']);
+  const prodImmo = p(['72']);
+  const pe = revenus + autresPE + prodImmo;
+  const varStocks = c(['71']);
+  const march = c(MARCH);
+  const appro = c(['60'], MARCH);
+  const personnel = c(['64']);
+  const dotations = c(['68', '78'], ['686', '786']);
+  const autresCE = c(['61', '62', '66']);
+  const ce = varStocks + march + appro + personnel + dotations + autresCE;
+  const rex = pe - ce;
+  const fin = c(['65', '686', '75', '76', '786']);
+  const gains = p(['73']);
+  const pertes = c(['63']);
+  const raoAvant = rex - fin + gains - pertes;
+  const impot = c(['69']);
+  const raoApres = raoAvant - impot;
+  const extra = p(['77', '67']);
+  return [
+    L('h_pe', 'Produits d\'exploitation', null, 'head', 0),
+    L('revenus', 'Revenus', revenus),
+    L('autres_pe', 'Autres produits d\'exploitation', autresPE),
+    L('prod_immo', 'Production immobilisée', prodImmo),
+    L('t_pe', 'Total des produits d\'exploitation', pe, 'sub', 0),
+    L('h_ce', 'Charges d\'exploitation', null, 'head', 0),
+    L('var_stocks', 'Variation des stocks des produits finis et des encours', varStocks),
+    L('march', 'Achats de marchandises consommés', march),
+    L('appro', 'Achats d\'approvisionnements consommés', appro),
+    L('personnel', 'Charges de personnel', personnel),
+    L('dotations', 'Dotations aux amortissements et aux provisions', dotations),
+    L('autres_ce', 'Autres charges d\'exploitation', autresCE),
+    L('t_ce', 'Total des charges d\'exploitation', ce, 'sub', 0),
+    L('rex', 'Résultat d\'exploitation', rex, 'total', 0),
+    L('fin', 'Charges financières nettes', fin),
+    L('gains', 'Autres gains ordinaires', gains),
+    L('pertes', 'Autres pertes ordinaires', pertes),
+    L('rao_avant', 'Résultat des activités ordinaires avant impôt', raoAvant, 'total', 0),
+    L('impot', 'Impôt sur les bénéfices', impot),
+    L('rao_apres', 'Résultat des activités ordinaires après impôt', raoApres, 'total', 0),
+    L('extra', 'Éléments extraordinaires (gains − pertes)', extra),
+    L('net', 'Résultat net de l\'exercice', raoApres + extra, 'grand', 0),
+  ];
+}
+
+export function sigTN(year) {
+  const c = (inc, exc) => net(year, inc, exc);
+  const p = (inc, exc) => -net(year, inc, exc);
+  const ventesM = p(['707', '7097']);
+  const coutM = c(MARCH);
+  const marge = ventesM - coutM;
+  const prodVendue = p(['70'], ['707', '7097']);
+  const prodStockee = p(['71']);
+  const prodImmo = p(['72']);
+  const production = prodVendue + prodStockee + prodImmo;
+  const appro = c(['60'], MARCH);
+  const services = c(['61', '62']);
+  const conso = appro + services;
+  const va = marge + production - conso;
+  const subv = p(['74']);
+  const impots = c(['66']);
+  const personnel = c(['64']);
+  const ebe = va + subv - impots - personnel;
+  const autresP = p(['73', '75', '76', '78', '79']);
+  const autresC = c(['63', '65', '68']);
+  const impot = c(['69']);
+  const rao = ebe + autresP - autresC - impot;
+  const extra = p(['77', '67']);
+  return [
+    L('ventes_m', 'Ventes de marchandises', ventesM),
+    L('cout_m', 'Coût d\'achat des marchandises vendues', -coutM),
+    L('marge', 'Marge commerciale', marge, 'total', 0),
+    L('prod_vendue', 'Revenus et autres produits (hors marchandises)', prodVendue),
+    L('prod_stockee', 'Production stockée', prodStockee),
+    L('prod_immo', 'Production immobilisée', prodImmo),
+    L('production', 'Production de l\'exercice', production, 'sub', 0),
+    L('appro', 'Achats consommés (matières et approvisionnements)', -appro),
+    L('services', 'Services extérieurs et autres consommations', -services),
+    L('conso', 'Consommation de l\'exercice', -conso, 'sub', 0),
+    L('va', 'Valeur ajoutée brute', va, 'total', 0),
+    L('subv', 'Subventions d\'exploitation', subv),
+    L('impots', 'Impôts et taxes', -impots),
+    L('personnel', 'Charges de personnel', -personnel),
+    L('ebe', 'Excédent brut (ou insuffisance) d\'exploitation', ebe, 'total', 0),
+    L('autres_p', 'Autres produits ordinaires, produits financiers, reprises et transferts', autresP),
+    L('autres_c', 'Autres charges ordinaires, charges financières, dotations', -autresC),
+    L('impot', 'Impôt sur le résultat ordinaire', -impot),
+    L('rao', 'Résultat des activités ordinaires', rao, 'total', 0),
+    L('extra', 'Gains et pertes extraordinaires', extra),
+    L('net', 'Résultat net de l\'exercice', rao + extra, 'grand', 0),
+  ];
+}
+
+// Flux : chaque compte de bilan est rangé dans une rubrique ; l'effet sur la trésorerie
+// est l'opposé de son mouvement (débit − crédit). Toute écriture étant équilibrée, la
+// somme des flux égale exactement la variation de la trésorerie.
+const TREASURY = ['53', '54', '55', '56', '57', '58', '506'];
+const FLOW_GROUPS = [
+  ['amort_prov', ['28', '29', '39', '49', '59', '15']],
+  ['immo_corp', ['20', '21', '22', '23', '24', '404']],
+  ['immo_fin', ['25', '26', '27', '51', '52']],
+  ['stocks', ['3']],
+  ['clients', ['41']],
+  ['fournisseurs', ['40']],
+  ['capitaux', ['10', '11', '12', '13', '14']],
+  ['associes', ['44']],
+  ['emprunts', ['16', '17', '18', '19', '50']],
+];
+function flowGroup(account) {
+  if (starts(account, ['6', '7'])) return 'resultat';
+  if (starts(account, TREASURY)) return 'tresorerie';
+  for (const [key, inc, exc = []] of FLOW_GROUPS) if (starts(account, inc) && !starts(account, exc)) return key;
+  return 'autres';
+}
+
+export function fluxTN(moves, cashStart) {
+  const g = {};
+  const add = (k, v) => { g[k] = (g[k] || 0) + v; };
+  for (const a of moves) {
+    const k = flowGroup(a.account);
+    if (k === 'immo_corp' && !a.account.startsWith('404')) {
+      add('acquisitions', -a.debit);
+      add('cessions', a.credit);
+    } else if (k === 'immo_corp') {
+      add('acquisitions', a.credit - a.debit); // fournisseurs d'immobilisations : achats pas encore payés
+    } else if (k === 'emprunts') {
+      add('emprunts_in', a.credit);
+      add('emprunts_out', -a.debit);
+    } else {
+      add(k, a.credit - a.debit);
+    }
+  }
+  const v = (k) => g[k] || 0;
+  const exp = v('resultat') + v('amort_prov') + v('stocks') + v('clients') + v('fournisseurs') + v('autres');
+  const inv = v('acquisitions') + v('cessions') + v('immo_fin');
+  const fin = v('capitaux') + v('associes') + v('emprunts_in') + v('emprunts_out');
+  const variation = exp + inv + fin;
+  return {
+    lines: [
+      L('h_exp', 'Flux de trésorerie liés à l\'exploitation', null, 'head', 0),
+      L('resultat', 'Résultat net', v('resultat')),
+      L('amort_prov', 'Ajustements : amortissements et provisions', v('amort_prov')),
+      L('stocks', 'Variation des stocks', v('stocks')),
+      L('clients', 'Variation des créances clients', v('clients')),
+      L('fournisseurs', 'Variation des fournisseurs', v('fournisseurs')),
+      L('autres', 'Variation des autres actifs et passifs courants', v('autres')),
+      L('t_exp', 'Flux de trésorerie provenant de (affectés à) l\'exploitation', exp, 'total', 0),
+      L('h_inv', 'Flux de trésorerie liés aux activités d\'investissement', null, 'head', 0),
+      L('acquisitions', 'Décaissements pour l\'acquisition d\'immobilisations corporelles et incorporelles', v('acquisitions')),
+      L('cessions', 'Encaissements provenant de la cession d\'immobilisations (valeur d\'origine)', v('cessions')),
+      L('immo_fin', 'Immobilisations financières et placements (net)', v('immo_fin')),
+      L('t_inv', 'Flux de trésorerie provenant des (affectés aux) activités d\'investissement', inv, 'total', 0),
+      L('h_fin', 'Flux de trésorerie liés aux activités de financement', null, 'head', 0),
+      L('capitaux', 'Apports en capital et distributions', v('capitaux')),
+      L('associes', 'Comptes courants des associés et du groupe', v('associes')),
+      L('emprunts_in', 'Encaissements provenant des emprunts', v('emprunts_in')),
+      L('emprunts_out', 'Remboursements d\'emprunts', v('emprunts_out')),
+      L('t_fin', 'Flux de trésorerie provenant des (affectés aux) activités de financement', fin, 'total', 0),
+      L('variation', 'Variation de trésorerie', variation, 'grand', 0),
+      L('debut', 'Trésorerie au début de l\'exercice', cashStart, 'line', 0),
+      L('fin_tresorerie', 'Trésorerie à la clôture de l\'exercice', cashStart + variation, 'grand', 0),
+    ],
+    variation,
+    treasuryMove: -v('tresorerie'),
+  };
+}
+
+/** Trésorerie (liquidités − concours bancaires) d'un ensemble de soldes. */
+export const treasury = (bal) => net(bal, TREASURY);
+
+/** Soldes d'ouverture de l'exercice : cumul au 31/12 moins les mouvements de l'année. */
+export function openingBalances(cumul, moves) {
+  const map = new Map(cumul.map((a) => [a.account, { account: a.account, debit: a.debit, credit: a.credit }]));
+  for (const m of moves) {
+    const a = map.get(m.account) || { account: m.account, debit: 0, credit: 0 };
+    a.debit -= m.debit;
+    a.credit -= m.credit;
+    map.set(m.account, a);
+  }
+  return [...map.values()];
+}
+
+// Note : tableau des immobilisations et des amortissements, par rubrique (3 chiffres).
+// Amortissement 28XY… et provision 29XY… se rattachent à l'immobilisation 2XY….
+export function immobilisationsNote(cumul, moves, labelOf) {
+  const rows = new Map();
+  const row = (grp) => {
+    if (!rows.has(grp)) rows.set(grp, { group: grp, label: labelOf(grp) || grp, brutDebut: 0, acquisitions: 0, cessions: 0, brutFin: 0, amortDebut: 0, dotations: 0, reprises: 0, amortFin: 0 });
+    return rows.get(grp);
+  };
+  const mv = new Map(moves.map((m) => [m.account, m]));
+  const accounts = new Set([...cumul.map((a) => a.account), ...moves.map((m) => m.account)]);
+  const cum = new Map(cumul.map((a) => [a.account, a]));
+  for (const acc of accounts) {
+    if (!acc.startsWith('2')) continue;
+    const c = cum.get(acc) || { debit: 0, credit: 0 };
+    const m = mv.get(acc) || { debit: 0, credit: 0 };
+    const end = c.debit - c.credit;
+    const start = end - (m.debit - m.credit);
+    if (starts(acc, ['28', '29'])) {
+      const r = row(`2${acc.slice(2)}`.slice(0, 3));
+      r.amortDebut -= start;
+      r.dotations += m.credit;
+      r.reprises += m.debit;
+      r.amortFin -= end;
+    } else {
+      const r = row(acc.slice(0, 3));
+      r.brutDebut += start;
+      r.acquisitions += m.debit;
+      r.cessions += m.credit;
+      r.brutFin += end;
+    }
+  }
+  const list = [...rows.values()]
+    .filter((r) => r.brutDebut || r.brutFin || r.acquisitions || r.cessions || r.amortDebut || r.amortFin || r.dotations || r.reprises)
+    .sort((a, b) => a.group.localeCompare(b.group))
+    .map((r) => ({ ...r, vnc: r.brutFin - r.amortFin }));
+  const total = { group: '', label: 'Total' };
+  for (const k of ['brutDebut', 'acquisitions', 'cessions', 'brutFin', 'amortDebut', 'dotations', 'reprises', 'amortFin', 'vnc']) total[k] = list.reduce((s, r) => s + r[k], 0);
+  return { rows: list, total };
+}
+
+// Note : tableau de variation des capitaux propres.
+// start / end : equity de bilanTN au début et à la fin ; prevResult : résultat N-1.
+export function capitauxNote(start, end, prevResult) {
+  const cols = ['capital', 'reserves', 'autresCP', 'reportes', 'resultat'];
+  const debut = { capital: start.capital, reserves: start.reserves, autresCP: start.autresCP, reportes: start.reportes - prevResult, resultat: prevResult };
+  const fin = { capital: end.capital, reserves: end.reserves, autresCP: end.autresCP, reportes: end.reportes, resultat: end.resultat };
+  const affectation = { capital: 0, reserves: 0, autresCP: 0, reportes: prevResult, resultat: -prevResult };
+  const resultat = { capital: 0, reserves: 0, autresCP: 0, reportes: 0, resultat: end.resultat };
+  const autres = Object.fromEntries(cols.map((k) => [k, fin[k] - debut[k] - affectation[k] - resultat[k]]));
+  const withTotal = (o) => ({ ...o, total: cols.reduce((s, k) => s + o[k], 0) });
+  return [
+    { key: 'debut', label: 'Capitaux propres au début de l\'exercice', ...withTotal(debut) },
+    { key: 'affectation', label: 'Affectation du résultat de l\'exercice précédent', ...withTotal(affectation) },
+    { key: 'autres', label: 'Autres mouvements (apports, distributions, réserves)', ...withTotal(autres) },
+    { key: 'resultat', label: 'Résultat de l\'exercice', ...withTotal(resultat) },
+    { key: 'fin', label: 'Capitaux propres à la clôture de l\'exercice', ...withTotal(fin) },
+  ];
+}

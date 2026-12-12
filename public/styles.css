@@ -730,3 +730,28 @@ body.embed .page-head.sticky-head { top: 0; margin: -16px -18px 16px; padding: 1
 .agent-table input[type=checkbox], #aq-all { width: auto; min-height: 0; }
 
 .agent-log { margin: 10px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
+
+/* ---------- États financiers ---------- */
+.etat-section { display: none; }
+.etat-section.active { display: block; }
+.etat-title { margin-bottom: 14px; }
+.etat-title h2 { margin: 4px 0 2px; }
+.etat-grid { align-items: start; }
+table.etat { width: 100%; }
+table.etat td.num, table.etat th.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.etat tr.etat-head td { font-weight: 700; text-transform: uppercase; font-size: 0.78rem; letter-spacing: 0.04em; color: var(--muted); padding-top: 14px; }
+table.etat tr.etat-head.lvl1 td { text-transform: none; font-size: 0.9rem; color: var(--text); padding-left: 18px; }
+table.etat tr.lvl1 td:first-child { padding-left: 18px; }
+table.etat tr.lvl2 td:first-child { padding-left: 34px; }
+table.etat tr.etat-sub td { font-weight: 600; border-top: 1px dashed var(--border); }
+table.etat tr.etat-total td { font-weight: 700; border-top: 1px solid var(--border); background: var(--surface-2); }
+table.etat tr.etat-grand td { font-weight: 800; border-top: 2px solid var(--text); background: var(--surface-2); }
+table.etat-wide td, table.etat-wide th { font-size: 0.85rem; }
+.etat-section h3 { margin: 22px 0 8px; font-size: 1rem; }
+@media print {
+  .etat-section { break-inside: auto; }
+  body.print-all-etats .etat-section { display: block !important; break-after: page; }
+  table.etat tr.etat-total td, table.etat tr.etat-grand td { background: none; }
+}
+.etat-tabs { overflow-x: auto; scrollbar-width: none; border-radius: 14px; }
+.etat-tabs button { flex: 1 0 auto; white-space: nowrap; }
