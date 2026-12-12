@@ -20,6 +20,11 @@ export function isForeignCurrency(currency) {
   return !LOCAL_CURRENCIES.includes(String(currency || '').trim().toUpperCase());
 }
 
+// Condition SQL : document extrait en dinars (pas en devise). alias = table documents.
+export function localCurrencySql(alias = 'd') {
+  return `upper(trim(COALESCE(${alias}.extracted->'invoice'->>'currency', ''))) IN (${LOCAL_CURRENCIES.map((c) => `'${c}'`).join(', ')})`;
+}
+
 export function partnerKey(scope, name) {
   const norm = String(name || '')
     .toLowerCase()
@@ -218,7 +223,10 @@ function buildPurchase(data, rules, flag) {
 
   // Retenue à la source : retenue par la société sur le paiement du fournisseur,
   // qui ne reçoit que TTC - retenue ; la retenue est due à l'État (déclaration mensuelle).
-  const rs = isCredit || data.doc_type === 'ticket_caisse' ? null : withholdingFor(inv, ttc, flag);
+  // Facture en devise (fournisseur étranger) : pas de retenue à la source.
+  const foreign = isForeignCurrency(inv.currency);
+  const rs = isCredit || foreign || data.doc_type === 'ticket_caisse' ? null : withholdingFor(inv, ttc, flag);
+  if (foreign && !isCredit) flag(`Facture en ${String(inv.currency).trim().toUpperCase()} : pas de retenue à la source.`, false);
   const rsAmount = rs?.amount || 0;
 
   // Même libellé sur toutes les lignes de la facture.

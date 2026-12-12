@@ -8,6 +8,7 @@ import { depreciationFor, dotationAccountFor } from './plan-comptable.js';
 import { loadPlan, accountFor } from './plan.js';
 import { dotationForYear } from './amortissement.js';
 import { openingFilter } from './opening.js';
+import { localCurrencySql } from './entries.js';
 
 export async function runLettrage(companyId) {
   // Codes orphelins (facture ou paiement supprimé / modifié) : on les libère.
@@ -19,7 +20,7 @@ export async function runLettrage(companyId) {
   );
   const { rows } = await query(
     `SELECT l.id, l.account, l.third_party, l.debit, l.credit, to_char(e.entry_date, 'YYYY-MM-DD') AS date,
-            COALESCE((d.extracted->'invoice'->>'withholding_tax')::numeric, 0) AS withholding
+            CASE WHEN ${localCurrencySql('d')} THEN COALESCE((d.extracted->'invoice'->>'withholding_tax')::numeric, 0) ELSE 0 END AS withholding
        FROM entry_lines l
        JOIN entries e ON e.id = l.entry_id
        LEFT JOIN documents d ON d.id = e.document_id

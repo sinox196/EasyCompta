@@ -1,6 +1,6 @@
 import { query, withTransaction } from './db.js';
 import { extractDocument, isRetryable, aiConfigured } from './ai/extract.js';
-import { buildEntries, isForeignCurrency } from './accounting/entries.js';
+import { buildEntries, isForeignCurrency, localCurrencySql } from './accounting/entries.js';
 import { attachFx } from './accounting/fx.js';
 import { fromMillimes } from './accounting/money.js';
 import { runLettrage, syncImmobilisations, findDuplicate } from './accounting/automation.js';
@@ -233,6 +233,33 @@ async function tick() {
   } catch (err) {
     console.error('[worker] erreur de file :', err.message);
   }
+}
+
+// Une seule fois : les factures d'achat en devise comptabilisées avec une retenue à la
+// source sont recalculées sans retenue (si aucune personne n'a validé leurs écritures).
+export async function fixForeignWithholding() {
+  const { rows: done } = await query(`SELECT 1 FROM app_flags WHERE name = 'fx_no_withholding'`);
+  if (done.length) return;
+  const { rows } = await query(
+    `SELECT d.* FROM documents d
+      WHERE d.doc_type = 'facture_achat' AND d.status IN ('done', 'review') AND d.extracted IS NOT NULL
+        AND NOT (${localCurrencySql('d')})
+        AND EXISTS (SELECT 1 FROM entries e JOIN entry_lines l ON l.entry_id = e.id WHERE e.document_id = d.id AND l.account LIKE '432%')
+        AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.document_id = d.id AND e.validated_by IS NOT NULL)
+      ORDER BY d.id`
+  );
+  const companies = new Set();
+  for (const doc of rows) {
+    try {
+      await rebuildDocument(doc, doc.extracted, { review: false, after: false });
+      companies.add(doc.company_id);
+    } catch (err) {
+      console.error(`[fx] document ${doc.id} :`, err.message);
+    }
+  }
+  for (const id of companies) await afterChange(id);
+  await query(`INSERT INTO app_flags (name) VALUES ('fx_no_withholding') ON CONFLICT DO NOTHING`);
+  if (rows.length) console.log(`[fx] ${rows.length} facture(s) en devise recalculée(s) sans retenue à la source.`);
 }
 
 export function startWorker() {

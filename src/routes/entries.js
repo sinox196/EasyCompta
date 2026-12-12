@@ -3,7 +3,7 @@ import { query, withTransaction } from '../db.js';
 import { requireAuth, loadCompany, accessSql } from '../auth.js';
 import { entriesWithLines } from './documents.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
-import { partnerKey } from '../accounting/entries.js';
+import { partnerKey, localCurrencySql } from '../accounting/entries.js';
 import { computeDeclaration } from '../accounting/declaration.js';
 import { afterChange } from '../worker.js';
 import { loadPlan } from '../accounting/plan.js';
@@ -339,6 +339,7 @@ export async function declarationData(company, monthArg) {
          FROM documents d
         WHERE d.company_id = $1 AND d.doc_type IN ('facture_achat', 'ticket_caisse')
           AND COALESCE((d.extracted->'invoice'->>'withholding_tax')::numeric, 0) > 0
+          AND ${localCurrencySql('d')}
           AND EXISTS (SELECT 1 FROM entries e WHERE e.document_id = d.id
                        AND e.entry_date >= $2::date AND e.entry_date < ($2::date + interval '1 month'))`,
       [id, start]
