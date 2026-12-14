@@ -2,14 +2,28 @@ import Anthropic from '@anthropic-ai/sdk';
 import { EXPENSE_CATEGORIES, BANK_CATEGORIES } from '../accounting/plan-comptable.js';
 import { extractWithGemini, askGemini, GeminiError, GEMINI_MODEL } from './gemini.js';
 import { isSheet, sheetToText } from './sheet.js';
+import { LOCAL, CLOUD_URL, licenseToken, licenseAllows } from '../local.js';
 
 const MODEL = process.env.AI_MODEL || 'claude-opus-5-5';
 const EFFORT = process.env.AI_EFFORT || 'medium';
 // Repli serveur en cas de refus : pas proposé sur les modèles Haiku.
 const USE_FALLBACKS = process.env.AI_FALLBACKS !== 'off' && !/haiku/i.test(MODEL);
 
+// Version installée au cabinet sans clé Claude à elle : l'IA passe par la passerelle de
+// l'éditeur, avec la licence comme clé (sa clé Claude reste chez lui).
+const VIA_GATEWAY = LOCAL && !process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN;
+
 let client = null;
+let clientKey = null;
 function getClient() {
+  if (VIA_GATEWAY) {
+    // Nouvelle client quand la licence change (renouvellement, nouvelle clé collée).
+    if (!client || clientKey !== licenseToken()) {
+      clientKey = licenseToken();
+      client = new Anthropic({ apiKey: clientKey || 'aucune-licence', baseURL: `${CLOUD_URL}/ai-gateway` });
+    }
+    return client;
+  }
   if (!client) client = new Anthropic();
   return client;
 }
@@ -20,12 +34,14 @@ export const PROVIDER = (process.env.AI_PROVIDER || (process.env.GEMINI_API_KEY 
 
 export function aiConfigured() {
   if (process.env.AI_MOCK === '1') return true;
+  if (VIA_GATEWAY && PROVIDER === 'claude') return licenseAllows('ai');
   if (PROVIDER === 'gemini') return Boolean(process.env.GEMINI_API_KEY);
   return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
 }
 
 export function aiDescription() {
   if (process.env.AI_MOCK === '1') return 'démo';
+  if (VIA_GATEWAY && PROVIDER === 'claude') return 'claude (via l\'éditeur)';
   return PROVIDER === 'gemini' ? `gemini:${GEMINI_MODEL}` : `claude:${MODEL}`;
 }
 
@@ -439,7 +455,7 @@ export async function checkAI() {
   if (process.env.AI_MOCK === '1' || PROVIDER !== 'claude' || !aiConfigured()) return;
   try {
     await getClient().models.retrieve(MODEL);
-    console.log(`[ia] Claude prêt (${MODEL}).`);
+    console.log(`[ia] Claude prêt (${VIA_GATEWAY ? 'via la passerelle de l\'éditeur' : MODEL}).`);
   } catch (err) {
     console.error(`[ia] Claude indisponible (${MODEL}) : ${err.status || ''} ${err.message}${process.env.GEMINI_API_KEY ? ' — Gemini prendra le relais.' : ''}`);
   }

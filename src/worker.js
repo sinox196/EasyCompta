@@ -288,7 +288,9 @@ export async function fixForeignWithholding() {
 
 export function startWorker() {
   if (!aiConfigured()) {
-    console.warn('[worker] Aucune clé d\'IA (GEMINI_API_KEY ou ANTHROPIC_API_KEY) : les documents resteront en attente.');
+    console.warn(process.env.EC_MODE === 'local'
+      ? '[worker] Lecture IA en attente d\'une licence valide : les documents restent en attente.'
+      : '[worker] Aucune clé d\'IA (GEMINI_API_KEY ou ANTHROPIC_API_KEY) : les documents resteront en attente.');
   }
   timer = setInterval(tick, POLL_MS);
   tick();

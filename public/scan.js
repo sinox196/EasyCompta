@@ -1,6 +1,9 @@
 import { api, esc, badge, toast, compressImage, uploadWithProgress, fmtDateTime, logo, autocomplete } from './common.js';
 
 const root = document.getElementById('root');
+// /relais : téléphone d'un cabinet qui a installé EasyCompta chez lui. Les scans passent
+// par le relais de l'éditeur et l'installation du cabinet les récupère.
+const RELAY = location.pathname.startsWith('/relais');
 // pages : document en cours de scan ; docs : documents terminés, prêts à envoyer.
 const state = { companies: [], companyId: null, type: 'auto', pages: [], docs: [], galleryMode: 'separate', sending: false, banks: {}, bank: {} };
 
@@ -12,6 +15,13 @@ function loadBanks(companyId) {
   return bankLoads[companyId];
 }
 async function fetchBanks(companyId) {
+  if (RELAY) {
+    const banks = state.companies.find((c) => c.id === companyId)?.banks || [];
+    state.banks[companyId] = banks;
+    state.bank[companyId] = banks.length === 1 ? banks[0].code : store(`ec_scan_bank_${companyId}`) || '';
+    if (!banks.some((a) => a.code === state.bank[companyId])) state.bank[companyId] = banks.length === 1 ? banks[0].code : '';
+    return banks;
+  }
   try {
     const { accounts } = await api(`/companies/${companyId}/accounts`);
     state.banks[companyId] = accounts.filter((a) => a.nature !== 'R' && /^53[2-9]/.test(a.code));
@@ -47,7 +57,40 @@ function store(key, value) {
   return null;
 }
 
+async function bootRelay() {
+  const token = new URLSearchParams(location.hash.slice(1)).get('d');
+  if (token) {
+    history.replaceState(null, '', '/relais');
+    try {
+      await api('/relay/session', { method: 'POST', body: { token } });
+      toast('Téléphone connecté au cabinet ✓');
+    } catch (err) {
+      return renderRelayOff(err.message);
+    }
+  }
+  let me;
+  try {
+    me = await api('/relay/me');
+  } catch (err) {
+    return renderRelayOff(err.status === 401 && !token ? '' : err.message);
+  }
+  state.cabinet = me.cabinet;
+  state.companies = me.companies;
+  const saved = Number(store('ec_scan_company'));
+  state.companyId = me.companies.find((c) => c.id === saved)?.id || me.companies[0]?.id || null;
+  render();
+}
+
+function renderRelayOff(error) {
+  root.innerHTML = `
+    <div class="scan-top">${logo('', true)}</div>
+    ${error ? `<div class="alert error">${esc(error)}</div>` : ''}
+    <div class="card"><h2>Connecter ce téléphone</h2>
+      <p>Sur l'ordinateur du cabinet, ouvrez EasyCompta → <b>Connecter mon téléphone</b>, puis scannez le QR code avec l'appareil photo de ce téléphone.</p></div>`;
+}
+
 async function boot() {
+  if (RELAY) return bootRelay();
   const params = new URLSearchParams(location.search);
   const pair = params.get('pair');
   if (pair) {
@@ -104,6 +147,10 @@ const TYPES = [
 ];
 
 function render() {
+  if (!state.companyId && RELAY) {
+    root.innerHTML = `<div class="scan-top">${logo('', true)}</div><div class="card"><h2>Aucun dossier</h2><p>Aucun dossier n'est encore accessible depuis ce téléphone. Il apparaîtra quelques minutes après sa création dans EasyCompta (ordinateur du cabinet allumé et connecté à internet).</p></div>`;
+    return;
+  }
   if (!state.companyId) {
     root.innerHTML = `<div class="card"><h2>Aucune société</h2><p>Créez d'abord une société sur le site EasyCompta.</p><a class="btn primary" href="/#/clients">Ouvrir le site</a></div>`;
     return;
@@ -143,7 +190,7 @@ function render() {
     <div class="card recent" style="margin-top:16px">
       <h2>Derniers envois</h2>
       <ul id="recent"><li class="muted">Chargement…</li></ul>
-      <p class="small muted" style="margin:8px 0 0"><a href="/#/documents">Voir tout sur le site →</a></p>
+      ${RELAY ? `<p class="small muted" style="margin:8px 0 0">Les documents arrivent dans EasyCompta au cabinet${state.cabinet ? ` (${esc(state.cabinet)})` : ''} dès que l'ordinateur est allumé et connecté.</p>` : '<p class="small muted" style="margin:8px 0 0"><a href="/#/documents">Voir tout sur le site →</a></p>'}
     </div>
     <div class="sendbar ${state.pages.length || state.docs.length ? '' : 'hidden'}" id="sendbar">
       <div class="inner">
@@ -280,8 +327,9 @@ async function send() {
     if (bankAccount) form.append('bank_account', bankAccount);
     form.append('source', 'mobile');
     form.append('mode', 'single');
+    if (RELAY) form.append('company_id', String(state.companyId));
     try {
-      const res = await uploadWithProgress(`/companies/${state.companyId}/documents`, form, (p) => {
+      const res = await uploadWithProgress(RELAY ? '/relay/upload' : `/companies/${state.companyId}/documents`, form, (p) => {
         const bar = root.querySelector('#bar');
         if (bar) bar.style.width = `${Math.round(((i + p) / docs.length) * 100)}%`;
       });
@@ -308,6 +356,7 @@ async function loadRecent() {
   clearTimeout(pollTimer);
   const list = root.querySelector('#recent');
   if (!list) return;
+  if (RELAY) return loadRelayRecent(list);
   try {
     const { documents } = await api(`/companies/${state.companyId}/documents?limit=10`);
     list.innerHTML = documents.length
@@ -318,6 +367,20 @@ async function loadRecent() {
     }
   } catch (err) {
     if (err.status === 401) return renderLogin();
+    list.innerHTML = `<li class="muted">${esc(err.message)}</li>`;
+  }
+}
+
+// Relais : « en route » jusqu'à la récupération par l'installation du cabinet.
+async function loadRelayRecent(list) {
+  try {
+    const { items } = await api('/relay/sent');
+    list.innerHTML = items.length
+      ? items.map((d) => `<li><span class="t">${esc(d.original_name)}<br><span class="small muted">${fmtDateTime(d.created_at)}${d.company ? ` · ${esc(d.company)}` : ''}</span></span>${d.fetched_at ? '<span class="badge done">Reçu au cabinet</span>' : '<span class="badge pending">En route</span>'}</li>`).join('')
+      : '<li class="muted">Rien pour l\'instant. Scannez votre premier document !</li>';
+    if (items.some((d) => !d.fetched_at)) pollTimer = setTimeout(loadRecent, 10000);
+  } catch (err) {
+    if (err.status === 401) return renderRelayOff(err.message);
     list.innerHTML = `<li class="muted">${esc(err.message)}</li>`;
   }
 }

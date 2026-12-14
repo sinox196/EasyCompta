@@ -14,6 +14,8 @@ function store(key, value) {
 }
 
 const company = () => state.companies.find((c) => c.id === state.companyId);
+const isLocal = () => state.config?.mode === 'local';
+const localLicense = () => state.config?.license || {};
 
 // --- Démarrage -----------------------------------------------------------------
 
@@ -21,6 +23,9 @@ async function boot() {
   if (location.pathname === '/invite') return renderInvite(new URLSearchParams(location.search).get('token'));
   if (location.pathname === '/reset') return renderReset(new URLSearchParams(location.search).get('token'));
   if (location.pathname === '/support') return renderSupport();
+  if (location.pathname === '/licences') return renderLicences();
+  // Version installée au cabinet : mode et état de la licence.
+  state.config = await api('/config').catch(() => ({ mode: 'cloud' }));
   try {
     const { user } = await api('/auth/me');
     state.user = user;
@@ -279,6 +284,137 @@ function renderSupport() {
   });
 }
 
+// --- Éditeur : licences de la version installée au cabinet -------------------------
+// Page /licences du serveur de l'éditeur, protégée par la clé SUPPORT_KEY.
+async function vendorApi(path, { method = 'GET', body } = {}) {
+  let key = '';
+  try { key = sessionStorage.getItem('ec_vendor_key') || ''; } catch { /* navigation privée */ }
+  const res = await fetch(`/api/vendor${path}`, {
+    method, headers: { 'x-support-key': key, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || `Erreur ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+async function renderLicences() {
+  document.title = 'Licences · EasyCompta';
+  let data;
+  try {
+    data = await vendorApi('/licenses');
+  } catch (err) {
+    authPage(`
+      <h2 style="text-align:center;margin-top:8px">Licences EasyCompta</h2>
+      <p class="muted small" style="text-align:center">Version installée au cabinet : création, renouvellement et suspension des licences. Clé : variable <b>SUPPORT_KEY</b> du serveur.</p>
+      ${err.status && err.status !== 403 ? `<div class="alert error">${esc(err.message)}</div>` : ''}
+      <form id="lic-login">
+        <div class="field"><label for="lic-key">Clé support</label><input id="lic-key" type="password" autocomplete="off" required></div>
+        <div id="lic-msg">${err.status === 403 && sessionStorage.getItem('ec_vendor_key') ? `<div class="alert error">${esc(err.message)}</div>` : ''}</div>
+        <button class="primary" style="width:100%;justify-content:center;min-height:46px">Ouvrir</button>
+      </form>`);
+    root.querySelector('h1').textContent = 'Licences';
+    root.querySelector('.auth-hero .lead').textContent = 'Les cabinets qui installent EasyCompta chez eux reçoivent une clé de licence signée.';
+    root.querySelector('#lic-login').addEventListener('submit', (e) => {
+      e.preventDefault();
+      try { sessionStorage.setItem('ec_vendor_key', root.querySelector('#lic-key').value); } catch { /* ignoré */ }
+      renderLicences();
+    });
+    return;
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const statusOf = (l) => (l.revoked_at ? ['error', 'Suspendue'] : l.expires < today ? ['error', 'Expirée']
+    : (new Date(l.expires) - new Date()) / 86400000 < 30 ? ['review', 'Expire bientôt'] : ['done', 'Active']);
+  const tokens = (n) => new Intl.NumberFormat('fr-FR').format(Number(n || 0));
+  root.innerHTML = `
+    <div style="max-width:1200px;margin:0 auto;padding:20px 16px 60px">
+      <div class="page-head"><span style="display:inline-flex">${logo()}</span><h1 style="margin-left:12px">Licences</h1><span class="spacer"></span>
+        <button class="ghost" id="lic-logout">Fermer</button></div>
+      ${data.can_sign ? '' : '<div class="alert error">La clé de signature (variable <b>LICENSE_PRIVATE_KEY</b>) n\'est pas configurée sur ce serveur : impossible de créer des licences.</div>'}
+      <div class="card" style="margin-bottom:16px">
+        <h2>Nouvelle licence</h2>
+        <form id="lic-new" class="grid-2" style="gap:10px 16px">
+          <div class="field"><label>Cabinet</label><input name="cabinet" required placeholder="Cabinet Ben Ali"></div>
+          <div class="field"><label>Email du cabinet</label><input name="email" type="email" placeholder="contact@cabinet.tn"></div>
+          <div class="field"><label>Durée</label><select name="months"><option value="1">1 mois</option><option value="3">3 mois</option><option value="6">6 mois</option><option value="12" selected>12 mois</option><option value="24">24 mois</option></select></div>
+          <div class="field"><label>Notes (facture, contact…)</label><input name="notes"></div>
+          <label class="row small" style="gap:6px"><input type="checkbox" name="ai" checked style="width:auto"> Lecture IA (clé Claude de l'éditeur, via la passerelle)</label>
+          <label class="row small" style="gap:6px"><input type="checkbox" name="relay" checked style="width:auto"> Relais mobile (scan par téléphone)</label>
+          <div><button class="primary">Créer la licence</button></div>
+        </form>
+        <div id="lic-created"></div>
+      </div>
+      <div class="card">
+        <h2>Licences (${data.licenses.length})</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Licence</th><th>Cabinet</th><th>Validité</th><th>Dernier contact</th><th class="num">Dossiers</th><th class="num">Téléphones</th><th class="num">IA ce mois</th><th></th></tr></thead>
+          <tbody>${data.licenses.map((l) => { const [cls, txt] = statusOf(l); return `<tr>
+            <td class="mono">${esc(l.id)}<br><span class="badge ${cls}">${txt}</span></td>
+            <td><b>${esc(l.cabinet)}</b><br><span class="small muted">${esc(l.email)}${l.notes ? ` · ${esc(l.notes)}` : ''}</span><br><span class="small muted">${l.ai ? 'IA' : 'sans IA'} · ${l.relay ? 'relais' : 'sans relais'}</span></td>
+            <td>jusqu'au <b>${fmtDate(l.expires)}</b><br><span class="small muted">depuis le ${fmtDate(l.issued)}</span></td>
+            <td class="small">${l.last_seen_at ? fmtDateTime(l.last_seen_at) : '<span class="muted">jamais</span>'}${l.instance_version ? `<br><span class="muted">version ${esc(l.instance_version)}</span>` : ''}</td>
+            <td class="num">${l.dossiers}</td>
+            <td class="num">${l.telephones}${l.en_attente ? `<br><span class="small muted">${l.en_attente} doc. en attente</span>` : ''}</td>
+            <td class="num small">${l.ia_appels_mois} appels<br><span class="muted">${tokens(l.ia_entree_mois)} + ${tokens(l.ia_sortie_mois)} jetons</span></td>
+            <td><div class="row" style="justify-content:flex-end;gap:6px;flex-wrap:wrap">
+              <button class="small" data-copy="${esc(l.id)}">📋 Clé</button>
+              <button class="small" data-file="${esc(l.id)}">⬇ Fichier</button>
+              <button class="small" data-renew="${esc(l.id)}">Renouveler</button>
+              <button class="small ${l.revoked_at ? '' : 'danger'}" data-revoke="${esc(l.id)}" data-on="${l.revoked_at ? 0 : 1}">${l.revoked_at ? 'Réactiver' : 'Suspendre'}</button>
+            </div></td></tr>`; }).join('') || '<tr><td colspan="8" class="muted">Aucune licence.</td></tr>'}</tbody>
+        </table></div>
+        <p class="small muted">« IA ce mois » : appels à la passerelle IA (clé Claude de l'éditeur) et jetons d'entrée + sortie, pour la facturation. Une licence suspendue garde sa comptabilité locale en lecture, sans IA ni relais.</p>
+      </div>
+    </div>`;
+  const byId = Object.fromEntries(data.licenses.map((l) => [l.id, l]));
+  const fileOf = (l) => {
+    const blob = new Blob([`EasyCompta — licence ${l.id}\nCabinet : ${l.cabinet}\nValable jusqu'au ${l.expires}\n\nCopiez la clé ci-dessous dans EasyCompta → Licence :\n\n${l.token}\n`], { type: 'text/plain' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `licence-easycompta-${l.id}.txt`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  root.querySelector('#lic-logout').addEventListener('click', () => { try { sessionStorage.removeItem('ec_vendor_key'); } catch { /* ignoré */ } renderLicences(); });
+  root.querySelector('#lic-new').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      const { license } = await vendorApi('/licenses', { method: 'POST', body: { cabinet: f.get('cabinet'), email: f.get('email'), months: Number(f.get('months')), notes: f.get('notes'), ai: f.get('ai') === 'on', relay: f.get('relay') === 'on' } });
+      toast(`Licence ${license.id} créée`);
+      await renderLicences();
+      root.querySelector('#lic-created').innerHTML = `<div class="alert info" style="margin-top:12px">Licence <b>${esc(license.id)}</b> pour ${esc(license.cabinet)}, valable jusqu'au ${fmtDate(license.expires)}. Envoyez la clé au cabinet :
+        <textarea readonly rows="3" style="margin-top:8px;font-family:var(--mono, monospace);font-size:.8rem">${esc(license.token)}</textarea></div>`;
+    } catch (err) { toast(err.message, 'error'); }
+  });
+  root.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => copyText(byId[b.dataset.copy].token)));
+  root.querySelectorAll('[data-file]').forEach((b) => b.addEventListener('click', () => fileOf(byId[b.dataset.file])));
+  root.querySelectorAll('[data-renew]').forEach((b) => b.addEventListener('click', async () => {
+    const l = byId[b.dataset.renew];
+    const months = Number(prompt(`Renouveler ${l.id} (${l.cabinet}) de combien de mois ?`, '12'));
+    if (!months) return;
+    try {
+      const { license } = await vendorApi(`/licenses/${encodeURIComponent(l.id)}/renew`, { method: 'POST', body: { months } });
+      toast(`Licence prolongée jusqu'au ${fmtDate(license.expires)} : envoyez la nouvelle clé au cabinet`);
+      await renderLicences();
+      fileOf(license);
+    } catch (err) { toast(err.message, 'error'); }
+  }));
+  root.querySelectorAll('[data-revoke]').forEach((b) => b.addEventListener('click', async () => {
+    const l = byId[b.dataset.revoke];
+    const on = b.dataset.on === '1';
+    if (on && !confirm(`Suspendre la licence ${l.id} (${l.cabinet}) ? L'IA et le relais mobile seront coupés pour ce cabinet.`)) return;
+    try {
+      await vendorApi(`/licenses/${encodeURIComponent(l.id)}/revoke`, { method: 'POST', body: { revoked: on } });
+      toast(on ? 'Licence suspendue' : 'Licence réactivée');
+      renderLicences();
+    } catch (err) { toast(err.message, 'error'); }
+  }));
+}
+
 async function renderReset(token) {
   let info;
   try { info = await api(`/auth/reset/${encodeURIComponent(token || '')}`); } catch (err) { info = { error: err.message }; }
@@ -372,6 +508,7 @@ function renderShell() {
       <nav class="nav" id="nav"></nav>
       <div class="spacer"></div>
       ${state.user.cabinet_name && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="#/cabinet" title="Mon cabinet">🏢 ${esc(state.user.cabinet_name)}</a>` : ''}
+      ${isLocal() && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="#/licence" title="Licence de la version installée au cabinet">🔑 Licence${localLicense().ok ? '' : ' <span class="count">!</span>'}</a>` : ''}
       <div class="small muted">${esc(state.user.email)}</div>
       <button class="ghost small" id="logout">Se déconnecter</button>
     </aside>
@@ -486,13 +623,14 @@ async function route() {
   // Page d'accueil : « Mes clients » pour un cabinet qui suit plusieurs dossiers.
   if (!page) page = !isClient() && state.companies.filter((c) => c.role !== 'client').length > 1 ? 'clients' : 'dashboard';
   renderSidebar();
-  if (!state.companyId && !['clients', 'dossiers', 'aide', 'cabinet'].includes(page)) return viewNoCompany();
+  if (!state.companyId && !['clients', 'dossiers', 'aide', 'cabinet', 'licence'].includes(page)) return viewNoCompany();
   if (isClient() && !CLIENT_NAV.some(([id]) => id === page) && page !== 'documents') { location.hash = '#/dashboard'; return; }
   const loader = root.querySelector('#top-loader');
   loader?.classList.add('on');
-  const views = { dashboard: viewDashboard, documents: arg ? () => viewDocument(Number(arg)) : viewDocuments, journal: viewJournal, balance: viewBalance, ledger: () => viewLedger(arg), tva: viewTva, declaration: viewDeclaration, assistant: () => { openAssistant(); return viewDashboard(); }, echeancier: viewEcheancier, etats: viewEtats, immobilisations: viewImmobilisations, controles: viewControles, plan: viewPlanComptable, ouverture: viewOuverture, telephone: viewPhone, clients: viewClients, dossiers: viewClients, cabinet: viewCabinet, agent: viewAgent, aide: viewHelp };
+  const views = { dashboard: viewDashboard, documents: arg ? () => viewDocument(Number(arg)) : viewDocuments, journal: viewJournal, balance: viewBalance, ledger: () => viewLedger(arg), tva: viewTva, declaration: viewDeclaration, assistant: () => { openAssistant(); return viewDashboard(); }, echeancier: viewEcheancier, etats: viewEtats, immobilisations: viewImmobilisations, controles: viewControles, plan: viewPlanComptable, ouverture: viewOuverture, telephone: viewPhone, clients: viewClients, dossiers: viewClients, cabinet: viewCabinet, agent: viewAgent, aide: viewHelp, licence: viewLicence };
   try {
     await (views[page] || viewDashboard)();
+    licenseBanner(page);
   } catch (err) {
     if (err.status === 401) return renderAuth();
     main().innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
@@ -552,7 +690,7 @@ async function viewDashboard(seq = routeSeq) {
   if (seq !== routeSeq) return; // l'utilisateur a changé de page entre-temps
   main().innerHTML = `
     <div class="page-head"><h1>${esc(c.name)}</h1><span class="muted">Exercice ${year}</span></div>
-    ${ai_ready ? '' : '<div class="alert warn">L\'IA n\'est pas encore configurée sur le serveur (variable <b>GEMINI_API_KEY</b> ou <b>ANTHROPIC_API_KEY</b>). Les documents restent en attente.</div>'}
+    ${ai_ready ? '' : isLocal() ? '<div class="alert warn">La lecture IA est indisponible (licence non valide ou sans IA). Les documents restent en attente.</div>' : '<div class="alert warn">L\'IA n\'est pas encore configurée sur le serveur (variable <b>GEMINI_API_KEY</b> ou <b>ANTHROPIC_API_KEY</b>). Les documents restent en attente.</div>'}
     <div class="kpis">
       <div class="card kpi hero"><div class="label">Chiffre d'affaires ${year}</div><div class="value" data-count="${Number(stats.totals.produits)}" data-decimals="3">${money(stats.totals.produits)}</div></div>
       <div class="card kpi hoverable"><div class="label">Charges ${year}</div><div class="value" data-count="${Number(stats.totals.charges)}" data-decimals="3">${money(stats.totals.charges)}</div></div>
@@ -786,7 +924,26 @@ function bindUpload(after) {
   zone.addEventListener('drop', (e) => send(e.dataTransfer.files));
 }
 
-async function generateQr(slot, onPaired) {
+async function generateQr(slot, onPaired, { force = false } = {}) {
+  // Version installée au cabinet : le téléphone passe par le relais de l'éditeur (scan de
+  // partout, même hors du cabinet). Le lien reste valable jusqu'à la déconnexion du téléphone :
+  // il n'est créé qu'à la demande (un QR = un téléphone).
+  if (isLocal()) {
+    if (!force) {
+      slot.innerHTML = '<button class="ghost" type="button">📱 Afficher le QR code de connexion</button>';
+      slot.querySelector('button').onclick = () => { slot.innerHTML = '<span class="muted small">Génération…</span>'; generateQr(slot, onPaired, { force: true }); };
+      return null;
+    }
+    try {
+      const { qr, url } = await api('/local/relay/devices', { method: 'POST', body: {} });
+      slot.innerHTML = qr;
+      slot.title = url;
+      return url;
+    } catch (err) {
+      slot.innerHTML = `<span class="small">${esc(err.message)}</span>`;
+      return null;
+    }
+  }
   try {
     const { qr, url, token } = await api('/pairing', { method: 'POST', body: { company_id: state.companyId } });
     slot.innerHTML = qr;
@@ -2388,6 +2545,7 @@ async function viewDeclaration() {
 // --- Téléphone -----------------------------------------------------------------
 
 async function viewPhone() {
+  if (isLocal()) return viewPhoneLocal();
   main().innerHTML = `
     <div class="page-head"><h1>Connecter mon téléphone</h1></div>
     <div class="grid-2">
@@ -2409,6 +2567,128 @@ async function viewPhone() {
   await generateQr(main().querySelector('#qr-slot'), () => {
     main().querySelector('#pair-status').innerHTML = '<span style="color:var(--ok)">✓ Téléphone connecté ! Vous pouvez scanner.</span>';
   });
+}
+
+// --- Version installée au cabinet : licence ----------------------------------------
+
+async function viewPhoneLocal() {
+  const admin = state.user.kind !== 'client';
+  main().innerHTML = `
+    <div class="page-head"><h1>Connecter mon téléphone</h1></div>
+    <div class="grid-2">
+      <div class="card">
+        <h2>1. Scannez ce QR code</h2>
+        <p class="muted">Ouvrez l'appareil photo du téléphone et visez le code. Le téléphone reste connecté : il envoie ses scans de partout (cabinet, domicile, chez le client), même avec la 4G.</p>
+        <div id="qr-slot" class="qr-box"><span class="muted small">Génération…</span></div>
+        <p class="small muted">Ce QR code connecte un téléphone à <b>vos</b> dossiers. Ne le partagez pas : générez-en un par téléphone.</p>
+        <button class="ghost small" id="qr-new">Générer un autre QR code (autre téléphone)</button>
+      </div>
+      <div class="card">
+        <h2>2. Installez l'application</h2>
+        <p><b>Android (Chrome)</b> : menu ⋮ → « Installer l'application » ou « Ajouter à l'écran d'accueil ».</p>
+        <p><b>iPhone (Safari)</b> : bouton Partager → « Sur l'écran d'accueil ».</p>
+        <h2 style="margin-top:16px">3. Comment ça marche</h2>
+        <p class="muted">Les scans passent par le serveur sécurisé de l'éditeur, puis arrivent ici dans <b>Documents</b> (en moins d'une minute quand cet ordinateur est allumé et connecté à internet). Ils sont effacés du serveur de l'éditeur dès leur arrivée au cabinet.</p>
+      </div>
+    </div>
+    ${admin ? '<div class="card" id="phones" style="margin-top:16px"><span class="muted small">Chargement…</span></div>' : ''}`;
+  const slot = main().querySelector('#qr-slot');
+  generateQr(slot);
+  main().querySelector('#qr-new').addEventListener('click', async () => {
+    slot.innerHTML = '<span class="muted small">Génération…</span>';
+    await generateQr(slot, null, { force: true });
+    if (admin) localPhonesCard(main().querySelector('#phones'));
+  });
+  if (admin) localPhonesCard(main().querySelector('#phones'));
+}
+
+// Bandeau en haut de chaque page : licence absente, expirée, suspendue ou bientôt expirée.
+function licenseBanner(page) {
+  if (!isLocal() || page === 'licence' || !main()) return;
+  const l = localLicense();
+  const link = state.user.kind !== 'client' ? ' <a href="#/licence">Saisir la clé de licence →</a>' : '';
+  let html = '';
+  if (!l.ok) html = `<div class="alert error license-banner">🔒 ${esc(l.message || 'Licence non valide.')} La comptabilité reste consultable et exportable, mais rien ne peut être modifié.${link}</div>`;
+  else if (l.days_left !== null && l.days_left <= 30) html = `<div class="alert warn license-banner">⏳ Licence valable encore ${l.days_left} jour${l.days_left > 1 ? 's' : ''} (jusqu'au ${fmtDate(l.expires)}). Pensez à la renouveler auprès de l'éditeur.</div>`;
+  if (html) main().insertAdjacentHTML('afterbegin', html);
+}
+
+async function refreshConfig() {
+  state.config = await api('/config').catch(() => state.config);
+  const keep = location.hash;
+  renderShell();
+  if (location.hash === keep) route();
+}
+
+async function viewLicence() {
+  if (!isLocal()) { main().innerHTML = '<div class="card"><p>La licence ne concerne que la version installée au cabinet.</p></div>'; return; }
+  const { license: l, cloud_url: cloudUrl, version } = await api('/local/license');
+  const STATUS = { valid: ['done', 'Valide'], expired: ['error', 'Expirée'], suspended: ['error', 'Suspendue'], invalid: ['error', 'Clé non reconnue'], missing: ['review', 'Aucune licence'] };
+  const [cls, label] = STATUS[l.status] || ['review', l.status];
+  main().innerHTML = `
+    <div class="page-head"><h1>Licence</h1><span class="muted">EasyCompta installé au cabinet · version ${esc(version)}</span></div>
+    <div class="grid-2">
+      <div class="card">
+        <h2>État de la licence <span class="badge ${cls}" style="margin-left:6px">${esc(label)}</span></h2>
+        ${l.id ? `<dl class="kv">
+          <dt>Cabinet</dt><dd>${esc(l.cabinet || '')}</dd>
+          <dt>Numéro</dt><dd class="mono">${esc(l.id)}</dd>
+          <dt>Valable jusqu'au</dt><dd>${fmtDate(l.expires)}${l.ok && l.days_left !== null ? ` <span class="muted small">(${l.days_left} jour${l.days_left > 1 ? 's' : ''})</span>` : ''}</dd>
+          <dt>Lecture IA</dt><dd>${l.ai ? '✓ comprise' : '✕ non comprise'}</dd>
+          <dt>Scan par téléphone</dt><dd>${l.relay ? '✓ compris' : '✕ non compris'}</dd>
+          <dt>Dernière vérification</dt><dd>${l.checked_at ? fmtDateTime(l.checked_at) : '<span class="muted">jamais (connexion internet ?)</span>'}</dd>
+        </dl>` : ''}
+        ${l.ok ? '' : `<div class="alert ${l.status === 'missing' ? 'info' : 'error'}" style="margin-top:12px">${esc(l.message || '')} Sans licence valide, la comptabilité reste consultable et exportable, mais rien ne peut être modifié et l'IA ne lit plus les documents.</div>`}
+        <p class="small muted" style="margin-top:12px">Le renouvellement est automatique : dès que l'éditeur prolonge la licence, la nouvelle clé arrive ici toute seule (ordinateur connecté à internet).</p>
+      </div>
+      <div class="card">
+        <h2>${l.id ? 'Remplacer la clé' : 'Saisir la clé de licence'}</h2>
+        <p class="muted small">Collez la clé envoyée par l'éditeur (elle commence par <span class="mono">EC1.</span>), ou tout le contenu du fichier licence .txt.</p>
+        <form id="lic-form">
+          <textarea id="lic-token" rows="5" style="width:100%;font-family:var(--mono, monospace);font-size:.8rem" placeholder="EC1.…" required></textarea>
+          <div class="row" style="margin-top:10px"><button class="primary">Enregistrer la licence</button>
+            <label class="btn ghost small" for="lic-file" style="margin:0">📄 Ouvrir le fichier licence</label><input id="lic-file" type="file" accept=".txt,text/plain" class="hidden"></div>
+          <p class="small" id="lic-msg"></p>
+        </form>
+        <p class="small muted" style="margin-top:14px">Serveur de l'éditeur : <span class="mono">${esc(cloudUrl)}</span> (IA, scan par téléphone et vérification de la licence).</p>
+      </div>
+    </div>`;
+  const msg = main().querySelector('#lic-msg');
+  main().querySelector('#lic-file').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (f) main().querySelector('#lic-token').value = await f.text();
+  });
+  main().querySelector('#lic-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button.primary');
+    btn.disabled = true;
+    msg.textContent = 'Vérification…';
+    try {
+      const { license } = await api('/local/license', { method: 'PUT', body: { token: main().querySelector('#lic-token').value } });
+      toast(license.ok ? 'Licence enregistrée ✓' : license.message, license.ok ? undefined : 'error');
+      await refreshConfig();
+    } catch (err) {
+      msg.innerHTML = `<span style="color:var(--danger)">${esc(err.message)}</span>`;
+      btn.disabled = false;
+    }
+  });
+}
+
+// Téléphones connectés au relais (version installée au cabinet).
+async function localPhonesCard(slot) {
+  try {
+    const { devices } = await api('/local/relay/devices');
+    slot.innerHTML = `<h2>Téléphones connectés</h2>${devices.length ? `<div class="table-wrap"><table><thead><tr><th>Téléphone</th><th>Connecté le</th><th>Dernier envoi</th><th></th></tr></thead><tbody>
+      ${devices.map((d) => `<tr><td>${esc(d.label)}</td><td class="small">${fmtDate(d.created_at)}</td><td class="small">${d.last_used_at ? fmtDateTime(d.last_used_at) : '—'}</td><td><button class="ghost small" data-unpair="${esc(d.id)}">Déconnecter</button></td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="muted small">Aucun téléphone connecté pour l\'instant.</p>'}`;
+    slot.querySelectorAll('[data-unpair]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Déconnecter ce téléphone ? Il ne pourra plus envoyer de documents.')) return;
+      await api(`/local/relay/devices/${b.dataset.unpair}`, { method: 'DELETE' }).catch((err) => toast(err.message, 'error'));
+      localPhonesCard(slot);
+    }));
+  } catch (err) {
+    slot.innerHTML = `<h2>Téléphones connectés</h2><p class="small muted">${esc(err.message)}</p>`;
+  }
 }
 
 // --- Aide ----------------------------------------------------------------------

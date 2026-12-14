@@ -1,0 +1,133 @@
+// Côté éditeur (serveur cloud) : licences de la version installée au cabinet.
+// Page /licences, protégée par la clé SUPPORT_KEY du serveur (comme /support).
+import { Router } from 'express';
+import crypto from 'node:crypto';
+import { query } from '../db.js';
+import { signLicense, verifyLicense, canSign, LicenseError } from '../license.js';
+
+export const vendorRouter = Router();
+
+const fails = new Map();
+const digest = (v) => crypto.createHash('sha256').update(String(v)).digest();
+
+function requireSupportKey(req, res, next) {
+  const key = process.env.SUPPORT_KEY || '';
+  if (key.length < 12) return res.status(404).json({ error: 'Gestion des licences non activée (variable SUPPORT_KEY absente sur le serveur).' });
+  const now = Date.now();
+  const f = fails.get(req.ip);
+  if (f && f.n >= 5 && now - f.at < 15 * 60 * 1000) return res.status(429).json({ error: 'Trop d\'essais : réessayez dans 15 minutes.' });
+  if (!crypto.timingSafeEqual(digest(req.get('x-support-key') || ''), digest(key))) {
+    fails.set(req.ip, { n: (f && now - f.at < 15 * 60 * 1000 ? f.n : 0) + 1, at: now });
+    return res.status(403).json({ error: 'Clé support incorrecte' });
+  }
+  fails.delete(req.ip);
+  next();
+}
+
+const isoDay = (d) => d.toISOString().slice(0, 10);
+function addMonths(day, months) {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  d.setUTCDate(d.getUTCDate() - 1); // 12 mois à partir du 15/01 : jusqu'au 14/01
+  return isoDay(d);
+}
+
+function sign(row) {
+  return signLicense({
+    id: row.id, cabinet: row.cabinet, email: row.email, issued: isoDay(new Date(row.issued)),
+    expires: typeof row.expires === 'string' ? row.expires : isoDay(new Date(row.expires)), ai: row.ai, relay: row.relay,
+  });
+}
+
+const LIST_SQL = `
+  SELECT l.id, l.cabinet, l.email, l.notes, to_char(l.issued, 'YYYY-MM-DD') AS issued, to_char(l.expires, 'YYYY-MM-DD') AS expires,
+         l.ai, l.relay, l.token, l.revoked_at, l.created_at, l.last_seen_at, l.instance_version,
+         jsonb_array_length(l.directory) AS dossiers,
+         (SELECT count(*)::int FROM relay_devices d WHERE d.license_id = l.id) AS telephones,
+         (SELECT count(*)::int FROM relay_inbox i WHERE i.license_id = l.id AND i.fetched_at IS NULL) AS en_attente,
+         (SELECT count(*)::int FROM license_ai_usage u WHERE u.license_id = l.id AND u.at >= date_trunc('month', now())) AS ia_appels_mois,
+         (SELECT COALESCE(sum(u.input_tokens), 0)::bigint FROM license_ai_usage u WHERE u.license_id = l.id AND u.at >= date_trunc('month', now())) AS ia_entree_mois,
+         (SELECT COALESCE(sum(u.output_tokens), 0)::bigint FROM license_ai_usage u WHERE u.license_id = l.id AND u.at >= date_trunc('month', now())) AS ia_sortie_mois
+    FROM licenses l`;
+
+vendorRouter.get('/vendor/licenses', requireSupportKey, async (req, res) => {
+  const { rows } = await query(`${LIST_SQL} ORDER BY l.created_at DESC`);
+  res.json({ can_sign: canSign(), licenses: rows });
+});
+
+vendorRouter.post('/vendor/licenses', requireSupportKey, async (req, res) => {
+  const cabinet = String(req.body?.cabinet || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const email = String(req.body?.email || '').trim().toLowerCase().slice(0, 200);
+  const months = Math.round(Number(req.body?.months) || 12);
+  if (!cabinet) return res.status(400).json({ error: 'Nom du cabinet obligatoire' });
+  if (months < 1 || months > 60) return res.status(400).json({ error: 'Durée : de 1 à 60 mois' });
+  const row = {
+    id: `LIC-${crypto.randomBytes(4).toString('hex').toUpperCase()}`, cabinet, email,
+    issued: isoDay(new Date()), ai: req.body?.ai !== false, relay: req.body?.relay !== false,
+  };
+  row.expires = addMonths(row.issued, months);
+  try {
+    row.token = sign(row);
+  } catch (e) {
+    if (e instanceof LicenseError) return res.status(503).json({ error: e.message });
+    throw e;
+  }
+  await query(
+    `INSERT INTO licenses (id, cabinet, email, notes, issued, expires, ai, relay, token) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [row.id, cabinet, email, String(req.body?.notes || '').slice(0, 1000), row.issued, row.expires, row.ai, row.relay, row.token]
+  );
+  const { rows } = await query(`${LIST_SQL} WHERE l.id = $1`, [row.id]);
+  res.json({ license: rows[0] });
+});
+
+// Renouvellement : prolongée de N mois à partir de la fin actuelle (ou d'aujourd'hui si
+// elle est déjà expirée). Nouveau jeton à envoyer au cabinet.
+vendorRouter.post('/vendor/licenses/:id/renew', requireSupportKey, async (req, res) => {
+  const months = Math.round(Number(req.body?.months) || 12);
+  if (months < 1 || months > 60) return res.status(400).json({ error: 'Durée : de 1 à 60 mois' });
+  const { rows: found } = await query(`SELECT *, to_char(expires, 'YYYY-MM-DD') AS exp FROM licenses WHERE id = $1`, [req.params.id]);
+  const lic = found[0];
+  if (!lic) return res.status(404).json({ error: 'Licence introuvable' });
+  const today = isoDay(new Date());
+  const from = lic.exp >= today ? isoDay(new Date(new Date(`${lic.exp}T00:00:00Z`).getTime() + 86400000)) : today;
+  const row = { ...lic, issued: today, expires: addMonths(from, months), ai: req.body?.ai ?? lic.ai, relay: req.body?.relay ?? lic.relay };
+  row.token = sign(row);
+  await query(`UPDATE licenses SET expires = $2, token = $3, ai = $4, relay = $5, revoked_at = NULL WHERE id = $1`, [lic.id, row.expires, row.token, row.ai, row.relay]);
+  const { rows } = await query(`${LIST_SQL} WHERE l.id = $1`, [lic.id]);
+  res.json({ license: rows[0] });
+});
+
+vendorRouter.post('/vendor/licenses/:id/revoke', requireSupportKey, async (req, res) => {
+  const { rowCount } = await query(`UPDATE licenses SET revoked_at = CASE WHEN $2 THEN now() ELSE NULL END WHERE id = $1`, [req.params.id, req.body?.revoked !== false]);
+  if (!rowCount) return res.status(404).json({ error: 'Licence introuvable' });
+  res.json({ ok: true });
+});
+
+vendorRouter.put('/vendor/licenses/:id', requireSupportKey, async (req, res) => {
+  const { rowCount } = await query(`UPDATE licenses SET notes = $2 WHERE id = $1`, [req.params.id, String(req.body?.notes || '').slice(0, 1000)]);
+  if (!rowCount) return res.status(404).json({ error: 'Licence introuvable' });
+  res.json({ ok: true });
+});
+
+/**
+ * Installation d'un cabinet qui appelle le serveur de l'éditeur (passerelle IA, relais) :
+ * jeton signé, connu ici, ni révoqué ni expiré, avec l'option demandée.
+ * @returns {Promise<{license:object}|{status:number, error:string}>}
+ */
+// allowExpired : clé expirée mais licence renouvelée depuis → la vérification renvoie la
+// nouvelle clé (renouvellement sans recopier la clé au cabinet).
+export async function cloudLicense(token, feature = null, { allowExpired = false } = {}) {
+  const v = verifyLicense(token);
+  if (!v.ok && !(allowExpired && v.status === 'expired')) return { status: v.status === 'expired' ? 402 : 401, error: v.message };
+  const { rows } = await query(`SELECT id, cabinet, ai, relay, revoked_at, token, to_char(expires, 'YYYY-MM-DD') AS expires FROM licenses WHERE id = $1`, [v.license.id]);
+  const lic = rows[0];
+  if (!lic) return { status: 401, error: 'Licence inconnue de l\'éditeur.' };
+  if (lic.revoked_at) return { status: 403, error: 'Licence suspendue par l\'éditeur : contactez-le.' };
+  if (lic.expires < isoDay(new Date())) return { status: 402, error: `Licence expirée le ${lic.expires} : renouvelez-la auprès de l'éditeur.` };
+  if (feature && !lic[feature]) {
+    return { status: 403, error: feature === 'ai' ? 'Lecture IA non comprise dans la licence.' : 'Relais mobile non compris dans la licence.' };
+  }
+  return { license: { ...lic, payload: v.license } };
+}
+
+export const bearer = (req) => (req.get('authorization') || '').replace(/^Bearer\s+/i, '').trim() || req.get('x-api-key') || '';
