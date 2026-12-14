@@ -15,6 +15,12 @@ import { authRouter } from './routes/auth.js';
 import { documentsRouter } from './routes/documents.js';
 import { entriesRouter } from './routes/entries.js';
 import { analyseRouter } from './routes/analyse.js';
+import { vendorRouter } from './routes/vendor.js';
+import { relayRouter } from './routes/relay.js';
+import { localRouter } from './routes/local.js';
+import { aiGateway } from './routes/ai-gateway.js';
+import { LOCAL, loadLicense, licenseGuard } from './local.js';
+import { startRelayClient } from './relay-client.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(here, '..', 'public');
@@ -22,6 +28,8 @@ const publicDir = path.join(here, '..', 'public');
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
+// Passerelle IA des installations au cabinet : corps relayé tel quel (avant le JSON).
+app.use('/ai-gateway', aiGateway);
 // Les exports Excel envoient le tableau affiché (grand livre complet) : limite plus large.
 const jsonSmall = express.json({ limit: '2mb' });
 const jsonLarge = express.json({ limit: '30mb' });
@@ -31,12 +39,18 @@ app.use(cookieParser());
 app.get('/api/health', async (req, res) => {
   try {
     await query('SELECT 1');
-    res.json({ ok: true, ai: aiConfigured(), provider: aiDescription() });
+    res.json({ ok: true, ai: aiConfigured(), provider: aiDescription(), mode: LOCAL ? 'local' : 'cloud' });
   } catch (err) {
     res.status(503).json({ ok: false, error: 'database' });
   }
 });
 
+// Version installée au cabinet : sans licence valide, lecture seule.
+app.use(licenseGuard);
+app.use('/api', localRouter);
+// Éditeur : licences et relais des téléphones (avant les routes qui exigent une session).
+app.use('/api', vendorRouter);
+app.use('/api', relayRouter);
 app.use('/api', authRouter);
 app.use('/api', membersRouter);
 app.use('/api', cabinetRouter);
@@ -57,6 +71,7 @@ app.use(
   })
 );
 app.get('/scan', (req, res) => res.sendFile(path.join(publicDir, 'scan.html')));
+app.get('/relais', (req, res) => res.sendFile(path.join(publicDir, 'relais.html')));
 app.get('/{*splat}', (req, res) => res.sendFile(path.join(publicDir, 'index.html')));
 
 // eslint-disable-next-line no-unused-vars
@@ -70,8 +85,10 @@ const port = Number(process.env.PORT || 3000);
 async function main() {
   await migrate();
   await ensureAllPlans();
-  app.listen(port, () => console.log(`EasyCompta en ligne sur le port ${port}`));
+  await loadLicense();
+  app.listen(port, () => console.log(`EasyCompta en ligne sur le port ${port}${LOCAL ? ' (version installée au cabinet)' : ''}`));
   if (process.env.WORKER_DISABLED !== '1') startWorker();
+  startRelayClient();
   checkAI();
   fixForeignWithholding().catch((err) => console.error('[fx] retenues :', err.message));
 }

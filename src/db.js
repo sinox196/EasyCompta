@@ -289,6 +289,68 @@ MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS agent_actions (
 MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS agent_actions_company_idx ON agent_actions(company_id, created_at DESC)`);
 // Relevé bancaire : compte du plan comptable (532…) choisi à l'envoi.
 MIGRATIONS.push(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS bank_account TEXT`);
+// --- Version installée au cabinet ---------------------------------------------------
+// Côté éditeur (serveur cloud) : licences vendues, consommation IA par licence, relais
+// des documents envoyés par téléphone. Côté installation locale : réglages (licence).
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS licenses (
+   id           TEXT PRIMARY KEY,
+   cabinet      TEXT NOT NULL,
+   email        TEXT NOT NULL DEFAULT '',
+   notes        TEXT NOT NULL DEFAULT '',
+   issued       DATE NOT NULL,
+   expires      DATE NOT NULL,
+   ai           BOOLEAN NOT NULL DEFAULT true,
+   relay        BOOLEAN NOT NULL DEFAULT true,
+   token        TEXT NOT NULL,
+   revoked_at   TIMESTAMPTZ,
+   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+   last_seen_at TIMESTAMPTZ,
+   instance_version TEXT,
+   directory    JSONB NOT NULL DEFAULT '[]'
+ )`);
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS license_ai_usage (
+   id            SERIAL PRIMARY KEY,
+   license_id    TEXT NOT NULL REFERENCES licenses(id) ON DELETE CASCADE,
+   at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+   model         TEXT NOT NULL DEFAULT '',
+   input_tokens  INTEGER NOT NULL DEFAULT 0,
+   output_tokens INTEGER NOT NULL DEFAULT 0
+ )`);
+MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS license_ai_usage_idx ON license_ai_usage(license_id, at)`);
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS relay_devices (
+   token_hash    TEXT PRIMARY KEY,
+   license_id    TEXT NOT NULL REFERENCES licenses(id) ON DELETE CASCADE,
+   label         TEXT NOT NULL DEFAULT '',
+   local_user_id INTEGER,
+   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+   last_used_at  TIMESTAMPTZ
+ )`);
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS relay_inbox (
+   id            SERIAL PRIMARY KEY,
+   license_id    TEXT NOT NULL REFERENCES licenses(id) ON DELETE CASCADE,
+   device_hash   TEXT NOT NULL DEFAULT '',
+   local_user_id INTEGER,
+   company_id    INTEGER NOT NULL,
+   type_hint     TEXT NOT NULL DEFAULT 'auto',
+   bank_account  TEXT,
+   original_name TEXT NOT NULL DEFAULT '',
+   page_count    INTEGER NOT NULL DEFAULT 1,
+   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+   fetched_at    TIMESTAMPTZ
+ )`);
+MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS relay_inbox_pending_idx ON relay_inbox(license_id) WHERE fetched_at IS NULL`);
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS relay_pages (
+   inbox_id INTEGER NOT NULL REFERENCES relay_inbox(id) ON DELETE CASCADE,
+   page_no  INTEGER NOT NULL,
+   mime     TEXT NOT NULL,
+   data     BYTEA NOT NULL,
+   PRIMARY KEY (inbox_id, page_no)
+ )`);
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS app_settings (
+   key        TEXT PRIMARY KEY,
+   value      TEXT NOT NULL,
+   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ )`);
 
 export async function migrate() {
   for (const sql of MIGRATIONS) {
