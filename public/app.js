@@ -2374,8 +2374,7 @@ function viewHelp() {
 
 // --- Ouverture d'exercice (à-nouveaux) ------------------------------------------------
 
-let openingImportNotes = null; // { companyId, year, html } : compte rendu du dernier import
-let yearImportNotes = null; // idem pour la balance de l'exercice
+let yearImportNotes = null; // { companyId, year, html } : compte rendu du dernier import de balance
 async function viewOuverture() {
   await loadPlan();
   const c = company();
@@ -2390,33 +2389,22 @@ async function viewOuverture() {
       : d.previous_entries
         ? `<div class="alert warn">Pas encore d'à-nouveaux pour ${state.year}. Voici ce qui sera repris (soldes au 31/12/${state.year - 1}).
             <div class="row" style="margin-top:8px"><button class="primary small" id="an-generate">Passer les à-nouveaux ${state.year}</button></div></div>`
-        : `<div class="alert warn"><b>Première année suivie dans EasyCompta ?</b> Importez la balance de clôture de ${state.year - 1} (fournie par l'ancien comptable ou l'ancien logiciel) : elle devient la balance d'ouverture ${state.year}.</div>`;
+        : `<div class="alert warn"><b>Première année suivie dans EasyCompta ?</b> Importez ci-dessous la balance de clôture de chaque exercice de l'ancien logiciel, le plus ancien d'abord : l'ouverture de l'exercice suivant se fait toute seule.</div>`;
   main().innerHTML = `
     <div class="page-head"><h1>Ouverture d'exercice</h1>
       <select id="an-year" style="width:auto">${years.map((y) => `<option ${y === state.year ? 'selected' : ''}>${y}</option>`).join('')}</select>
       <span class="spacer"></span>${d.lines.length && !d.preview ? '<button id="an-export">⬇ Exporter (Excel)</button>' : ''}</div>
     <p class="muted">Au 1er janvier, les soldes des comptes de bilan (banque, caisse, clients, fournisseurs, TVA, capital, immobilisations…) de l'année précédente sont repris : ce sont les <b>à-nouveaux</b> (journal AN). Les charges et produits repartent de zéro ; le résultat de l'année passe en capitaux propres.</p>
     ${status}
-    <div class="grid-2" style="margin-bottom:16px">
-      <div class="card">
-        <h2>Importer une balance d'ouverture (Excel)</h2>
-        <p class="small muted">Fichier .xlsx ou CSV avec les colonnes <b>Compte</b>, <b>Intitulé</b> (facultatif), <b>Débit</b> et <b>Crédit</b> (ou une seule colonne <b>Solde</b>). Tous les comptes du fichier sont repris dans <b>une seule écriture</b> d'ouverture (journal AN, 01/01/${state.year}), total débit = total crédit. Le modèle à remplir est au format écriture : N° pièce, Date, Journal, Libellé, N° compte, Libellé compte, Débit, Crédit.</p>
-        <div class="row"><label class="btn primary" style="margin:0;color:#fff">⬆ Choisir le fichier<input type="file" id="an-file" accept=".xlsx,.csv" class="hidden"></label>
-          <button class="ghost small" id="an-template">⬇ Modèle à remplir</button></div>
-        <div id="an-result">${openingImportNotes && openingImportNotes.companyId === c.id && openingImportNotes.year === state.year ? openingImportNotes.html : ''}</div>
-      </div>
-      <div class="card">
-        <h2>Saisir à la main</h2>
-        <p class="small muted">Pour quelques comptes seulement : une écriture du journal AN datée du 01/01/${state.year}, avec les suggestions du plan comptable.</p>
-        <button id="an-manual">＋ Saisir la balance d'ouverture</button>
-      </div>
-    </div>
     <div class="card" style="margin-bottom:16px">
       <h2>Balance de l'exercice ${state.year} (ancien logiciel)</h2>
-      <p class="small muted">Vous avez la balance de <b>clôture ${state.year}</b> de l'ancien logiciel mais pas le détail des écritures ? Importez-la ici (même format que la balance d'ouverture) : EasyCompta passe une écriture <b>OD du 31/12/${state.year}</b> égale à « balance du fichier − soldes déjà dans EasyCompta ». Les mouvements de l'année sont alors connus : <b>flux de trésorerie</b>, variations des capitaux propres, des immobilisations et des emprunts. Mettez d'abord en ouverture ${state.year} la balance de clôture ${state.year - 1}, et importez les exercices dans l'ordre (le plus ancien d'abord).</p>
+      <p class="small muted">Importez la balance de <b>clôture ${state.year}</b> (au 31/12/${state.year}) de l'ancien logiciel : fichier .xlsx ou CSV avec <b>Compte</b>, <b>Intitulé</b> (facultatif), <b>Débit</b> et <b>Crédit</b> (ou <b>Solde</b>), ou le modèle au format écriture. EasyCompta passe une écriture <b>OD du 31/12/${state.year}</b> égale à « balance du fichier − soldes déjà dans EasyCompta » : bilan et résultat ${state.year} identiques au fichier, et <b>flux de trésorerie</b>, variations des capitaux propres, des immobilisations et des emprunts calculés. L'ouverture ${state.year + 1} se fait toute seule.</p>
+      <p class="small muted"><b>Importez chaque exercice de l'ancien logiciel</b> (ex. 2023 et 2024, dans n'importe quel ordre) : le plus ancien part de zéro, ses flux de trésorerie ne sont donc pas significatifs ; ceux des exercices suivants sont exacts.</p>
       ${d.exercice ? `<div class="alert info"><b>Balance ${state.year} importée</b> : écriture BAL-${state.year} du 31/12/${state.year}, ${d.exercice.lines} comptes, ${money(d.exercice.total)} DT de mouvements. Un nouvel import la remplace.
         <div class="row" style="margin-top:8px"><a class="btn small ghost" href="#/journal">Voir dans le journal</a><button class="small danger" id="ex-delete">Supprimer</button></div></div>` : ''}
-      <div class="row"><label class="btn ${d.exercice ? '' : 'primary'}" style="margin:0;${d.exercice ? '' : 'color:#fff'}">⬆ Importer la balance ${state.year}<input type="file" id="ex-file" accept=".xlsx,.csv" class="hidden"></label></div>
+      <div class="row"><label class="btn ${d.exercice ? '' : 'primary'}" style="margin:0;${d.exercice ? '' : 'color:#fff'}">⬆ Importer la balance ${state.year}<input type="file" id="ex-file" accept=".xlsx,.csv" class="hidden"></label>
+        <button class="ghost small" id="ex-template">⬇ Modèle à remplir</button>
+        <button class="ghost small" id="an-manual">＋ Saisir la balance d'ouverture à la main</button></div>
       <div id="ex-result">${yearImportNotes && yearImportNotes.companyId === c.id && yearImportNotes.year === state.year ? yearImportNotes.html : ''}</div>
     </div>
     <div class="card">
@@ -2439,26 +2427,6 @@ async function viewOuverture() {
     await api(`/companies/${c.id}/openings/${state.year}/manual`, { method: 'DELETE' });
     toast('Balance d\'ouverture supprimée');
     viewOuverture();
-  });
-  main().querySelector('#an-file').addEventListener('change', async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (d.kind === 'manual' && !confirm('Remplacer la balance d\'ouverture déjà saisie ?')) return;
-    const form = new FormData();
-    form.append('file', file);
-    const box = main().querySelector('#an-result');
-    box.innerHTML = '<div class="alert info" style="margin-top:10px">Import en cours…</div>';
-    try {
-      const r = await api(`/companies/${c.id}/openings/${state.year}/import`, { method: 'POST', form });
-      toast(`Balance d'ouverture importée : ${r.lines} comptes, ${money(r.total)} DT`);
-      openingImportNotes = r.notes?.length ? {
-        companyId: c.id, year: state.year,
-        html: `<div class="alert info small" style="margin-top:10px"><b>À noter :</b><ul style="margin:6px 0 0 18px;padding:0">${r.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div>`,
-      } : null;
-      viewOuverture();
-    } catch (err) {
-      box.innerHTML = `<div class="alert error" style="margin-top:10px">${esc(err.message)}</div>`;
-    }
   });
   main().querySelector('#ex-delete')?.addEventListener('click', async () => {
     if (!confirm(`Supprimer l'écriture BAL-${state.year} (balance de l'exercice ${state.year} importée) ?`)) return;
@@ -2488,19 +2456,21 @@ async function viewOuverture() {
     }
   });
   const anColumns = [{ header: 'Compte', type: 'code' }, { header: 'Intitulé', width: 40 }, { header: 'Débit', type: 'money' }, { header: 'Crédit', type: 'money' }];
-  main().querySelector('#an-template').addEventListener('click', (ev) => {
+  main().querySelector('#ex-template').addEventListener('click', (ev) => {
     // Modèle au format écriture comptable : une seule pièce, une ligne par compte.
     const y = state.year;
-    const line = (account, label, debit, credit) => [1, `${y}-01-01`, 'AN', `BALANCE ${y - 1}`, account, label, debit, credit];
+    const line = (account, label, debit, credit) => [1, `${y}-12-31`, 'BAL', `BALANCE ${y}`, account, label, debit, credit];
     downloadExcel(c.id, {
-      filename: `modele-balance-ouverture-${y}`, title: `Balance d'ouverture ${y} (modèle)`,
-      subtitle: `Une seule écriture : même N° pièce et date 01/01/${y} sur chaque ligne · remplacez les exemples par vos soldes · total débit = total crédit`,
+      filename: `modele-balance-${y}`, title: `Balance de clôture ${y} (modèle)`,
+      subtitle: `Soldes au 31/12/${y}, classes 1 à 7 · remplacez les exemples par vos soldes · total débit = total crédit`,
       columns: [{ header: 'N° pièce comptable', type: 'int' }, { header: 'Date pièce comptable', type: 'date' }, 'Journal', { header: 'Libellé', width: 18 },
         { header: 'N° compte', type: 'code' }, { header: 'Libellé compte', width: 36 }, { header: 'Débit', type: 'money' }, { header: 'Crédit', type: 'money' }],
       rows: [
         line('10100000', 'Capital social', null, 10000),
         line('53210000', 'Banque', 12000, null),
         line('40110001', 'Fournisseur X', null, 2000),
+        line('60600000', 'Achats non stockés', 3000, null),
+        line('70600000', 'Prestations de services', null, 3000),
       ],
       totals: 'Total', filter: false,
     }, ev.currentTarget);
