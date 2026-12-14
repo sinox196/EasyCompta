@@ -49,3 +49,31 @@ test('import de balance : débit/crédit ou solde, totaux et lignes vides ignor�
   assert.equal(s.rows[0].credit, 50000);
   assert.equal(s.rows[1].debit, 50000);
 });
+
+test('import de balance au format écriture : tous les comptes, classes 6 et 7 comprises', async () => {
+  const { balanceRowsFromMatrix } = await import('../src/routes/openings.js');
+  const { prepareOpeningImport } = await import('../src/accounting/opening.js');
+  const d = new Date(Date.UTC(2026, 0, 1));
+  const r = balanceRowsFromMatrix([
+    ['N° pièce  comptable', 'Date pièce comptable', 'Journal', 'Libellé', 'N° compte', 'Libellé trésorerie', 'Débit', 'Crédit'],
+    [1, d, 'RAN', 'BALANCE 2025', '10100000', null, null, 1000],
+    [1, d, 'RAN', 'BALANCE 2025', '53210000', null, 900, null],
+    [1, d, 'RAN', 'BALANCE 2025', '60600000', null, 300, null],
+    [1, d, 'RAN', 'BALANCE 2025', '70500000', null, null, 200],
+  ]);
+  assert.deepEqual(r.years, [2026]);
+  const { lines, notes } = prepareOpeningImport(r.rows, { year: 2026, years: r.years });
+  assert.equal(lines.length, 4);
+  assert.ok(lines.some((l) => l.account === '60600000' && l.debit === 300000));
+  assert.ok(lines.every((l) => l.label === '')); // « BALANCE 2025 » n'est pas un intitulé de compte
+  assert.match(notes[0], /classes 6 et 7/);
+  assert.throws(() => prepareOpeningImport(r.rows, { year: 2025, years: r.years }), /daté de 2026/);
+  // Balance générale : soldes débiteur / créditeur préférés aux cumuls, intitulé du compte gardé.
+  const g = balanceRowsFromMatrix([
+    ['Compte', 'Libellé compte', 'Cumul débit', 'Cumul crédit', 'Solde débiteur', 'Solde créditeur'],
+    ['1010000000', 'Capital social', 0, 500, 0, 500],
+    ['5411000000', 'Caisse', 800, 300, 500, 0],
+  ]);
+  assert.equal(g.rows[1].debit, 500000);
+  assert.equal(prepareOpeningImport(g.rows, { year: 2025 }).lines[0].label, 'Capital social');
+});

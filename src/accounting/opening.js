@@ -105,7 +105,7 @@ async function writeOpening(companyId, year, lines, kind, label) {
   const plan = await loadPlan(companyId);
   const resolved = [];
   for (const l of lines) {
-    const acc = await accountFor(companyId, plan, l.account, '');
+    const acc = await accountFor(companyId, plan, l.account, '', { labelHint: l.label || '' });
     resolved.push({ ...l, account: acc.code, account_label: acc.label, third_party: acc.auxiliary ? acc.label : '' });
   }
   return withTransaction(async (client) => {
@@ -162,6 +162,36 @@ export async function syncOpenings(companyId) {
     `DELETE FROM entries WHERE company_id = $1 AND journal = 'AN' AND opening = 'auto' AND date_part('year', entry_date) <= $2`,
     [companyId, first]
   );
+}
+
+export class OpeningImportError extends Error {}
+
+const fmt = (m) => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(m / 1000);
+
+/**
+ * Balance importée → lignes de l'écriture d'ouverture de `year`, compte par compte, telles
+ * qu'elles sont dans le fichier (classes 6 et 7 comprises). Seuls contrôles :
+ *  - fichier au format écriture daté d'une autre année : refus expliqué ;
+ *  - libellé identique sur toutes les lignes (« BALANCE 2025 ») : c'est le libellé de
+ *    l'écriture, pas l'intitulé des comptes, il n'est pas repris comme nom de compte.
+ * @param {{account:string, label:string, debit:number, credit:number}[]} rows  soldes en millimes
+ * @param {{year:number, years?:number[]}} opts
+ */
+export function prepareOpeningImport(rows, { year, years = [] }) {
+  const notes = [];
+  if (years.length === 1 && years[0] !== year) {
+    throw new OpeningImportError(`Le fichier est daté de ${years[0]} : importez-le dans l'exercice ${years[0]} (choisissez l'année en haut de la page).`);
+  }
+  const labels = new Set(rows.map((r) => r.label.trim()).filter(Boolean));
+  const sameLabel = rows.length > 2 && labels.size === 1;
+  const lines = rows.map((r) => ({ account: r.account, label: sameLabel ? '' : r.label.trim(), debit: r.debit, credit: r.credit }));
+  const pl = lines.filter((l) => /^[67]/.test(l.account));
+  if (pl.length) {
+    const result = pl.reduce((t, l) => t + l.credit - l.debit, 0);
+    notes.push(`${pl.length} comptes de charges et produits (classes 6 et 7) repris dans l'écriture d'ouverture : ils comptent dans le résultat ${year} (${result >= 0 ? 'bénéfice' : 'perte'} de ${fmt(Math.abs(result))} DT venant du fichier).`);
+  }
+  if (!lines.length) throw new OpeningImportError('Aucun solde trouvé dans le fichier.');
+  return { lines, notes };
 }
 
 /**

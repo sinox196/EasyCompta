@@ -5,7 +5,7 @@ import { query } from '../db.js';
 import { requireAuth, loadCompany } from '../auth.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { loadPlan } from '../accounting/plan.js';
-import { generateOpening, openingStatus, previewOpening, saveManualOpening, deleteOpening } from '../accounting/opening.js';
+import { generateOpening, openingStatus, previewOpening, saveManualOpening, deleteOpening, prepareOpeningImport, OpeningImportError } from '../accounting/opening.js';
 
 // Ouverture d'exercice : à-nouveaux automatiques et balance d'ouverture importée.
 export const openingsRouter = Router();
@@ -61,17 +61,31 @@ openingsRouter.delete('/companies/:companyId/openings/:year/manual', async (req,
 });
 
 // --- Import d'une balance d'ouverture (Excel ou CSV) ---------------------------------
-// Colonnes reconnues : Compte (ou Code), Intitulé (facultatif), Débit et Crédit, ou un
-// seul Solde (positif = débiteur). Typiquement la balance de clôture de l'année d'avant.
+// Colonnes reconnues : Compte (ou N° compte), Intitulé / Libellé compte (facultatif), Débit et
+// Crédit (soldes, ou à défaut cumuls), ou un seul Solde (positif = débiteur). Le fichier devient
+// une seule écriture d'ouverture (journal AN) avec tous ses comptes. Format du modèle : une
+// écriture (N° pièce, Date, Journal, Libellé, N° compte, Libellé compte, Débit, Crédit).
 
 const plain = (t) => String(t ?? '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const COLS = {
   account: /^(compte|code|n.?\s*(de\s*)?compte|numero( de compte)?|account)$/,
+  accountLabel: /^(intitule|libelle|designation|nom)\s*(du\s*)?compte$/,
   label: /^(intitule|libelle|designation|nom)$/,
   debit: /^(debit|solde debiteur|debiteur|sd)$/,
   credit: /^(credit|solde crediteur|crediteur|sc)$/,
   solde: /^(solde|balance|montant)$/,
+  cumulDebit: /^(cumul|total|mouvements?)\s*(des\s*)?debits?$/,
+  cumulCredit: /^(cumul|total|mouvements?)\s*(des\s*)?credits?$/,
+  date: /^date/,
 };
+
+// Année d'une cellule de date (objet Date d'Excel, « 2026-01-01 » ou « 01/01/2026 »).
+function yearOfCell(v) {
+  if (v instanceof Date) return v.getUTCFullYear();
+  const s = String(v ?? '');
+  const m = /^(\d{4})-\d{2}-\d{2}/.exec(s) || /^\d{1,2}[/.-]\d{1,2}[/.-](\d{4})/.exec(s);
+  return m ? Number(m[1]) : null;
+}
 
 const num = (v) => {
   if (v === null || v === undefined || v === '') return 0;
@@ -85,6 +99,7 @@ const num = (v) => {
 export function balanceRowsFromMatrix(matrix) {
   let cols = null;
   const out = [];
+  const years = new Set();
   for (const cells of matrix) {
     const texts = cells.map((c) => (typeof c === 'number' ? c : String(c ?? '').trim()));
     if (!cols) {
@@ -92,8 +107,17 @@ export function balanceRowsFromMatrix(matrix) {
       texts.forEach((t, i) => {
         for (const [k, re] of Object.entries(COLS)) if (found[k] === undefined && re.test(plain(t))) found[k] = i;
       });
+      if (found.debit === undefined && found.credit === undefined && found.cumulDebit !== undefined && found.cumulCredit !== undefined) {
+        found.debit = found.cumulDebit;
+        found.credit = found.cumulCredit;
+      }
+      if (found.accountLabel !== undefined) found.label = found.accountLabel;
       if (found.account !== undefined && (found.solde !== undefined || found.debit !== undefined || found.credit !== undefined)) cols = found;
       continue;
+    }
+    if (cols.date !== undefined) {
+      const y = yearOfCell(cells[cols.date]);
+      if (y) years.add(y);
     }
     const account = String(texts[cols.account] ?? '').replace(/\s/g, '').replace(/\.0+$/, '');
     if (!/^\d{2,10}$/.test(account)) continue; // lignes de total, titres
@@ -109,11 +133,12 @@ export function balanceRowsFromMatrix(matrix) {
     if (!solde) continue;
     out.push({ account, label: cols.label !== undefined ? String(texts[cols.label] ?? '') : '', debit: solde > 0 ? solde : 0, credit: solde < 0 ? -solde : 0 });
   }
-  return { rows: out, found: Boolean(cols) };
+  return { rows: out, found: Boolean(cols), years: [...years] };
 }
 
 const cellValue = (v) => {
   if (v === null || v === undefined) return '';
+  if (v instanceof Date) return v;
   if (typeof v === 'object') return v.result ?? v.text ?? (v.richText ? v.richText.map((t) => t.text).join('') : '');
   return v;
 };
@@ -146,17 +171,22 @@ openingsRouter.post('/companies/:companyId/openings/:year/import', (req, res, ne
       }
       if (!parsed.found) return res.status(400).json({ error: 'Colonnes non trouvées : il faut « Compte » et « Débit » / « Crédit » (ou « Solde »).' });
       if (!parsed.rows.length) return res.status(400).json({ error: 'Aucun solde trouvé dans le fichier.' });
-      const d = parsed.rows.reduce((s, r) => s + r.debit, 0);
-      const c = parsed.rows.reduce((s, r) => s + r.credit, 0);
+      const year = yearParam(req.params.year);
+      let prepared;
+      try {
+        prepared = prepareOpeningImport(parsed.rows, { year, years: parsed.years });
+      } catch (e) {
+        if (e instanceof OpeningImportError) return res.status(400).json({ error: e.message });
+        throw e;
+      }
+      const { lines, notes } = prepared;
+      const d = lines.reduce((s, r) => s + r.debit, 0);
+      const c = lines.reduce((s, r) => s + r.credit, 0);
       if (d !== c) {
         return res.status(400).json({ error: `Balance déséquilibrée : total débit ${fromMillimes(d)} ≠ total crédit ${fromMillimes(c)} (écart ${fromMillimes(d - c)}). Corrigez le fichier.` });
       }
-      // Les comptes de résultat (6, 7) n'ont pas de solde d'ouverture.
-      const bad = parsed.rows.filter((r) => /^[67]/.test(r.account));
-      if (bad.length) return res.status(400).json({ error: `Le fichier contient des comptes de charges ou de produits (${bad.slice(0, 3).map((r) => r.account).join(', ')}…) : une balance d'ouverture ne reprend que les comptes de bilan (classes 1 à 5). Affectez d'abord le résultat.` });
-      const year = yearParam(req.params.year);
-      await saveManualOpening(req.company.id, year, parsed.rows);
-      res.json({ lines: parsed.rows.length, total: fromMillimes(d) });
+      await saveManualOpening(req.company.id, year, lines);
+      res.json({ lines: lines.length, total: fromMillimes(d), notes });
     } catch (e) {
       next(e);
     }
