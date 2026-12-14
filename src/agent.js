@@ -10,7 +10,7 @@
 import { query } from './db.js';
 import { toMillimes, fromMillimes } from './accounting/money.js';
 import { loadPlan } from './accounting/plan.js';
-import { resolveAccount } from './accounting/plan-resolve.js';
+import { resolveAccount, isBankAccountCode } from './accounting/plan-resolve.js';
 import { aiConfigured, suggestBankAccounts } from './ai/extract.js';
 
 export const AGENT_LEVELS = {
@@ -52,7 +52,7 @@ function similarity(a, b) {
   return n / Math.max(A.size, B.size);
 }
 const fmtDate = (d) => (d ? d.split('-').reverse().join('/') : '');
-const isBankLine = (l) => l.account.startsWith('532');
+const isBankLine = (l) => isBankAccountCode(l.account);
 
 // Compte de tiers « générique » (racine 401/411 sans auxiliaire, ou attente 461) :
 // le paiement n'est rattaché à aucun fournisseur ou client précis.
@@ -177,7 +177,7 @@ export async function runAgent(companyId, company, built, { ai = false, forceRea
     if (ai && settings.ai && forAI.length && aiConfigured()) {
       try {
         const accounts = [...plan.values()]
-          .filter((a) => a.nature !== 'R' && !a.auxiliary && /^[1-7]/.test(a.code) && !a.code.startsWith('532'))
+          .filter((a) => a.nature !== 'R' && !a.auxiliary && /^[1-7]/.test(a.code) && !isBankAccountCode(a.code))
           .map((a) => ({ code: a.code, label: a.label }));
         const items = forAI.map((e, i) => {
           const p = bankParts(e);
@@ -188,7 +188,7 @@ export async function runAgent(companyId, company, built, { ai = false, forceRea
           const e = forAI[a.i];
           const code = plan.get(String(a.account)) ? String(a.account) : resolveAccount(plan, String(a.account || ''));
           const acc = code && plan.get(code);
-          if (!e || !acc || acc.nature === 'R' || code.startsWith('461') || code.startsWith('532')) continue;
+          if (!e || !acc || acc.nature === 'R' || code.startsWith('461') || isBankAccountCode(code)) continue;
           e.suggestions.push({ account: acc.code, account_label: acc.label, third_party: '', source: 'ia', reason: String(a.reason || 'Proposé par l\'IA').slice(0, 120) });
         }
       } catch (err) {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { resolveAccount, findAuxiliary, nextAuxiliaryCode } from '../src/accounting/plan-resolve.js';
+import { resolveAccount, findAuxiliary, nextAuxiliaryCode, bankAccountsOf, guessBankAccount } from '../src/accounting/plan-resolve.js';
 
 const defaults = JSON.parse(fs.readFileSync(new URL('../src/accounting/plan-tunisien.json', import.meta.url)));
 const plan = new Map(defaults.map((a) => [a.code, a]));
@@ -30,4 +30,19 @@ test('comptes auxiliaires de tiers', () => {
   assert.equal(findAuxiliary(p, '401', 'steg')?.code, '40110002');
   assert.equal(nextAuxiliaryCode(p, '401'), '40110003');
   assert.equal(nextAuxiliaryCode(p, '411'), '41110001');
+});
+
+test('relevé bancaire : comptes bancaires du plan et compte déduit sans risque', () => {
+  const p = new Map(plan);
+  // Plan de base : un seul compte en dinars (53210000), un seul en devises (53240000).
+  assert.ok(bankAccountsOf(p).every((a) => /^53[2-9]/.test(a.code) && a.nature !== 'R'));
+  assert.ok(!bankAccountsOf(p).some((a) => a.code.startsWith('531')));
+  assert.deepEqual(guessBankAccount(p, { bank_name: 'BIAT' }), { code: '53210000', how: 'seul' });
+  assert.equal(guessBankAccount(p, { bank_name: 'BIAT' }, true).code, '53240000');
+  // Deux banques : choisie par le nom ou la fin du RIB, sinon aucune (choix demandé).
+  p.set('53210001', { code: '53210001', label: 'BIAT Sfax', nature: 'C' });
+  p.set('53210002', { code: '53210002', label: 'Amen Bank 0123456789', nature: 'C' });
+  assert.deepEqual(guessBankAccount(p, { bank_name: 'Banque Internationale Arabe BIAT' }), { code: '53210001', how: 'nom' });
+  assert.equal(guessBankAccount(p, { bank_name: 'AB', account_number: '07 000 0123456789' })?.code, '53210002');
+  assert.equal(guessBankAccount(p, { bank_name: 'Banque de Tunisie' }), null);
 });

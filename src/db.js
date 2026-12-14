@@ -287,6 +287,8 @@ MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS agent_actions (
    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
  )`);
 MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS agent_actions_company_idx ON agent_actions(company_id, created_at DESC)`);
+// Relevé bancaire : compte du plan comptable (532…) choisi à l'envoi.
+MIGRATIONS.push(`ALTER TABLE documents ADD COLUMN IF NOT EXISTS bank_account TEXT`);
 
 export async function migrate() {
   for (const sql of MIGRATIONS) {
