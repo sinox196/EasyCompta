@@ -627,6 +627,52 @@ async function softRefresh(view, seq) {
   refreshCompanyCounts().catch(() => {});
 }
 
+// Comptes bancaires du plan comptable (532… à 539…) : relevés passés sur le compte choisi.
+const isBankCode = (code) => /^53[2-9]/.test(code || '');
+function bankAccountOptions(selected = '') {
+  const banks = (state.accountList || []).filter((a) => a.nature !== 'R' && isBankCode(a.code));
+  return `<option value="">— Compte bancaire du relevé —</option>${banks.map((a) => `<option value="${esc(a.code)}" ${a.code === selected ? 'selected' : ''}>${esc(a.code)} · ${esc(a.label)}</option>`).join('')}
+    <option value="__new">＋ Nouveau compte bancaire…</option>`;
+}
+// Crée un compte bancaire (5321 + numéro suivant) et renvoie son code, ou null.
+async function createBankAccount() {
+  const name = prompt('Nom du nouveau compte bancaire (ex. BIAT agence Sfax, Amen Bank compte 2) :');
+  if (!name || !name.trim()) return null;
+  const list = state.accountList || [];
+  const base = list.find((a) => a.code.startsWith('5321') && /0+$/.test(a.code.slice(4)))?.code || '53210000';
+  const same = list.filter((a) => a.code.length === base.length && a.code.startsWith('5321')).map((a) => Number(a.code));
+  const code = String(Math.max(Number(base), ...same) + 1);
+  await api(`/companies/${state.companyId}/accounts`, { method: 'POST', body: { code, label: name.trim() } });
+  await loadPlan(true);
+  toast(`Compte ${code} « ${name.trim()} » ajouté au plan comptable`);
+  return code;
+}
+// Sélecteur de compte bancaire : « Nouveau compte… » crée le compte puis le sélectionne.
+function bindBankSelect(select, selected = '') {
+  let last = selected;
+  select.innerHTML = bankAccountOptions(selected);
+  select.addEventListener('change', async () => {
+    if (select.value !== '__new') { last = select.value; return; }
+    const code = await createBankAccount().catch((err) => { toast(err.message, 'error'); return null; });
+    last = code || last;
+    select.innerHTML = bankAccountOptions(last);
+    select.dispatchEvent(new Event('change'));
+  });
+}
+
+// Page d'un relevé : compte bancaire sur lequel passent ses mouvements (modifiable).
+function bankAccountCard(doc, entries) {
+  const used = entries.flatMap((e) => e.lines || []).find((l) => isBankCode(l.account))?.account || '';
+  const current = doc.bank_account || used;
+  const missing = !doc.bank_account && (doc.warnings || []).some((w) => /plusieurs comptes bancaires/.test(w));
+  return `<div class="card" style="margin-bottom:14px" id="bank-account-card">
+    <h2>Compte bancaire</h2>
+    <p class="small muted">Tous les mouvements de ce relevé passent sur ce compte du plan comptable.${doc.bank_account ? '' : missing ? ' <b>Aucun compte choisi</b> : le dossier en a plusieurs.' : current ? ' Compte déduit du relevé : vérifiez-le.' : ''}</p>
+    <div class="row"><select id="doc-bank-account" style="width:auto;max-width:360px"></select>
+      <button class="primary small" id="doc-bank-apply">Appliquer</button></div>
+  </div>`;
+}
+
 function uploadCard() {
   return `
   <div class="card">
@@ -645,6 +691,7 @@ function uploadCard() {
           <option value="facture_vente">Factures de vente</option>
           <option value="releve_bancaire">Relevés bancaires</option>
         </select>
+        <select id="bank-account" class="hidden" style="width:auto;max-width:340px" aria-label="Compte bancaire du relevé"></select>
         <label class="btn primary" style="margin:0;color:#fff">Choisir des fichiers<input type="file" id="file-input" multiple accept="image/*,application/pdf,.xlsx,.csv" class="hidden"></label>
       </div>
       <div id="upload-status" class="small muted" style="margin-top:8px">${esc(uploadReport?.status || '')}</div>
@@ -672,6 +719,13 @@ function bindUpload(after) {
     if (!files.length) return;
     const mode = main().querySelector('#upload-mode').value;
     const typeHint = main().querySelector('#type-hint').value;
+    const bankAccount = typeHint === 'releve_bancaire' && !isClient() ? main().querySelector('#bank-account').value : '';
+    if (typeHint === 'releve_bancaire' && !isClient() && !bankAccount) {
+      toast('Choisissez d\'abord le compte bancaire du relevé (plan comptable).', 'error');
+      main().querySelector('#bank-account').focus();
+      input.value = '';
+      return;
+    }
     // En mode « un seul document », tout part dans un seul envoi.
     const batches = mode === 'single' ? [files] : Array.from({ length: Math.ceil(files.length / BATCH) }, (_, i) => files.slice(i * BATCH, (i + 1) * BATCH));
     list.innerHTML = files.map((f, i) => `<li data-f="${i}"><span class="t">${esc(f.name)}</span><span class="badge pending">En attente</span></li>`).join('');
@@ -684,6 +738,7 @@ function bindUpload(after) {
       const form = new FormData();
       for (const f of batch) form.append('files', await compressImage(f));
       form.append('type_hint', typeHint);
+      if (bankAccount) form.append('bank_account', bankAccount);
       form.append('mode', mode);
       batch.forEach((_, j) => mark(first + j, 'processing', 'Envoi…'));
       try {
@@ -713,6 +768,19 @@ function bindUpload(after) {
     setTimeout(() => { if (seq === routeSeq) after(); }, 1200);
   };
   input.addEventListener('change', () => send(input.files));
+  // Relevés bancaires : choix du compte du plan comptable avant l'envoi.
+  const typeSel = main().querySelector('#type-hint');
+  const bankSel = main().querySelector('#bank-account');
+  const showBank = async () => {
+    const on = typeSel.value === 'releve_bancaire' && !isClient();
+    if (on && !bankSel.options.length) {
+      await loadPlan();
+      const banks = (state.accountList || []).filter((a) => a.nature !== 'R' && isBankCode(a.code));
+      bindBankSelect(bankSel, banks.length === 1 ? banks[0].code : '');
+    }
+    bankSel.classList.toggle('hidden', !on);
+  };
+  typeSel.addEventListener('change', showBank);
   ['dragenter', 'dragover'].forEach((ev) => zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.add('over'); }));
   ['dragleave', 'drop'].forEach((ev) => zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.remove('over'); }));
   zone.addEventListener('drop', (e) => send(e.dataTransfer.files));
@@ -877,6 +945,7 @@ async function viewDocument(id) {
         ${doc.error ? `<div class="alert ${doc.status === 'pending' ? 'info' : 'error'}">${doc.status === 'pending' ? '⏳ Nouvel essai automatique dans quelques minutes : ' : ''}${esc(doc.error)}</div>` : ''}
         ${notes.map((n) => `<div class="alert info">${esc(n)}</div>`).join('')}
         ${warnings.length ? `<div class="alert warn"><b>Points à vérifier</b><ul>${warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
+        ${isBankDoc && ['done', 'review'].includes(doc.status) ? bankAccountCard(doc, entries) : ''}
         ${fxCard(doc)}
         ${doc.extracted ? `<div class="card" style="margin-bottom:14px">
           <h2>Ce que l'IA a lu</h2>
@@ -939,6 +1008,22 @@ async function viewDocument(id) {
       viewDocument(id);
     } catch (err) { toast(err.message, 'error'); }
   });
+  const docBankSel = main().querySelector('#doc-bank-account');
+  if (docBankSel) {
+    const used = entries.flatMap((e) => e.lines || []).find((l) => isBankCode(l.account))?.account || '';
+    bindBankSelect(docBankSel, doc.bank_account || used);
+    main().querySelector('#doc-bank-apply').addEventListener('click', async () => {
+      const account = docBankSel.value;
+      if (!account || account === '__new') return toast('Choisissez le compte bancaire.', 'error');
+      if (entries.some(isHumanValidated) && !confirm('Des écritures de ce relevé ont été validées à la main : elles seront refaites sur ce compte. Continuer ?')) return;
+      try {
+        await api(`/documents/${doc.id}/bank-account`, { method: 'POST', body: { account } });
+        toast(`Relevé passé sur le compte ${account}`);
+        refreshCompanyCounts();
+        viewDocument(id);
+      } catch (err) { toast(err.message, 'error'); }
+    });
+  }
   main().querySelector('#reprocess').addEventListener('click', async () => {
     await api(`/documents/${doc.id}/reprocess`, { method: 'POST', body: { type_hint: main().querySelector('#reprocess-type').value } });
     toast('Document renvoyé à l\'IA');
@@ -981,8 +1066,8 @@ function bankSig(label) {
 }
 
 function bankRow(e) {
-  const bl = e.lines.find((l) => l.account.startsWith('532')) || {};
-  const cp = e.lines.find((l) => !l.account.startsWith('532')) || {};
+  const bl = e.lines.find((l) => /^53[2-9]/.test(l.account)) || {};
+  const cp = e.lines.find((l) => !/^53[2-9]/.test(l.account)) || {};
   const human = isHumanValidated(e);
   const todo = cp.account?.startsWith('461');
   return { e, bl, cp, human, todo, out: Number(bl.credit) || 0, in: Number(bl.debit) || 0, multi: e.lines.length !== 2, sig: bankSig(e.label), partner: (e.partner || '').toLowerCase() };

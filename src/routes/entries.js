@@ -8,7 +8,7 @@ import { partnerKey, localCurrencySql } from '../accounting/entries.js';
 import { computeDeclaration } from '../accounting/declaration.js';
 import { afterChange } from '../worker.js';
 import { loadPlan } from '../accounting/plan.js';
-import { isAuxiliary } from '../accounting/plan-resolve.js';
+import { isAuxiliary, isBankAccountCode } from '../accounting/plan-resolve.js';
 import { openingFilter } from '../accounting/opening.js';
 import { ACCOUNTS, JOURNALS, DOC_TYPES, EXPENSE_CATEGORIES, BANK_CATEGORIES, accountLabel } from '../accounting/plan-comptable.js';
 
@@ -132,7 +132,7 @@ async function writeLines(client, entryId, lines) {
 function mainLine(scope, lines) {
   if (scope === 'achat') return lines.find((l) => l.debit > 0 && /^[26]/.test(l.account)) || lines.find((l) => l.credit > 0 && /^[26]/.test(l.account));
   if (scope === 'vente') return lines.find((l) => l.credit > 0 && l.account.startsWith('7')) || lines.find((l) => l.debit > 0 && l.account.startsWith('7'));
-  if (scope === 'banque') return lines.find((l) => !l.account.startsWith('532'));
+  if (scope === 'banque') return lines.find((l) => !isBankAccountCode(l.account));
   return null;
 }
 
@@ -238,7 +238,7 @@ entriesRouter.get('/companies/:companyId/stats', loadCompany, async (req, res) =
     `SELECT
         COALESCE(sum(CASE WHEN l.account LIKE '6%' THEN l.debit - l.credit END), 0) AS charges,
         COALESCE(sum(CASE WHEN l.account LIKE '7%' THEN l.credit - l.debit END), 0) AS produits,
-        COALESCE(sum(CASE WHEN l.account = '532' OR l.account LIKE '532%' THEN l.debit - l.credit END), 0) AS banque,
+        COALESCE(sum(CASE WHEN l.account ~ '^53[2-9]' THEN l.debit - l.credit END), 0) AS banque,
         count(DISTINCT e.id)::int AS entries
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
       WHERE e.company_id = $1 AND e.journal <> 'AN' AND date_part('year', e.entry_date) = $2`,

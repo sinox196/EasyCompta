@@ -3,6 +3,7 @@ import { query, withTransaction } from '../db.js';
 import { requireAuth, loadCompany, requireCabinet, accessSql } from '../auth.js';
 import { partnerKey, bankLabelKey } from '../accounting/entries.js';
 import { loadPlan } from '../accounting/plan.js';
+import { isBankAccountCode } from '../accounting/plan-resolve.js';
 import { afterChange } from '../worker.js';
 import { syncAccounts } from './entries.js';
 import { AGENT_LEVELS } from '../agent.js';
@@ -16,7 +17,7 @@ agentRouter.get('/agent/levels', requireAuth, (req, res) => res.json({ levels: A
 // Ligne principale d'une écriture, celle dont on choisit le compte : contrepartie de la
 // banque, charge d'une facture d'achat, produit d'une facture de vente.
 export function mainLine(e, lines) {
-  if (e.journal === 'BQ') return lines.length === 2 ? lines.find((l) => !l.account.startsWith('532')) : null;
+  if (e.journal === 'BQ') return lines.length === 2 ? lines.find((l) => !isBankAccountCode(l.account)) : null;
   if (e.partner_scope === 'achat') return lines.find((l) => /^[26]/.test(l.account));
   if (e.partner_scope === 'vente') return lines.find((l) => l.account.startsWith('7'));
   return null;
@@ -46,7 +47,7 @@ agentRouter.get('/companies/:companyId/queue', requireAuth, loadCompany, require
   const items = entries.map((e) => {
     const ls = byEntry.get(e.id) || [];
     const main = mainLine(e, ls);
-    const bank = e.journal === 'BQ' ? ls.find((l) => l.account.startsWith('532')) : null;
+    const bank = e.journal === 'BQ' ? ls.find((l) => isBankAccountCode(l.account)) : null;
     return {
       id: e.id, document_id: e.document_id, doc_type: e.doc_type, original_name: e.original_name, journal: e.journal,
       date: e.date, label: e.label, partner: e.partner,

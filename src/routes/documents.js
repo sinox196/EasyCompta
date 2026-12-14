@@ -11,6 +11,7 @@ import { syncAccounts } from './entries.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { ensurePlan } from '../accounting/plan.js';
 import { aiConfigured } from '../ai/extract.js';
+import { bankAccountsOf } from '../accounting/plan-resolve.js';
 
 export const documentsRouter = Router();
 documentsRouter.use(requireAuth);
@@ -101,6 +102,19 @@ documentsRouter.post('/companies/:companyId/documents', loadCompany, (req, res, 
         ? req.body.type_hint
         : 'auto';
       const source = req.body.source === 'mobile' ? 'mobile' : 'web';
+      // Relevés bancaires : compte du plan (532…) sur lequel passent les mouvements.
+      let bankAccount = null;
+      if (typeHint === 'releve_bancaire') {
+        await ensurePlan(req.company.id);
+        const banks = bankAccountsOf(await loadPlan(req.company.id));
+        bankAccount = String(req.body.bank_account || '').trim() || null;
+        if (bankAccount && !banks.some((a) => a.code === bankAccount)) {
+          return res.status(400).json({ error: `Le compte ${bankAccount} n'est pas un compte bancaire du plan comptable de ce dossier.` });
+        }
+        if (!bankAccount && banks.length > 1 && req.role !== 'client') {
+          return res.status(400).json({ error: 'Choisissez le compte bancaire du relevé (plan comptable) avant l\'envoi.' });
+        }
+      }
       // "single" : toutes les photos sont les pages d'un même document (scan mobile).
       // "separate" : chaque fichier est un document différent (glisser-déposer web).
       const groups = req.body.mode === 'single' ? [files] : files.map((f) => [f]);
@@ -131,9 +145,9 @@ documentsRouter.post('/companies/:companyId/documents', loadCompany, (req, res, 
           }
           seen.add(hash);
           const { rows } = await client.query(
-            `INSERT INTO documents (company_id, user_id, source, type_hint, original_name, page_count, file_hash)
-             VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-            [req.company.id, req.user.id, source, typeHint, name.slice(0, 200), group.length, hash]
+            `INSERT INTO documents (company_id, user_id, source, type_hint, original_name, page_count, file_hash, bank_account)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+            [req.company.id, req.user.id, source, typeHint, name.slice(0, 200), group.length, hash, bankAccount]
           );
           let pageNo = 1;
           for (const f of group) {
@@ -264,6 +278,20 @@ documentsRouter.post('/documents/:id/reprocess', loadDocument, async (req, res) 
     hint,
   ]);
   kickWorker();
+  res.json({ ok: true });
+});
+
+// Compte bancaire d'un relevé, choisi ou corrigé : les écritures sont refaites sur ce
+// compte (sans relancer l'IA).
+documentsRouter.post('/documents/:id/bank-account', loadDocument, async (req, res) => {
+  const code = String(req.body?.account || '').trim();
+  const banks = bankAccountsOf(await loadPlan(req.doc.company_id));
+  if (!banks.some((a) => a.code === code)) return res.status(400).json({ error: 'Choisissez un compte bancaire du plan comptable (532…).' });
+  await query('UPDATE documents SET bank_account = $2 WHERE id = $1', [req.doc.id, code]);
+  const extracted = req.doc.extracted;
+  if (extracted?.doc_type === 'releve_bancaire' && ['done', 'review'].includes(req.doc.status)) {
+    await rebuildDocument({ ...req.doc, bank_account: code }, extracted, { review: false });
+  }
   res.json({ ok: true });
 });
 

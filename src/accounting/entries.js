@@ -297,7 +297,13 @@ function buildBank(data, rules, flag) {
   const currency = String(bank.currency || '').trim().toUpperCase();
   const foreign = isForeignCurrency(currency);
   const fx = bank.fx || {};
-  const bankAccount = foreign ? '5324' : '5321';
+  // Compte du plan choisi à l'envoi (ou déduit du dossier) ; sinon la racine par défaut.
+  const bankAccount = bank.account_code || (foreign ? '5324' : '5321');
+  if (bank.account_missing) {
+    flag('Ce dossier a plusieurs comptes bancaires : choisissez le compte de ce relevé (carte « Compte bancaire »).');
+  } else if (bank.account_guess) {
+    flag(`Compte bancaire ${bank.account_code} choisi d'après le relevé (${bank.account_guess}) : vérifiez-le.`, false);
+  }
   const missingRate = [];
   const rateFor = (date) => {
     if (!foreign) return 1;

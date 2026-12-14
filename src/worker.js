@@ -4,7 +4,8 @@ import { buildEntries, isForeignCurrency, localCurrencySql } from './accounting/
 import { attachFx } from './accounting/fx.js';
 import { fromMillimes } from './accounting/money.js';
 import { runLettrage, syncImmobilisations, findDuplicate } from './accounting/automation.js';
-import { ensurePlan, mapEntriesToPlan } from './accounting/plan.js';
+import { ensurePlan, mapEntriesToPlan, loadPlan } from './accounting/plan.js';
+import { guessBankAccount } from './accounting/plan-resolve.js';
 import { syncOpenings } from './accounting/opening.js';
 import { runAgent } from './agent.js';
 
@@ -95,10 +96,10 @@ async function createSplitDocument(parent, part, index, total, pageCount) {
   const pageNos = wanted.length ? [...new Set(wanted)].sort((a, b) => a - b) : Array.from({ length: pageCount }, (_, i) => i + 1);
   return withTransaction(async (client) => {
     const { rows } = await client.query(
-      `INSERT INTO documents (company_id, user_id, source, type_hint, original_name, page_count, status, parent_id, allow_duplicate, started_at)
-       VALUES ($1, $2, $3, $4, $5, $6, 'processing', $7, $8, now()) RETURNING *`,
+      `INSERT INTO documents (company_id, user_id, source, type_hint, original_name, page_count, status, parent_id, allow_duplicate, started_at, bank_account)
+       VALUES ($1, $2, $3, $4, $5, $6, 'processing', $7, $8, now(), $9) RETURNING *`,
       [parent.company_id, parent.user_id, parent.source, parent.type_hint,
-        `${parent.original_name} — document ${index + 1}/${total}`.slice(0, 200), pageNos.length, parent.id, parent.allow_duplicate]
+        `${parent.original_name} — document ${index + 1}/${total}`.slice(0, 200), pageNos.length, parent.id, parent.allow_duplicate, parent.bank_account || null]
     );
     await client.query(
       `INSERT INTO document_pages (document_id, page_no, mime, data)
@@ -110,8 +111,30 @@ async function createSplitDocument(parent, part, index, total, pageCount) {
   });
 }
 
+// Relevé bancaire : compte du plan sur lequel passent les mouvements. Celui choisi à
+// l'envoi ; sinon le seul compte bancaire du dossier (ou celui qui porte le nom de la
+// banque) ; sinon le relevé passe « à vérifier » en attendant le choix.
+export async function applyBankAccount(doc, extracted) {
+  const bank = extracted?.doc_type === 'releve_bancaire' ? extracted.bank : null;
+  if (!bank) return;
+  delete bank.account_code; delete bank.account_guess; delete bank.account_missing;
+  const plan = await loadPlan(doc.company_id);
+  if (doc.bank_account && plan.has(doc.bank_account)) {
+    bank.account_code = doc.bank_account;
+    return;
+  }
+  const guess = guessBankAccount(plan, bank, isForeignCurrency(bank.currency));
+  if (guess) {
+    bank.account_code = guess.code;
+    if (guess.how === 'nom') bank.account_guess = `banque ${bank.bank_name || bank.account_number || ''}`.trim();
+  } else {
+    bank.account_missing = true;
+  }
+}
+
 async function saveExtraction(doc, company, extracted, rules, splitNote) {
   await attachFx(extracted, isForeignCurrency);
+  await applyBankAccount(doc, extracted);
   const built = buildEntries(extracted, company, rules);
   const { entries, summary } = built;
   const warnings = splitNote ? [splitNote, ...built.warnings] : built.warnings;
@@ -157,6 +180,7 @@ export async function rebuildDocument(doc, extracted, { review = true, after = t
   const { rows } = await query('SELECT * FROM companies WHERE id = $1', [doc.company_id]);
   await ensurePlan(doc.company_id);
   await attachFx(extracted, isForeignCurrency);
+  await applyBankAccount(doc, extracted);
   const built = buildEntries(extracted, rows[0], await loadRules(doc.company_id));
   await mapEntriesToPlan(doc.company_id, built.entries, { createAuxiliaries: extracted.doc_type !== 'releve_bancaire' });
   // Recalcul : pas de nouvel appel à l'IA (suggestions par l'historique et les factures seulement).

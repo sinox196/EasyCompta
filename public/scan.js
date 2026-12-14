@@ -2,7 +2,42 @@ import { api, esc, badge, toast, compressImage, uploadWithProgress, fmtDateTime,
 
 const root = document.getElementById('root');
 // pages : document en cours de scan ; docs : documents terminés, prêts à envoyer.
-const state = { companies: [], companyId: null, type: 'auto', pages: [], docs: [], galleryMode: 'separate', sending: false };
+const state = { companies: [], companyId: null, type: 'auto', pages: [], docs: [], galleryMode: 'separate', sending: false, banks: {}, bank: {} };
+
+// Comptes bancaires du plan comptable du dossier (532… à 539…), chargés une fois par dossier.
+// null : liste non accessible (espace client) — le cabinet choisira le compte sur le site.
+const bankLoads = {};
+function loadBanks(companyId) {
+  bankLoads[companyId] ||= fetchBanks(companyId);
+  return bankLoads[companyId];
+}
+async function fetchBanks(companyId) {
+  try {
+    const { accounts } = await api(`/companies/${companyId}/accounts`);
+    state.banks[companyId] = accounts.filter((a) => a.nature !== 'R' && /^53[2-9]/.test(a.code));
+    if (state.banks[companyId].length === 1) state.bank[companyId] = state.banks[companyId][0].code;
+    else state.bank[companyId] = store(`ec_scan_bank_${companyId}`) || '';
+    if (!state.banks[companyId].some((a) => a.code === state.bank[companyId])) state.bank[companyId] = state.banks[companyId].length === 1 ? state.banks[companyId][0].code : '';
+  } catch {
+    state.banks[companyId] = null;
+  }
+  return state.banks[companyId];
+}
+
+function bankPicker() {
+  if (state.type !== 'releve_bancaire') return '';
+  const banks = state.banks[state.companyId];
+  if (banks === undefined) {
+    const id = state.companyId;
+    if (!bankLoads[id]) loadBanks(id).then(() => { if (state.companyId === id && state.type === 'releve_bancaire') render(); });
+    return '<p class="small muted" style="margin:8px 0 0">Chargement des comptes bancaires…</p>';
+  }
+  if (!banks) return '';
+  if (!banks.length) return '<p class="small muted" style="margin:8px 0 0">Aucun compte bancaire dans le plan comptable : ajoutez-le sur le site.</p>';
+  const cur = state.bank[state.companyId] || '';
+  return `<label class="small" style="display:block;margin-top:10px">Compte bancaire du relevé
+    <select id="bank" style="width:100%;margin-top:4px">${banks.length > 1 ? `<option value="">— Choisir le compte —</option>` : ''}${banks.map((a) => `<option value="${esc(a.code)}" ${a.code === cur ? 'selected' : ''}>${esc(a.code)} · ${esc(a.label)}</option>`).join('')}</select></label>`;
+}
 let pollTimer = null;
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -84,6 +119,7 @@ function render() {
     <div class="chips" role="radiogroup" aria-label="Type de document">
       ${TYPES.map(([k, l]) => `<button role="radio" aria-checked="${state.type === k}" class="${state.type === k ? 'active' : ''}" data-type="${k}">${l}</button>`).join('')}
     </div>
+    ${bankPicker()}
     <div style="margin-top:12px">
       <label class="btn shoot" for="camera" style="margin:0">
         <span class="big" aria-hidden="true">📷</span>
@@ -131,6 +167,10 @@ function render() {
     });
   }
   root.querySelectorAll('[data-type]').forEach((b) => b.addEventListener('click', () => { state.type = b.dataset.type; render(); }));
+  root.querySelector('#bank')?.addEventListener('change', (e) => {
+    state.bank[state.companyId] = e.target.value;
+    store(`ec_scan_bank_${state.companyId}`, e.target.value);
+  });
   root.querySelector('#camera').addEventListener('change', (e) => addFiles(e.target.files));
   root.querySelector('#gallery').addEventListener('change', (e) => addFiles(e.target.files, true));
   root.querySelector('#clear').addEventListener('click', () => {
@@ -220,6 +260,13 @@ async function addFiles(fileList, fromGallery = false) {
 async function send() {
   const docs = pendingDocs();
   if (state.sending || !docs.length) return;
+  const banks = state.type === 'releve_bancaire' ? state.banks[state.companyId] : null;
+  const bankAccount = banks ? state.bank[state.companyId] || '' : '';
+  if (banks && banks.length > 1 && !bankAccount) {
+    toast('Choisissez le compte bancaire du relevé.', 'error');
+    root.querySelector('#bank')?.focus();
+    return;
+  }
   state.sending = true;
   const btn = root.querySelector('#send');
   btn.disabled = true;
@@ -230,6 +277,7 @@ async function send() {
     const form = new FormData();
     docs[i].forEach((p) => form.append('files', p.file));
     form.append('type_hint', state.type);
+    if (bankAccount) form.append('bank_account', bankAccount);
     form.append('source', 'mobile');
     form.append('mode', 'single');
     try {

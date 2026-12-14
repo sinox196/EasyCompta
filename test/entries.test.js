@@ -226,3 +226,14 @@ test('facture d\'achat en devise : pas de retenue à la source', () => {
   assert.ok(isBalanced(r.entries[0].lines));
   assert.ok(r.warnings.some((w) => /pas de retenue/.test(w)));
 });
+
+test('relevé bancaire : mouvements passés sur le compte bancaire choisi', async () => {
+  const { buildEntries } = await import('../src/accounting/entries.js');
+  const data = { doc_type: 'releve_bancaire', confidence: 0.95, bank: { bank_name: 'BIAT', account_code: '53210002', currency: 'TND',
+    transactions: [{ date: '2026-10-03', label: 'VIR RECU', amount_in: 100, amount_out: 0, category: 'encaissement_client' }] } };
+  const r = buildEntries(data, {});
+  assert.equal(r.entries[0].lines.find((l) => l.debit > 0).account, '53210002');
+  const missing = buildEntries({ ...data, bank: { ...data.bank, account_code: undefined, account_missing: true } }, {});
+  assert.equal(missing.needsReview, true);
+  assert.ok(missing.warnings.some((w) => /plusieurs comptes bancaires/.test(w)));
+});

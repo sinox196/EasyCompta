@@ -71,3 +71,37 @@ export function nextAuxiliaryCode(plan, root) {
   for (const a of plan.values()) if (a.code.length === 8 && a.code.startsWith(prefix)) max = Math.max(max, Number(a.code));
   return String(max + 1).padStart(8, '0');
 }
+
+// --- Comptes bancaires (relevés) ------------------------------------------------------
+// Comptes de banque du plan : 532 banques, 533 à 539 (CCP, trésor, autres organismes).
+// Les 531 (valeurs à l'encaissement) n'ont pas de relevé.
+export const isBankAccountCode = (code) => /^53[2-9]/.test(String(code || ''));
+
+export function bankAccountsOf(plan) {
+  return [...plan.values()].filter((a) => a.nature !== 'R' && isBankAccountCode(a.code)).sort((a, b) => a.code.localeCompare(b.code));
+}
+
+const normBank = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+const GENERIC = new Set(['BANQUE', 'BANK', 'DE', 'DU', 'LA', 'LE', 'DES', 'ET', 'TUNISIE', 'TUNISIA', 'TUNISIENNE', 'SA', 'COMPTE', 'COMPTES', 'EN', 'DINARS', 'DEVISES', 'AL', 'EL']);
+
+/**
+ * Compte bancaire d'un relevé quand l'utilisateur ne l'a pas choisi : le seul compte
+ * bancaire du dossier, ou celui dont l'intitulé contient le nom de la banque ou la fin du
+ * numéro de compte lus sur le relevé. null si on ne peut pas trancher sans risque.
+ * @returns {{code:string, how:'seul'|'nom'}|null}
+ */
+export function guessBankAccount(plan, bank = {}, foreign = false) {
+  const all = bankAccountsOf(plan);
+  const pool = all.filter((a) => a.code.startsWith(foreign ? '5324' : '5321'));
+  const list = pool.length ? pool : all;
+  if (list.length === 1) return { code: list[0].code, how: 'seul' };
+  const words = normBank(bank.bank_name).split(' ').filter((w) => w.length >= 3 && !GENERIC.has(w));
+  const digits = String(bank.account_number || '').replace(/\D/g, '');
+  const tail = digits.length >= 6 ? digits.slice(-6) : '';
+  const matches = list.filter((a) => {
+    const label = normBank(a.label);
+    const labelDigits = String(a.label || '').replace(/\D/g, '');
+    return (tail && labelDigits.includes(tail)) || (words.length && words.some((w) => label.split(' ').includes(w)));
+  });
+  return matches.length === 1 ? { code: matches[0].code, how: 'nom' } : null;
+}
