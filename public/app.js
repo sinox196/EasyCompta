@@ -2374,6 +2374,7 @@ function viewHelp() {
 
 // --- Ouverture d'exercice (à-nouveaux) ------------------------------------------------
 
+let openingImportNotes = null; // { companyId, year, html } : compte rendu du dernier import
 async function viewOuverture() {
   await loadPlan();
   const c = company();
@@ -2398,10 +2399,10 @@ async function viewOuverture() {
     <div class="grid-2" style="margin-bottom:16px">
       <div class="card">
         <h2>Importer une balance d'ouverture (Excel)</h2>
-        <p class="small muted">Fichier .xlsx ou CSV avec les colonnes <b>Compte</b>, <b>Intitulé</b> (facultatif), <b>Débit</b> et <b>Crédit</b> (ou une seule colonne <b>Solde</b>). Uniquement les comptes de bilan (classes 1 à 5), total débit = total crédit.</p>
+        <p class="small muted">Fichier .xlsx ou CSV avec les colonnes <b>Compte</b>, <b>Intitulé</b> (facultatif), <b>Débit</b> et <b>Crédit</b> (ou une seule colonne <b>Solde</b>). Tous les comptes du fichier sont repris dans <b>une seule écriture</b> d'ouverture (journal AN, 01/01/${state.year}), total débit = total crédit. Le modèle à remplir est au format écriture : N° pièce, Date, Journal, Libellé, N° compte, Libellé compte, Débit, Crédit.</p>
         <div class="row"><label class="btn primary" style="margin:0;color:#fff">⬆ Choisir le fichier<input type="file" id="an-file" accept=".xlsx,.csv" class="hidden"></label>
           <button class="ghost small" id="an-template">⬇ Modèle à remplir</button></div>
-        <div id="an-result"></div>
+        <div id="an-result">${openingImportNotes && openingImportNotes.companyId === c.id && openingImportNotes.year === state.year ? openingImportNotes.html : ''}</div>
       </div>
       <div class="card">
         <h2>Saisir à la main</h2>
@@ -2441,6 +2442,10 @@ async function viewOuverture() {
     try {
       const r = await api(`/companies/${c.id}/openings/${state.year}/import`, { method: 'POST', form });
       toast(`Balance d'ouverture importée : ${r.lines} comptes, ${money(r.total)} DT`);
+      openingImportNotes = r.notes?.length ? {
+        companyId: c.id, year: state.year,
+        html: `<div class="alert info small" style="margin-top:10px"><b>À noter :</b><ul style="margin:6px 0 0 18px;padding:0">${r.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div>`,
+      } : null;
       viewOuverture();
     } catch (err) {
       box.innerHTML = `<div class="alert error" style="margin-top:10px">${esc(err.message)}</div>`;
@@ -2448,12 +2453,20 @@ async function viewOuverture() {
   });
   const anColumns = [{ header: 'Compte', type: 'code' }, { header: 'Intitulé', width: 40 }, { header: 'Débit', type: 'money' }, { header: 'Crédit', type: 'money' }];
   main().querySelector('#an-template').addEventListener('click', (ev) => {
+    // Modèle au format écriture comptable : une seule pièce, une ligne par compte.
+    const y = state.year;
+    const line = (account, label, debit, credit) => [1, `${y}-01-01`, 'AN', `BALANCE ${y - 1}`, account, label, debit, credit];
     downloadExcel(c.id, {
-      filename: `modele-balance-ouverture-${state.year}`, title: `Balance d'ouverture ${state.year} (modèle)`,
-      subtitle: 'Remplacez les exemples par vos soldes au 01/01 · comptes de bilan (classes 1 à 5) · total débit = total crédit',
-      columns: anColumns,
-      rows: [['10100000', 'Capital social', null, 10000], ['53210000', 'Banque', 12000, null], ['40110001', 'Fournisseur X', null, 2000]],
-      filter: false,
+      filename: `modele-balance-ouverture-${y}`, title: `Balance d'ouverture ${y} (modèle)`,
+      subtitle: `Une seule écriture : même N° pièce et date 01/01/${y} sur chaque ligne · remplacez les exemples par vos soldes · total débit = total crédit`,
+      columns: [{ header: 'N° pièce comptable', type: 'int' }, { header: 'Date pièce comptable', type: 'date' }, 'Journal', { header: 'Libellé', width: 18 },
+        { header: 'N° compte', type: 'code' }, { header: 'Libellé compte', width: 36 }, { header: 'Débit', type: 'money' }, { header: 'Crédit', type: 'money' }],
+      rows: [
+        line('10100000', 'Capital social', null, 10000),
+        line('53210000', 'Banque', 12000, null),
+        line('40110001', 'Fournisseur X', null, 2000),
+      ],
+      totals: 'Total', filter: false,
     }, ev.currentTarget);
   });
   main().querySelector('#an-manual').addEventListener('click', () => openEntryModal(null, viewOuverture, {
