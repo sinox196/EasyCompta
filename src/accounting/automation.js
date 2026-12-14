@@ -24,7 +24,7 @@ export async function runLettrage(companyId) {
        FROM entry_lines l
        JOIN entries e ON e.id = l.entry_id
        LEFT JOIN documents d ON d.id = e.document_id
-      WHERE e.company_id = $1 AND l.lettrage IS NULL AND e.opening IS DISTINCT FROM 'auto'
+      WHERE e.company_id = $1 AND l.lettrage IS NULL AND COALESCE(e.opening, '') NOT IN ('auto', 'exercice', 'reprise')
         AND (l.account LIKE '401%' OR l.account LIKE '404%' OR l.account LIKE '411%')`,
     [companyId]
   );
@@ -131,7 +131,7 @@ export async function echeancier(companyId) {
             NULLIF(d.extracted->'invoice'->>'due_date', '') AS due_date
        FROM entry_lines l JOIN entries e ON e.id = l.entry_id
        LEFT JOIN documents d ON d.id = e.document_id
-      WHERE e.company_id = $1 AND (l.lettrage IS NULL OR l.lettrage LIKE '%P') AND e.opening IS DISTINCT FROM 'auto'
+      WHERE e.company_id = $1 AND (l.lettrage IS NULL OR l.lettrage LIKE '%P') AND COALESCE(e.opening, '') NOT IN ('auto', 'exercice', 'reprise')
         AND ((l.account LIKE '40%' AND l.credit > 0) OR (l.account LIKE '411%' AND l.debit > 0))
       ORDER BY e.entry_date`,
     [companyId]

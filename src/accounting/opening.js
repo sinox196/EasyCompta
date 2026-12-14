@@ -95,6 +95,7 @@ export async function openingStatus(companyId, year) {
             (SELECT sum(debit) FROM entry_lines WHERE entry_id = e.id) AS total,
             (SELECT count(*)::int FROM entry_lines WHERE entry_id = e.id) AS lines
        FROM entries e WHERE e.company_id = $1 AND e.journal = 'AN' AND date_part('year', e.entry_date) = $2
+        AND COALESCE(e.opening, '') <> 'reprise'
       ORDER BY e.id`,
     [companyId, year]
   );
@@ -188,7 +189,7 @@ export function prepareOpeningImport(rows, { year, years = [] }) {
   const pl = lines.filter((l) => /^[67]/.test(l.account));
   if (pl.length) {
     const result = pl.reduce((t, l) => t + l.credit - l.debit, 0);
-    notes.push(`${pl.length} comptes de charges et produits (classes 6 et 7) repris dans l'écriture d'ouverture : ils comptent dans le résultat ${year} (${result >= 0 ? 'bénéfice' : 'perte'} de ${fmt(Math.abs(result))} DT venant du fichier).`);
+    notes.push(`${pl.length} comptes de charges et produits (classes 6 et 7) repris dans l'écriture d'ouverture : ils comptent dans le résultat ${year} (${result >= 0 ? 'bénéfice' : 'perte'} de ${fmt(Math.abs(result))} DT venant du fichier). Pour les reprendre en résultat ${year - 1} et obtenir les flux de trésorerie ${year}, importez aussi la balance de clôture ${year} dans « Balance de l'exercice ${year} ».`);
   }
   if (!lines.length) throw new OpeningImportError('Aucun solde trouvé dans le fichier.');
   return { lines, notes };
@@ -199,15 +200,178 @@ export function prepareOpeningImport(rows, { year, years = [] }) {
  * { account, debit, credit } déjà vérifiées et équilibrées, montants en millimes.
  */
 export async function saveManualOpening(companyId, year, lines) {
-  await query(`DELETE FROM entries WHERE company_id = $1 AND journal = 'AN' AND date_part('year', entry_date) = $2 AND opening = 'auto'`, [companyId, year]);
+  await query(`DELETE FROM entries WHERE company_id = $1 AND journal = 'AN' AND date_part('year', entry_date) = $2 AND opening IN ('auto', 'reprise')`, [companyId, year]);
   return writeOpening(companyId, year, lines, 'manual', `Balance d'ouverture ${year}`);
 }
 
 export async function deleteOpening(companyId, year, kind) {
   await query(
-    `DELETE FROM entries WHERE company_id = $1 AND journal = 'AN' AND date_part('year', entry_date) = $2 AND opening = $3`,
+    `DELETE FROM entries WHERE company_id = $1 AND journal = 'AN' AND date_part('year', entry_date) = $2
+        AND (opening = $3 OR ($3 = 'manual' AND opening = 'reprise'))`,
     [companyId, year, kind]
   );
+}
+
+// --- Balance de l'exercice importée (mouvements de l'année) -------------------------------
+// Le cabinet a la balance de clôture N de l'ancien logiciel mais pas le détail des écritures.
+// EasyCompta passe une écriture OD au 31/12/N (opening = 'exercice') égale à
+// « balance de clôture N du fichier − soldes déjà dans EasyCompta au 31/12/N » : après
+// l'import, la balance au 31/12/N est exactement celle du fichier, et les mouvements de
+// l'année (flux de trésorerie, variations) sont calculés.
+// Si la balance d'ouverture N contient des charges et produits (classes 6 et 7, balance de
+// clôture N-1 importée telle quelle), ils sont repris dans une écriture AN du 01/01/N
+// (opening = 'reprise') qui les solde et porte le résultat N-1 en 131 / 135 : sans cela, le
+// résultat N-1 serait compté comme un mouvement de N.
+
+/** Écriture de reprise : solde les classes 6 et 7 de l'ouverture, résultat en 13100000 / 13500000. */
+export function repriseLines(anLines) {
+  const byAccount = new Map();
+  for (const l of anLines) {
+    if (!/^[67]/.test(l.account)) continue;
+    byAccount.set(l.account, (byAccount.get(l.account) || 0) + l.debit - l.credit);
+  }
+  const lines = [];
+  let result = 0; // produits − charges
+  for (const [account, solde] of byAccount) {
+    if (!solde) continue;
+    result -= solde;
+    lines.push({ account, debit: solde < 0 ? -solde : 0, credit: solde > 0 ? solde : 0 });
+  }
+  if (!lines.length) return { lines, result: 0 };
+  if (result) lines.push({ account: result > 0 ? '13100000' : '13500000', debit: result < 0 ? -result : 0, credit: result > 0 ? result : 0 });
+  return { lines: lines.sort((a, b) => a.account.localeCompare(b.account)), result };
+}
+
+/** Lignes de l'OD : différence, compte par compte, entre la clôture du fichier et les soldes actuels. */
+export function movementLines(fileSoldes, currentSoldes) {
+  const accounts = new Set([...fileSoldes.keys(), ...currentSoldes.keys()]);
+  const lines = [];
+  for (const account of accounts) {
+    const delta = (fileSoldes.get(account) || 0) - (currentSoldes.get(account) || 0);
+    if (delta) lines.push({ account, debit: delta > 0 ? delta : 0, credit: delta < 0 ? -delta : 0 });
+  }
+  return lines.sort((a, b) => a.account.localeCompare(b.account));
+}
+
+// Balance de l'exercice telle qu'EasyCompta la présente (à-nouveaux de l'année + mouvements),
+// hors import précédent de la balance de l'exercice (remplacé).
+async function yearSoldes(companyId, year) {
+  const { rows } = await query(
+    `SELECT l.account, sum(l.debit) AS debit, sum(l.credit) AS credit
+       FROM entries e JOIN entry_lines l ON l.entry_id = e.id
+      WHERE e.company_id = $1 AND e.entry_date BETWEEN $2::date AND $3::date
+        AND COALESCE(e.opening, '') NOT IN ('exercice', 'reprise') AND ${openingFilter('e', '$2::date')}
+      GROUP BY l.account`,
+    [companyId, `${year}-01-01`, `${year}-12-31`]
+  );
+  return new Map(rows.map((r) => [r.account, toMillimes(r.debit) - toMillimes(r.credit)]).filter(([, s]) => s));
+}
+
+async function writeEntry(client, companyId, { journal, date, piece, label, opening, lines }) {
+  const { rows } = await client.query(
+    `INSERT INTO entries (company_id, journal, entry_date, piece_ref, label, status, opening)
+     VALUES ($1, $2, $3, $4, $5, 'validated', $6) RETURNING id`,
+    [companyId, journal, date, piece, label, opening]
+  );
+  let n = 0;
+  for (const l of lines) {
+    await client.query(
+      `INSERT INTO entry_lines (entry_id, line_no, account, account_label, label, third_party, debit, credit)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [rows[0].id, n++, l.account, l.account_label || '', label, l.third_party || '', fromMillimes(l.debit), fromMillimes(l.credit)]
+    );
+  }
+  return rows[0].id;
+}
+
+/**
+ * Importe la balance de clôture de l'exercice `year`.
+ * @param {{account:string, label:string, debit:number, credit:number}[]} rows soldes du fichier (millimes)
+ */
+export async function importYearBalance(companyId, year, rows) {
+  const notes = [];
+  const plan = await loadPlan(companyId);
+  // Comptes du fichier traduits comme à l'ouverture (même compte de détail).
+  const fileSoldes = new Map();
+  const labels = new Map();
+  for (const r of rows) {
+    const acc = await accountFor(companyId, plan, r.account, '', { labelHint: r.label || '' });
+    fileSoldes.set(acc.code, (fileSoldes.get(acc.code) || 0) + r.debit - r.credit);
+    labels.set(acc.code, acc);
+  }
+  for (const [k, v] of fileSoldes) if (!v) fileSoldes.delete(k);
+  const total = [...fileSoldes.values()].reduce((t, v) => t + v, 0);
+  if (total) throw new OpeningImportError(`Balance déséquilibrée : écart de ${fmt(Math.abs(total))} DT entre débit et crédit. Corrigez le fichier.`);
+
+  const { rows: an } = await query(
+    `SELECT l.account, l.debit, l.credit FROM entries e JOIN entry_lines l ON l.entry_id = e.id
+      WHERE e.company_id = $1 AND e.journal = 'AN' AND date_part('year', e.entry_date) = $2
+        AND COALESCE(e.opening, '') <> 'reprise'`,
+    [companyId, year]
+  );
+  if (!an.length) notes.push(`Pas de balance d'ouverture ${year} : tous les soldes du fichier sont traités comme des mouvements de ${year}. Importez d'abord la balance de clôture ${year - 1} dans l'ouverture ${year} pour des flux de trésorerie justes.`);
+  const anLines = an.map((l) => ({ account: l.account, debit: toMillimes(l.debit), credit: toMillimes(l.credit) }));
+  // Fichier identique à l'ouverture : c'est la même balance, pas celle de l'exercice.
+  const anSoldes = new Map();
+  for (const l of anLines) anSoldes.set(l.account, (anSoldes.get(l.account) || 0) + l.debit - l.credit);
+  const same = an.length && [...new Set([...anSoldes.keys(), ...fileSoldes.keys()])]
+    .filter((a) => /^[1-5]/.test(a)).every((a) => (anSoldes.get(a) || 0) === (fileSoldes.get(a) || 0));
+  if (same) throw new OpeningImportError(`Cette balance est identique à la balance d'ouverture ${year} : il faut ici la balance de clôture ${year} (31/12/${year}), et en ouverture ${year} la balance de clôture ${year - 1}.`);
+
+  const reprise = repriseLines(anLines);
+  const current = await yearSoldes(companyId, year);
+  for (const l of reprise.lines) current.set(l.account, (current.get(l.account) || 0) + l.debit - l.credit);
+  const lines = movementLines(fileSoldes, current);
+  if (!lines.length) throw new OpeningImportError(`Rien à importer : la balance au 31/12/${year} dans EasyCompta est déjà identique au fichier.`);
+
+  const label = async (l) => {
+    const acc = labels.get(l.account) || plan.get(l.account);
+    return { ...l, account_label: acc?.label || '', third_party: acc?.auxiliary ? acc.label : '' };
+  };
+  const odLines = await Promise.all(lines.map(label));
+  const repLines = await Promise.all(reprise.lines.map(async (l) => {
+    const acc = await accountFor(companyId, plan, l.account, '');
+    return { ...l, account: acc.code, account_label: acc.label, third_party: acc.auxiliary ? acc.label : '' };
+  }));
+  const id = await withTransaction(async (client) => {
+    await client.query(
+      `DELETE FROM entries WHERE company_id = $1 AND date_part('year', entry_date) = $2 AND opening IN ('exercice', 'reprise')`,
+      [companyId, year]
+    );
+    if (repLines.length) {
+      await writeEntry(client, companyId, {
+        journal: 'AN', date: `${year}-01-01`, piece: `AN-${year}-R`, opening: 'reprise',
+        label: `Reprise du résultat ${year - 1} (charges et produits de la balance d'ouverture)`, lines: repLines,
+      });
+    }
+    return writeEntry(client, companyId, {
+      journal: 'OD', date: `${year}-12-31`, piece: `BAL-${year}`, opening: 'exercice',
+      label: `Mouvements de l'exercice ${year} (balance importée)`, lines: odLines,
+    });
+  });
+  if (repLines.length) notes.push(`La balance d'ouverture ${year} contenait des charges et produits : ils sont soldés au 01/01/${year} et le résultat ${year - 1} (${reprise.result >= 0 ? 'bénéfice' : 'perte'} de ${fmt(Math.abs(reprise.result))} DT) est repris en ${reprise.result >= 0 ? '13100000' : '13500000'}.`);
+  await syncOpenings(companyId);
+  const mv = odLines.reduce((t, l) => t + l.debit, 0);
+  return { id, lines: odLines.length, total: fromMillimes(mv), notes };
+}
+
+export async function deleteYearBalance(companyId, year) {
+  await query(
+    `DELETE FROM entries WHERE company_id = $1 AND date_part('year', entry_date) = $2 AND opening IN ('exercice', 'reprise')`,
+    [companyId, year]
+  );
+  await syncOpenings(companyId);
+}
+
+export async function yearBalanceStatus(companyId, year) {
+  const { rows } = await query(
+    `SELECT e.id, e.opening, to_char(e.entry_date, 'YYYY-MM-DD') AS date, e.created_at,
+            (SELECT count(*)::int FROM entry_lines WHERE entry_id = e.id) AS lines,
+            (SELECT sum(debit) FROM entry_lines WHERE entry_id = e.id) AS total
+       FROM entries e WHERE e.company_id = $1 AND e.opening = 'exercice' AND date_part('year', e.entry_date) = $2`,
+    [companyId, year]
+  );
+  return rows[0] || null;
 }
 
 // Aperçu (sans rien écrire) des à-nouveaux calculés pour un exercice.

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { openingLines } from '../src/accounting/opening.js';
+import { openingLines, repriseLines, movementLines } from '../src/accounting/opening.js';
 
 const sum = (ls, k) => ls.reduce((s, l) => s + l[k], 0);
 const by = (ls) => Object.fromEntries(ls.map((l) => [l.account, l]));
@@ -76,4 +76,35 @@ test('import de balance au format écriture : tous les comptes, classes 6 et 7 c
   ]);
   assert.equal(g.rows[1].debit, 500000);
   assert.equal(prepareOpeningImport(g.rows, { year: 2025 }).lines[0].label, 'Capital social');
+});
+
+test('balance de l\'exercice : reprise des classes 6/7 de l\'ouverture et mouvements de l\'année', () => {
+  // Ouverture N = balance de clôture N-1 brute : charges 600, produits 1 000 → bénéfice N-1 400.
+  const an = [
+    { account: '53210000', debit: 1400000, credit: 0 },
+    { account: '10100000', debit: 0, credit: 1000000 },
+    { account: '60600000', debit: 600000, credit: 0 },
+    { account: '70600000', debit: 0, credit: 1000000 },
+  ];
+  const r = repriseLines(an);
+  assert.equal(r.result, 400000);
+  assert.equal(sum(r.lines, 'debit'), sum(r.lines, 'credit'));
+  const rb = by(r.lines);
+  assert.equal(rb['60600000'].credit, 600000);
+  assert.equal(rb['70600000'].debit, 1000000);
+  assert.equal(rb['13100000'].credit, 400000);
+  assert.equal(repriseLines(an.slice(0, 2)).lines.length, 0);
+
+  // Clôture N du fichier : banque 1 900, capital 1 000, report 400, produits 800, charges 300.
+  const file = new Map([['53210000', 1900000], ['10100000', -1000000], ['12100000', -400000], ['70600000', -800000], ['60600000', 300000]]);
+  const current = new Map([['53210000', 1400000], ['10100000', -1000000], ['13100000', -400000]]);
+  const m = by(movementLines(file, current));
+  assert.equal(m['53210000'].debit, 500000);
+  assert.equal(m['13100000'].debit, 400000); // affectation du résultat N-1
+  assert.equal(m['12100000'].credit, 400000);
+  assert.equal(m['70600000'].credit, 800000);
+  assert.equal(m['60600000'].debit, 300000);
+  assert.equal(m['10100000'], undefined);
+  const ls = movementLines(file, current);
+  assert.equal(sum(ls, 'debit'), sum(ls, 'credit'));
 });

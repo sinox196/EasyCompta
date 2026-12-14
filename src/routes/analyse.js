@@ -37,7 +37,7 @@ analyseRouter.get('/companies/:companyId/lettrage', async (req, res) => {
     `SELECT l.id, l.account, l.third_party, l.label, l.debit, l.credit, l.lettrage, e.journal, e.document_id,
             to_char(e.entry_date, 'YYYY-MM-DD') AS date
        FROM entry_lines l JOIN entries e ON e.id = l.entry_id
-      WHERE e.company_id = $1 AND e.opening IS DISTINCT FROM 'auto' AND (l.account LIKE '401%' OR l.account LIKE '404%' OR l.account LIKE '411%')
+      WHERE e.company_id = $1 AND COALESCE(e.opening, '') NOT IN ('auto', 'exercice', 'reprise') AND (l.account LIKE '401%' OR l.account LIKE '404%' OR l.account LIKE '411%')
       ORDER BY l.lettrage NULLS FIRST, e.entry_date, l.id`,
     [req.company.id]
   );
@@ -129,7 +129,7 @@ async function movementsOf(companyId, from, to) {
 // Écritures de l'exercice qui touchent la trésorerie (53 à 58, 506), avec toutes leurs lignes.
 async function treasuryEntriesOf(companyId, from, to) {
   const { rows } = await query(
-    `SELECT e.id, l.account, l.debit, l.credit
+    `SELECT e.id, e.opening, l.account, l.debit, l.credit
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
       WHERE e.company_id = $1 AND e.entry_date BETWEEN $2::date AND $3::date AND e.journal <> 'AN'
         AND EXISTS (SELECT 1 FROM entry_lines t WHERE t.entry_id = e.id AND t.account ~ '^(5[3-8]|506)')
@@ -138,7 +138,7 @@ async function treasuryEntriesOf(companyId, from, to) {
   );
   const map = new Map();
   for (const r of rows) {
-    if (!map.has(r.id)) map.set(r.id, { lines: [] });
+    if (!map.has(r.id)) map.set(r.id, { lines: [], synthetic: r.opening === 'exercice' });
     map.get(r.id).lines.push({ account: r.account, debit: toMillimes(r.debit), credit: toMillimes(r.credit) });
   }
   return [...map.values()];
@@ -207,6 +207,7 @@ analyseRouter.get('/companies/:companyId/etats-financiers', async (req, res) => 
       direct: twoCols(directN.lines, directP?.lines),
       direct_ecart: fromMillimes(directN.variation - fluxN.treasuryMove),
       attente: fromMillimes(directN.attente),
+      imported: n.cashEntries.some((e) => e.synthetic),
     },
     sig: twoCols(sigTN(n.annee), withPrev ? sigTN(p.annee) : null),
     notes: {
@@ -233,7 +234,7 @@ analyseRouter.get('/companies/:companyId/evolution', async (req, res) => {
   );
   const { rows: lettrer } = await query(
     `SELECT count(*)::int AS n FROM entry_lines l JOIN entries e ON e.id = l.entry_id
-      WHERE e.company_id = $1 AND l.lettrage IS NULL AND e.opening IS DISTINCT FROM 'auto' AND (l.account LIKE '401%' OR l.account LIKE '404%' OR l.account LIKE '411%')`,
+      WHERE e.company_id = $1 AND l.lettrage IS NULL AND COALESCE(e.opening, '') NOT IN ('auto', 'exercice', 'reprise') AND (l.account LIKE '401%' OR l.account LIKE '404%' OR l.account LIKE '411%')`,
     [req.company.id]
   );
   const { rows: lastBank } = await query(

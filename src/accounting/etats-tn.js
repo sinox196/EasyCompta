@@ -383,9 +383,12 @@ export function fluxTN(moves, cashStart) {
 // Chaque écriture qui touche la trésorerie est ventilée selon ses comptes de contrepartie :
 // une ligne non financière crédit − débit = sa part du mouvement de trésorerie (l'écriture
 // étant équilibrée, ces parts additionnées donnent exactement la variation de trésorerie).
-// entries : [{ lines: [{account, debit, credit}] }], hors à-nouveaux.
-function directGroup(account, c, entryHas) {
+// entries : [{ lines: [{account, debit, credit}], synthetic? }], hors à-nouveaux.
+// Écriture « balance de l'exercice importée » (synthetic) : une seule écriture regroupe toute
+// l'année, l'État (43) y est donc classé en impôts et non selon les autres comptes de l'écriture.
+function directGroup(account, c, entryHas, synthetic = false) {
   const s = (list) => starts(account, list);
+  if (synthetic && s(['43'])) return 'impots';
   if (s(['655', '755'])) return 'change';
   if (s(['651'])) return 'interets';
   if (s(['66', '69'])) return 'impots';
@@ -415,7 +418,7 @@ export function fluxDirectTN(entries, cashStart) {
     for (const l of others) {
       const c = l.credit - l.debit;
       if (!c) continue;
-      const k = directGroup(l.account, c, entryHas);
+      const k = directGroup(l.account, c, entryHas, e.synthetic);
       g[k] = (g[k] || 0) + c;
     }
   }
