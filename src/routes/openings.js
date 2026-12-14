@@ -5,7 +5,7 @@ import { query } from '../db.js';
 import { requireAuth, loadCompany } from '../auth.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { loadPlan } from '../accounting/plan.js';
-import { generateOpening, openingStatus, previewOpening, saveManualOpening, deleteOpening, prepareOpeningImport, OpeningImportError } from '../accounting/opening.js';
+import { generateOpening, openingStatus, previewOpening, saveManualOpening, deleteOpening, prepareOpeningImport, OpeningImportError, importYearBalance, deleteYearBalance, yearBalanceStatus } from '../accounting/opening.js';
 
 // Ouverture d'exercice : à-nouveaux automatiques et balance d'ouverture importée.
 export const openingsRouter = Router();
@@ -43,7 +43,11 @@ openingsRouter.get('/companies/:companyId/openings', async (req, res) => {
     lines = p.lines.map((l) => ({ account: l.account, account_label: plan.get(l.account)?.label || '', debit: fromMillimes(l.debit), credit: fromMillimes(l.credit) }));
     preview = true;
   }
-  res.json({ year, kind, entries: status, lines, preview, previous_entries: prev[0].n });
+  const exercice = await yearBalanceStatus(req.company.id, year);
+  res.json({
+    year, kind, entries: status, lines, preview, previous_entries: prev[0].n,
+    exercice: exercice && { id: exercice.id, lines: exercice.lines, total: Number(exercice.total), created_at: exercice.created_at },
+  });
 });
 
 openingsRouter.post('/companies/:companyId/openings/:year/generate', async (req, res) => {
@@ -191,4 +195,43 @@ openingsRouter.post('/companies/:companyId/openings/:year/import', (req, res, ne
       next(e);
     }
   });
+});
+
+// Balance de clôture de l'exercice (ancien logiciel) → écriture des mouvements de l'année.
+openingsRouter.post('/companies/:companyId/openings/:year/exercice', (req, res, next) => {
+  upload.single('file')(req, res, async (err) => {
+    if (err) return res.status(400).json({ error: err.message });
+    try {
+      if (!req.file) return res.status(400).json({ error: 'Aucun fichier reçu' });
+      let parsed;
+      try {
+        parsed = balanceRowsFromMatrix(await readMatrix(req.file.buffer));
+      } catch {
+        return res.status(400).json({ error: 'Fichier illisible : envoyez un fichier Excel (.xlsx) ou CSV.' });
+      }
+      if (!parsed.found) return res.status(400).json({ error: 'Colonnes non trouvées : il faut « Compte » et « Débit » / « Crédit » (ou « Solde »).' });
+      if (!parsed.rows.length) return res.status(400).json({ error: 'Aucun solde trouvé dans le fichier.' });
+      const year = yearParam(req.params.year);
+      if (parsed.years.length === 1 && parsed.years[0] !== year) {
+        return res.status(400).json({ error: `Le fichier est daté de ${parsed.years[0]} : ici il faut la balance de clôture ${year} (au 31/12/${year}).` });
+      }
+      const fileYears = [...new Set((req.file.originalname || '').match(/20\d\d/g) || [])].map(Number);
+      if (fileYears.length === 1 && fileYears[0] !== year) {
+        return res.status(400).json({ error: `Le nom du fichier indique ${fileYears[0]} : importez ici la balance de clôture ${year}. Si c'est bien la balance ${year}, renommez le fichier.` });
+      }
+      try {
+        res.json(await importYearBalance(req.company.id, year, parsed.rows));
+      } catch (e) {
+        if (e instanceof OpeningImportError) return res.status(400).json({ error: e.message });
+        throw e;
+      }
+    } catch (e) {
+      next(e);
+    }
+  });
+});
+
+openingsRouter.delete('/companies/:companyId/openings/:year/exercice', async (req, res) => {
+  await deleteYearBalance(req.company.id, yearParam(req.params.year));
+  res.json({ ok: true });
 });

@@ -2375,6 +2375,7 @@ function viewHelp() {
 // --- Ouverture d'exercice (à-nouveaux) ------------------------------------------------
 
 let openingImportNotes = null; // { companyId, year, html } : compte rendu du dernier import
+let yearImportNotes = null; // idem pour la balance de l'exercice
 async function viewOuverture() {
   await loadPlan();
   const c = company();
@@ -2410,6 +2411,14 @@ async function viewOuverture() {
         <button id="an-manual">＋ Saisir la balance d'ouverture</button>
       </div>
     </div>
+    <div class="card" style="margin-bottom:16px">
+      <h2>Balance de l'exercice ${state.year} (ancien logiciel)</h2>
+      <p class="small muted">Vous avez la balance de <b>clôture ${state.year}</b> de l'ancien logiciel mais pas le détail des écritures ? Importez-la ici (même format que la balance d'ouverture) : EasyCompta passe une écriture <b>OD du 31/12/${state.year}</b> égale à « balance du fichier − soldes déjà dans EasyCompta ». Les mouvements de l'année sont alors connus : <b>flux de trésorerie</b>, variations des capitaux propres, des immobilisations et des emprunts. Mettez d'abord en ouverture ${state.year} la balance de clôture ${state.year - 1}, et importez les exercices dans l'ordre (le plus ancien d'abord).</p>
+      ${d.exercice ? `<div class="alert info"><b>Balance ${state.year} importée</b> : écriture BAL-${state.year} du 31/12/${state.year}, ${d.exercice.lines} comptes, ${money(d.exercice.total)} DT de mouvements. Un nouvel import la remplace.
+        <div class="row" style="margin-top:8px"><a class="btn small ghost" href="#/journal">Voir dans le journal</a><button class="small danger" id="ex-delete">Supprimer</button></div></div>` : ''}
+      <div class="row"><label class="btn ${d.exercice ? '' : 'primary'}" style="margin:0;${d.exercice ? '' : 'color:#fff'}">⬆ Importer la balance ${state.year}<input type="file" id="ex-file" accept=".xlsx,.csv" class="hidden"></label></div>
+      <div id="ex-result">${yearImportNotes && yearImportNotes.companyId === c.id && yearImportNotes.year === state.year ? yearImportNotes.html : ''}</div>
+    </div>
     <div class="card">
       <h2>${d.preview ? 'Aperçu des à-nouveaux' : `À-nouveaux ${state.year}`}</h2>
       <div class="table-wrap"><table>
@@ -2443,6 +2452,33 @@ async function viewOuverture() {
       const r = await api(`/companies/${c.id}/openings/${state.year}/import`, { method: 'POST', form });
       toast(`Balance d'ouverture importée : ${r.lines} comptes, ${money(r.total)} DT`);
       openingImportNotes = r.notes?.length ? {
+        companyId: c.id, year: state.year,
+        html: `<div class="alert info small" style="margin-top:10px"><b>À noter :</b><ul style="margin:6px 0 0 18px;padding:0">${r.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div>`,
+      } : null;
+      viewOuverture();
+    } catch (err) {
+      box.innerHTML = `<div class="alert error" style="margin-top:10px">${esc(err.message)}</div>`;
+    }
+  });
+  main().querySelector('#ex-delete')?.addEventListener('click', async () => {
+    if (!confirm(`Supprimer l'écriture BAL-${state.year} (balance de l'exercice ${state.year} importée) ?`)) return;
+    await api(`/companies/${c.id}/openings/${state.year}/exercice`, { method: 'DELETE' });
+    yearImportNotes = null;
+    toast('Balance de l\'exercice supprimée');
+    viewOuverture();
+  });
+  main().querySelector('#ex-file').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (d.exercice && !confirm(`Remplacer la balance ${state.year} déjà importée ?`)) return;
+    const form = new FormData();
+    form.append('file', file);
+    const box = main().querySelector('#ex-result');
+    box.innerHTML = '<div class="alert info" style="margin-top:10px">Import en cours…</div>';
+    try {
+      const r = await api(`/companies/${c.id}/openings/${state.year}/exercice`, { method: 'POST', form });
+      toast(`Balance ${state.year} importée : ${r.lines} comptes mouvementés`);
+      yearImportNotes = r.notes?.length ? {
         companyId: c.id, year: state.year,
         html: `<div class="alert info small" style="margin-top:10px"><b>À noter :</b><ul style="margin:6px 0 0 18px;padding:0">${r.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div>`,
       } : null;
@@ -2642,7 +2678,7 @@ async function viewEtats() {
         <div>${table(d.bilan.passif, 'Capitaux propres et passifs', true)}</div>
       </div>${warn(d.bilan.ecart, 'le bilan')}`,
     resultat: `${title('État de résultat', `Période du 01/01/${N} au 31/12/${N} · modèle de référence`)}${table(d.resultat, 'Rubriques', true)}`,
-    flux: `${title('État des flux de trésorerie — modèle de référence', `Exercice ${N} · méthode directe : encaissements et décaissements classés selon leur contrepartie`)}${table(d.flux.direct, 'Rubriques')}${warn(d.flux.direct_ecart, 'les flux')}${Number(d.flux.attente) ? `<p class="alert warn small no-print">⚠ ${money(Math.abs(Number(d.flux.attente)))} DT de mouvements bancaires sont encore en compte d'attente (46) : imputez-les au bon compte (client, fournisseur, salaires…) pour qu'ils soient classés dans la bonne rubrique. <a href="#/agent">Voir « À vérifier »</a></p>` : ''}
+    flux: `${title('État des flux de trésorerie — modèle de référence', `Exercice ${N} · méthode directe : encaissements et décaissements classés selon leur contrepartie`)}${table(d.flux.direct, 'Rubriques')}${warn(d.flux.direct_ecart, 'les flux')}${Number(d.flux.attente) ? `<p class="alert warn small no-print">⚠ ${money(Math.abs(Number(d.flux.attente)))} DT de mouvements bancaires sont encore en compte d'attente (46) : imputez-les au bon compte (client, fournisseur, salaires…) pour qu'ils soient classés dans la bonne rubrique. <a href="#/agent">Voir « À vérifier »</a></p>` : ''}${d.flux.imported ? `<p class="alert info small no-print">Les mouvements ${N} viennent de la balance de l'exercice importée (écriture BAL-${N}) : une seule écriture pour l'année, donc les encaissements et décaissements sont classés par catégorie de comptes. Le modèle autorisé (méthode indirecte) ci-dessous est exact.</p>` : ''}
       <div class="etat-second">${title('État des flux de trésorerie — modèle autorisé', `Exercice ${N} · méthode indirecte : à partir du résultat net`)}${table(d.flux.lines, 'Rubriques')}${warn(d.flux.ecart, 'les flux')}</div>`,
     sig: `${title('Soldes intermédiaires de gestion', `Exercice ${N}`)}${table(d.sig, 'Soldes')}`,
     notes: `${title('Notes aux états financiers', `Exercice ${N}`)}
