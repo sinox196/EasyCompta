@@ -2606,11 +2606,12 @@ async function viewEtats() {
   const N = d.year;
   const P = N - 1;
   const two = d.with_prev;
-  const head = (first) => `<thead><tr><th>${first}</th><th class="num">${N}</th>${two ? `<th class="num">${P}</th>` : ''}</tr></thead>`;
-  const row = (l) => (l.kind === 'head'
-    ? `<tr class="etat-head lvl${l.level}"><td colspan="${two ? 3 : 2}">${esc(l.label)}</td></tr>`
-    : `<tr class="etat-${l.kind} lvl${l.level}"><td>${esc(l.label)}</td><td class="num">${etatAmount(l.amount)}</td>${two ? `<td class="num">${etatAmount(l.prev)}</td>` : ''}</tr>`);
-  const table = (lines, first) => `<div class="table-wrap"><table class="etat">${head(first)}<tbody>${lines.map(row).join('')}</tbody></table></div>`;
+  const head = (first, notes) => `<thead><tr><th>${first}</th>${notes ? '<th class="etat-note">Notes</th>' : ''}<th class="num">${N}</th>${two ? `<th class="num">${P}</th>` : ''}</tr></thead>`;
+  const noteCell = (l) => `<td class="etat-note">${l.note ? `<a href="#" data-note="${l.note}">${l.note}</a>` : ''}</td>`;
+  const row = (l, notes) => (l.kind === 'head'
+    ? `<tr class="etat-head lvl${l.level}"><td colspan="${(two ? 3 : 2) + (notes ? 1 : 0)}">${esc(l.label)}</td></tr>`
+    : `<tr class="etat-${l.kind} lvl${l.level}"><td>${esc(l.label)}</td>${notes ? noteCell(l) : ''}<td class="num">${etatAmount(l.amount)}</td>${two ? `<td class="num">${etatAmount(l.prev)}</td>` : ''}</tr>`);
+  const table = (lines, first, notes = false) => `<div class="table-wrap"><table class="etat">${head(first, notes)}<tbody>${lines.map((l) => row(l, notes)).join('')}</tbody></table></div>`;
   const title = (name, sub) => `<div class="etat-title">
       <div class="small"><b>${esc(d.company.name)}</b>${d.company.matricule_fiscal ? ` · MF ${esc(d.company.matricule_fiscal)}` : ''}</div>
       <h2>${name}</h2><div class="small muted">${sub} · montants en dinars tunisiens</div></div>`;
@@ -2619,25 +2620,33 @@ async function viewEtats() {
   const immCols = [['brutDebut', 'Brut début'], ['acquisitions', 'Acquisitions'], ['cessions', 'Cessions'], ['brutFin', 'Brut fin'], ['amortDebut', 'Amort. début'], ['dotations', 'Dotations'], ['reprises', 'Reprises'], ['amortFin', 'Amort. fin'], ['vnc', 'VNC']];
   const cpCols = [['capital', 'Capital'], ['reserves', 'Réserves'], ['autresCP', 'Autres CP'], ['reportes', 'Résultats reportés'], ['resultat', 'Résultat'], ['total', 'Total']];
 
+  const immoTable = () => (imm.rows.length ? `<div class="table-wrap"><table class="etat etat-wide"><thead><tr><th>Rubrique</th>${immCols.map(([, l]) => `<th class="num">${l}</th>`).join('')}</tr></thead>
+        <tbody>${imm.rows.map((r) => `<tr class="etat-line"><td><span class="mono">${esc(r.group)}</span> ${esc(r.label)}</td>${immCols.map(([k]) => `<td class="num">${etatAmount(r[k])}</td>`).join('')}</tr>`).join('')}
+        <tr class="etat-grand"><td>Total</td>${immCols.map(([k]) => `<td class="num">${etatAmount(imm.total[k])}</td>`).join('')}</tr></tbody></table></div>`
+    : '<p class="muted">Aucune immobilisation.</p>');
+  const cpTable = () => `<div class="table-wrap"><table class="etat etat-wide"><thead><tr><th></th>${cpCols.map(([, l]) => `<th class="num">${l}</th>`).join('')}</tr></thead>
+        <tbody>${d.notes.capitaux.map((r) => `<tr class="${r.key === 'debut' || r.key === 'fin' ? 'etat-sub' : 'etat-line'}"><td>${esc(r.label)}</td>${cpCols.map(([k]) => `<td class="num">${etatAmount(r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  const noteBody = (nt) => {
+    if (nt.type === 'immo') return immoTable();
+    if (nt.type === 'cp_var') return cpTable();
+    const span = two ? 4 : 3;
+    return `<div class="table-wrap"><table class="etat"><thead><tr><th>Compte</th><th>Intitulé</th><th class="num">${N}</th>${two ? `<th class="num">${P}</th>` : ''}</tr></thead><tbody>
+      ${nt.sections.map((sec) => `${sec.title ? `<tr class="etat-head lvl1"><td colspan="${span}">${esc(sec.title)}</td></tr>` : ''}
+        ${sec.rows.map((r) => `<tr class="etat-line"><td class="mono">${esc(r.account)}</td><td>${esc(r.label)}</td><td class="num">${etatAmount(r.amount)}</td>${two ? `<td class="num">${etatAmount(r.prev)}</td>` : ''}</tr>`).join('')}`).join('')}
+      <tr class="etat-total"><td colspan="2">Total</td><td class="num">${etatAmount(nt.total)}</td>${two ? `<td class="num">${etatAmount(nt.prev)}</td>` : ''}</tr></tbody></table></div>`;
+  };
   const sections = {
     bilan: `${title('Bilan', `Arrêté au 31/12/${N}`)}
       <div class="grid-2 etat-grid">
-        <div>${table(d.bilan.actif, 'Actifs')}</div>
-        <div>${table(d.bilan.passif, 'Capitaux propres et passifs')}</div>
+        <div>${table(d.bilan.actif, 'Actifs', true)}</div>
+        <div>${table(d.bilan.passif, 'Capitaux propres et passifs', true)}</div>
       </div>${warn(d.bilan.ecart, 'le bilan')}`,
-    resultat: `${title('État de résultat', `Période du 01/01/${N} au 31/12/${N} · modèle de référence`)}${table(d.resultat, 'Rubriques')}`,
+    resultat: `${title('État de résultat', `Période du 01/01/${N} au 31/12/${N} · modèle de référence`)}${table(d.resultat, 'Rubriques', true)}`,
     flux: `${title('État des flux de trésorerie — modèle de référence', `Exercice ${N} · méthode directe : encaissements et décaissements classés selon leur contrepartie`)}${table(d.flux.direct, 'Rubriques')}${warn(d.flux.direct_ecart, 'les flux')}${Number(d.flux.attente) ? `<p class="alert warn small no-print">⚠ ${money(Math.abs(Number(d.flux.attente)))} DT de mouvements bancaires sont encore en compte d'attente (46) : imputez-les au bon compte (client, fournisseur, salaires…) pour qu'ils soient classés dans la bonne rubrique. <a href="#/agent">Voir « À vérifier »</a></p>` : ''}
       <div class="etat-second">${title('État des flux de trésorerie — modèle autorisé', `Exercice ${N} · méthode indirecte : à partir du résultat net`)}${table(d.flux.lines, 'Rubriques')}${warn(d.flux.ecart, 'les flux')}</div>`,
     sig: `${title('Soldes intermédiaires de gestion', `Exercice ${N}`)}${table(d.sig, 'Soldes')}`,
     notes: `${title('Notes aux états financiers', `Exercice ${N}`)}
-      <h3>Note 1 — Immobilisations et amortissements</h3>
-      ${imm.rows.length ? `<div class="table-wrap"><table class="etat etat-wide"><thead><tr><th>Rubrique</th>${immCols.map(([, l]) => `<th class="num">${l}</th>`).join('')}</tr></thead>
-        <tbody>${imm.rows.map((r) => `<tr class="etat-line"><td><span class="mono">${esc(r.group)}</span> ${esc(r.label)}</td>${immCols.map(([k]) => `<td class="num">${etatAmount(r[k])}</td>`).join('')}</tr>`).join('')}
-        <tr class="etat-grand"><td>Total</td>${immCols.map(([k]) => `<td class="num">${etatAmount(imm.total[k])}</td>`).join('')}</tr></tbody></table></div>`
-        : '<p class="muted">Aucune immobilisation.</p>'}
-      <h3>Note 2 — Variation des capitaux propres</h3>
-      <div class="table-wrap"><table class="etat etat-wide"><thead><tr><th></th>${cpCols.map(([, l]) => `<th class="num">${l}</th>`).join('')}</tr></thead>
-        <tbody>${d.notes.capitaux.map((r) => `<tr class="${r.key === 'debut' || r.key === 'fin' ? 'etat-sub' : 'etat-line'}"><td>${esc(r.label)}</td>${cpCols.map(([k]) => `<td class="num">${etatAmount(r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`,
+      ${d.notes.list.map((nt) => `<div class="etat-note-block" id="note-${nt.num}"><h3>Note ${nt.num} — ${esc(nt.title)}</h3>${noteBody(nt)}</div>`).join('')}`,
   };
 
   main().innerHTML = `
@@ -2654,6 +2663,11 @@ async function viewEtats() {
     main().querySelectorAll('.etat-section').forEach((s) => s.classList.toggle('active', s.dataset.section === k));
   };
   main().querySelectorAll('[data-etat]').forEach((b) => b.addEventListener('click', () => show(b.dataset.etat)));
+  main().querySelectorAll('[data-note]').forEach((a) => a.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    show('notes');
+    main().querySelector(`#note-${a.dataset.note}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
   main().querySelector('#etats-year').addEventListener('change', (e) => { setYear(Number(e.target.value)); viewEtats(); });
   main().querySelector('#print-one').addEventListener('click', () => window.print());
   main().querySelector('#print-all').addEventListener('click', () => {
@@ -2664,28 +2678,45 @@ async function viewEtats() {
   main().querySelector('#etats-export').addEventListener('click', (ev) => {
     // Un onglet Excel par état, avec les mêmes titres, sous-totaux et totaux qu'à l'écran.
     const amountCols = [{ header: String(N), type: 'money' }, ...(two ? [{ header: String(P), type: 'money' }] : [])];
-    const lineRows = (ls) => ls.map((l) => (l.kind === 'head'
+    const lineRows = (ls, notes = false) => ls.map((l) => (l.kind === 'head'
       ? { style: 'head', level: l.level, cells: [l.label] }
-      : { style: l.kind === 'line' ? 'line' : l.kind, level: l.level, cells: [l.label, Number(l.amount), ...(two ? [Number(l.prev)] : [])] }));
-    const etat = (name, title, subtitle, first, ls, extra = []) => ({
+      : { style: l.kind === 'line' ? 'line' : l.kind, level: l.level, cells: [l.label, ...(notes ? [l.note ? String(l.note) : null] : []), Number(l.amount), ...(two ? [Number(l.prev)] : [])] }));
+    const etat = (name, title, subtitle, first, ls, extra = [], notes = false) => ({
       name, title, subtitle: `${subtitle} · montants en dinars tunisiens`, negative: 'paren', filter: false,
-      columns: [{ header: first, width: 55 }, ...amountCols], rows: [...lineRows(ls), ...extra],
+      columns: [{ header: first, width: 55 }, ...(notes ? [{ header: 'Notes', width: 7 }] : []), ...amountCols], rows: [...lineRows(ls, notes), ...extra],
     });
+    // Toutes les notes détaillées sur un onglet, dans l'ordre des numéros.
+    const noteRows = [];
+    for (const nt of d.notes.list.filter((x) => x.type === 'detail')) {
+      if (noteRows.length) noteRows.push({ style: 'blank' });
+      noteRows.push({ style: 'head', cells: [`Note ${nt.num} — ${nt.title}`] });
+      for (const sec of nt.sections) {
+        if (sec.title) noteRows.push({ style: 'sub', level: 2, cells: [sec.title] });
+        noteRows.push(...sec.rows.map((r) => [r.account, r.label, Number(r.amount), ...(two ? [Number(r.prev)] : [])]));
+      }
+      noteRows.push({ style: 'total', cells: ['Total', null, Number(nt.total), ...(two ? [Number(nt.prev)] : [])] });
+    }
+    const immoNote = d.notes.list.find((x) => x.type === 'immo');
+    const cpNote = d.notes.list.find((x) => x.type === 'cp_var');
     const sheets = [
       etat('Bilan', 'Bilan', `Arrêté au 31/12/${N}`, 'Actifs', d.bilan.actif,
-        [{ style: 'blank' }, { style: 'colhead', cells: ['Capitaux propres et passifs', N, ...(two ? [P] : [])] }, ...lineRows(d.bilan.passif)]),
-      etat('État de résultat', 'État de résultat', `Période du 01/01/${N} au 31/12/${N}`, 'Rubriques', d.resultat),
+        [{ style: 'blank' }, { style: 'colhead', cells: ['Capitaux propres et passifs', 'Notes', N, ...(two ? [P] : [])] }, ...lineRows(d.bilan.passif, true)], true),
+      etat('État de résultat', 'État de résultat', `Période du 01/01/${N} au 31/12/${N}`, 'Rubriques', d.resultat, [], true),
       etat('Flux - modèle de référence', 'État des flux de trésorerie — modèle de référence', `Exercice ${N} · méthode directe`, 'Rubriques', d.flux.direct),
       etat('Flux - modèle autorisé', 'État des flux de trésorerie — modèle autorisé', `Exercice ${N} · méthode indirecte`, 'Rubriques', d.flux.lines),
       etat('SIG', 'Soldes intermédiaires de gestion', `Exercice ${N}`, 'Soldes', d.sig),
       {
-        name: 'Note 1 Immobilisations', title: 'Note 1 — Immobilisations et amortissements', subtitle: `Exercice ${N} · montants en dinars tunisiens`, negative: 'paren', filter: false,
+        name: 'Notes', title: 'Notes aux états financiers', subtitle: `Exercice ${N} · détail des comptes par rubrique · montants en dinars tunisiens`, negative: 'paren', filter: false,
+        columns: [{ header: 'Compte', type: 'code' }, { header: 'Intitulé', width: 48 }, ...amountCols], rows: noteRows,
+      },
+      ...(immoNote ? [{
+        name: `Note ${immoNote.num} Immobilisations`, title: `Note ${immoNote.num} — Immobilisations et amortissements`, subtitle: `Exercice ${N} · montants en dinars tunisiens`, negative: 'paren', filter: false,
         columns: [{ header: 'Rubrique', width: 40 }, ...immCols.map(([, l]) => ({ header: l, type: 'money' }))],
         rows: [...imm.rows.map((r) => [`${r.group} ${r.label}`, ...immCols.map(([k]) => Number(r[k]))]),
-          ...(imm.rows.length ? [{ style: 'grand', cells: ['Total', ...immCols.map(([k]) => Number(imm.total[k]))] }] : [])],
-      },
+          { style: 'grand', cells: ['Total', ...immCols.map(([k]) => Number(imm.total[k]))] }],
+      }] : []),
       {
-        name: 'Note 2 Capitaux propres', title: 'Note 2 — Variation des capitaux propres', subtitle: `Exercice ${N} · montants en dinars tunisiens`, negative: 'paren', filter: false,
+        name: `Note ${cpNote.num} Var. capitaux propres`, title: `Note ${cpNote.num} — Tableau de variation des capitaux propres`, subtitle: `Exercice ${N} · montants en dinars tunisiens`, negative: 'paren', filter: false,
         columns: [{ header: '', width: 40 }, ...cpCols.map(([, l]) => ({ header: l, type: 'money' }))],
         rows: d.notes.capitaux.map((r) => ({ style: r.key === 'debut' || r.key === 'fin' ? 'sub' : 'line', cells: [r.label, ...cpCols.map(([k]) => Number(r[k]))] })),
       },

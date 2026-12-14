@@ -4,7 +4,7 @@ import { requireAuth, loadCompany, requireCabinet } from '../auth.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { financialStatements } from '../accounting/etats.js';
 import {
-  bilanTN, resultatTN, sigTN, fluxTN, fluxDirectTN, treasury, openingBalances, immobilisationsNote, capitauxNote, netResult,
+  bilanTN, resultatTN, sigTN, fluxTN, fluxDirectTN, treasury, openingBalances, immobilisationsNote, capitauxNote, netResult, detailNotes,
 } from '../accounting/etats-tn.js';
 import {
   runLettrage, clearLettrage, echeancier, immobilisationsWithSchedule, generateDotations, runControls, syncImmobilisations,
@@ -178,6 +178,17 @@ analyseRouter.get('/companies/:companyId/etats-financiers', async (req, res) => 
   const immo = immobilisationsNote(n.cumul, n.moves, (g) => plan.get(g)?.label);
   const startEquity = bilanTN(n.opening, []).equity;
   const cp = capitauxNote(startEquity, bilanN.equity, withPrev ? netResult(p.annee) : 0);
+  const dn = detailNotes({
+    cumul: n.cumul, year: n.annee, cumulPrev: withPrev ? p.cumul : null, yearPrev: withPrev ? p.annee : null,
+    labelOf: (code) => plan.get(code)?.label, hasImmo: immo.rows.length > 0,
+  });
+  const withNote = (lines, refs) => lines.map((l) => (refs[l.key] ? { ...l, note: refs[l.key] } : l));
+  const noteJson = (nt) => (nt.type !== 'detail' ? nt : {
+    ...nt,
+    total: fromMillimes(nt.total),
+    prev: nt.prev === null ? null : fromMillimes(nt.prev),
+    sections: nt.sections.map((sec) => ({ ...sec, rows: sec.rows.map((r) => ({ ...r, amount: fromMillimes(r.amount), prev: withPrev ? fromMillimes(r.prev) : null })) })),
+  });
   const mapObj = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? fromMillimes(v) : v]));
   res.json({
     year,
@@ -185,11 +196,11 @@ analyseRouter.get('/companies/:companyId/etats-financiers', async (req, res) => 
     company: { name: req.company.name, matricule_fiscal: req.company.matricule_fiscal, activity: req.company.activity },
     drafts: drafts.rows[0].n,
     bilan: {
-      actif: twoCols(bilanN.actif, bilanP?.actif),
-      passif: twoCols(bilanN.passif, bilanP?.passif),
+      actif: withNote(twoCols(bilanN.actif, bilanP?.actif), dn.refs.bilan),
+      passif: withNote(twoCols(bilanN.passif, bilanP?.passif), dn.refs.bilan),
       ecart: fromMillimes(bilanN.ecart),
     },
-    resultat: twoCols(resultatTN(n.annee), withPrev ? resultatTN(p.annee) : null),
+    resultat: withNote(twoCols(resultatTN(n.annee), withPrev ? resultatTN(p.annee) : null), dn.refs.resultat),
     flux: {
       lines: twoCols(fluxN.lines, fluxP?.lines),
       ecart: fromMillimes(fluxN.variation - fluxN.treasuryMove),
@@ -201,6 +212,7 @@ analyseRouter.get('/companies/:companyId/etats-financiers', async (req, res) => 
     notes: {
       immobilisations: { rows: immo.rows.map(mapObj), total: mapObj(immo.total) },
       capitaux: cp.map(mapObj),
+      list: dn.list.map(noteJson),
     },
   });
 });
