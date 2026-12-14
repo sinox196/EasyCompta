@@ -210,6 +210,101 @@ export function sigTN(year) {
   ];
 }
 
+// --- Notes aux états financiers -----------------------------------------------------
+// Une note par rubrique du bilan et de l'état de résultat, avec le détail des comptes qui la
+// composent (exercice N et N-1). Les comptes sont pris exactement comme dans bilanTN et
+// resultatTN : le total de chaque note égale le montant de la rubrique.
+//   mode net    : débit − crédit (actif, charges)       neg    : crédit − débit (passif, produits)
+//        debit  : solde débiteur seulement (actif)      credit : solde créditeur seulement (passif)
+const amountOf = (a, mode) => {
+  const s = a.debit - a.credit;
+  if (mode === 'neg') return -s;
+  if (mode === 'debit') return Math.max(0, s);
+  if (mode === 'credit') return Math.max(0, -s);
+  return s;
+};
+const TIERS = ['40', '42', '43', '44', '45', '46', '47', '48'];
+const NOTE_SPECS = [
+  { key: 'immo', type: 'immo', state: 'bilan', keys: ['incorp', 'corp', 'fin'], title: 'Immobilisations et amortissements' },
+  { key: 'anc_autres', state: 'bilan', keys: ['anc_autres'], title: 'Autres actifs non courants', parts: [{ inc: ['27', '297'], mode: 'net' }] },
+  { key: 'stocks', state: 'bilan', keys: ['stocks', 'prov_stocks'], title: 'Stocks', parts: [{ inc: ['3'], exc: ['39'], mode: 'net' }, { title: 'Moins : provisions', inc: ['39'], mode: 'net' }] },
+  { key: 'clients', state: 'bilan', keys: ['clients', 'prov_clients'], title: 'Clients et comptes rattachés', parts: [{ inc: ['41'], mode: 'debit' }, { title: 'Moins : provisions', inc: ['491'], mode: 'net' }] },
+  { key: 'autres_ac', state: 'bilan', keys: ['autres_ac'], title: 'Autres actifs courants', parts: [{ inc: TIERS, mode: 'debit' }, { title: 'Moins : provisions', inc: ['49'], exc: ['491'], mode: 'net' }] },
+  { key: 'placements', state: 'bilan', keys: ['placements'], title: 'Placements et autres actifs financiers', parts: [{ inc: ['50', '51', '52'], mode: 'debit' }, { title: 'Moins : provisions', inc: ['59'], mode: 'net' }] },
+  { key: 'liquidites', state: 'bilan', keys: ['liquidites'], title: 'Liquidités et équivalents de liquidités', parts: [{ inc: ['53', '54', '55', '56', '57', '58'], mode: 'debit' }] },
+  { key: 'cp', state: 'bilan', keys: ['capital', 'reserves', 'autres_cp', 'reportes'], title: 'Capitaux propres', parts: [{ inc: ['10', '11', '12', '13', '14'], mode: 'neg' }], prior: true },
+  { key: 'cp_var', type: 'cp_var', state: 'bilan', keys: [], title: 'Tableau de variation des capitaux propres' },
+  { key: 'emprunts', state: 'bilan', keys: ['emprunts'], title: 'Emprunts', parts: [{ inc: ['16'], mode: 'neg' }] },
+  { key: 'autres_pf', state: 'bilan', keys: ['autres_pf'], title: 'Autres passifs financiers', parts: [{ inc: ['17', '18', '19'], mode: 'neg' }] },
+  { key: 'provisions', state: 'bilan', keys: ['provisions'], title: 'Provisions', parts: [{ inc: ['15'], mode: 'neg' }] },
+  { key: 'fournisseurs', state: 'bilan', keys: ['fournisseurs'], title: 'Fournisseurs et comptes rattachés', parts: [{ inc: ['40'], mode: 'credit' }] },
+  { key: 'autres_pc', state: 'bilan', keys: ['autres_pc'], title: 'Autres passifs courants', parts: [{ inc: ['41', ...TIERS.slice(1)], mode: 'credit' }] },
+  { key: 'concours', state: 'bilan', keys: ['concours'], title: 'Concours bancaires et autres passifs financiers', parts: [{ inc: ['50', '51', '52', '53', '54', '55', '56', '57', '58'], mode: 'credit' }] },
+  { key: 'revenus', state: 'resultat', keys: ['revenus'], title: 'Revenus', parts: [{ inc: ['70'], mode: 'neg' }] },
+  { key: 'autres_pe', state: 'resultat', keys: ['autres_pe'], title: 'Autres produits d\'exploitation', parts: [{ inc: ['74', '79'], mode: 'neg' }] },
+  { key: 'prod_immo', state: 'resultat', keys: ['prod_immo'], title: 'Production immobilisée', parts: [{ inc: ['72'], mode: 'neg' }] },
+  { key: 'var_stocks', state: 'resultat', keys: ['var_stocks'], title: 'Variation des stocks des produits finis et des encours', parts: [{ inc: ['71'], mode: 'net' }] },
+  { key: 'march', state: 'resultat', keys: ['march'], title: 'Achats de marchandises consommés', parts: [{ inc: MARCH, mode: 'net' }] },
+  { key: 'appro', state: 'resultat', keys: ['appro'], title: 'Achats d\'approvisionnements consommés', parts: [{ inc: ['60'], exc: MARCH, mode: 'net' }] },
+  { key: 'personnel', state: 'resultat', keys: ['personnel'], title: 'Charges de personnel', parts: [{ inc: ['64'], mode: 'net' }] },
+  { key: 'dotations', state: 'resultat', keys: ['dotations'], title: 'Dotations aux amortissements et aux provisions', parts: [{ inc: ['68', '78'], exc: ['686', '786'], mode: 'net' }] },
+  { key: 'autres_ce', state: 'resultat', keys: ['autres_ce'], title: 'Autres charges d\'exploitation', parts: [{ inc: ['61', '62', '66'], mode: 'net' }] },
+  { key: 'fin', state: 'resultat', keys: ['fin'], title: 'Charges financières nettes', parts: [{ inc: ['65', '686', '75', '76', '786'], mode: 'net' }] },
+  { key: 'gains', state: 'resultat', keys: ['gains'], title: 'Autres gains ordinaires', parts: [{ inc: ['73'], mode: 'neg' }] },
+  { key: 'pertes', state: 'resultat', keys: ['pertes'], title: 'Autres pertes ordinaires', parts: [{ inc: ['63'], mode: 'net' }] },
+  { key: 'impot', state: 'resultat', keys: ['impot'], title: 'Impôt sur les bénéfices', parts: [{ inc: ['69'], mode: 'net' }] },
+  { key: 'extra', state: 'resultat', keys: ['extra'], title: 'Éléments extraordinaires', parts: [{ inc: ['77', '67'], mode: 'neg' }] },
+];
+
+/**
+ * Notes détaillées, numérotées dans l'ordre (seules les notes non vides reçoivent un numéro).
+ * @returns {{ list: object[], refs: {bilan: Record<string, number>, resultat: Record<string, number>} }}
+ *   list : { num, key, type: 'detail'|'immo'|'cp_var', title, sections: [{title, rows: [{account, label, amount, prev}]}], total, prev }
+ */
+export function detailNotes({ cumul, year, cumulPrev = null, yearPrev = null, labelOf = () => '', hasImmo = false }) {
+  const list = [];
+  const refs = { bilan: {}, resultat: {} };
+  const two = cumulPrev !== null;
+  let num = 0;
+  for (const spec of NOTE_SPECS) {
+    let note;
+    if (spec.type === 'immo') {
+      if (!hasImmo) continue;
+      note = { key: spec.key, type: 'immo', title: spec.title };
+    } else if (spec.type === 'cp_var') {
+      note = { key: spec.key, type: 'cp_var', title: spec.title };
+    } else {
+      const [cur, prev] = spec.state === 'bilan' ? [cumul, cumulPrev] : [year, yearPrev];
+      const sections = spec.parts.map((part) => {
+        const accounts = new Map();
+        for (const [i, bal] of [[0, cur], [1, prev || []]]) {
+          for (const a of pick(bal, part.inc, part.exc)) {
+            const v = amountOf(a, part.mode);
+            if (!v) continue;
+            const row = accounts.get(a.account) || { account: a.account, label: labelOf(a.account) || '', amount: 0, prev: 0 };
+            if (i === 0) row.amount += v; else row.prev += v;
+            accounts.set(a.account, row);
+          }
+        }
+        return { title: part.title || '', rows: [...accounts.values()].sort((x, y) => x.account.localeCompare(y.account)) };
+      });
+      if (spec.prior) {
+        // Résultats d'exercices antérieurs encore en charges et produits (pas d'à-nouveaux).
+        const prior = (c, y) => (c ? -net(c, ['6', '7']) - netResult(y) : 0);
+        const p = { account: '', label: 'Résultats antérieurs non repris en à-nouveaux', amount: prior(cumul, year), prev: two ? prior(cumulPrev, yearPrev) : 0 };
+        if (p.amount || p.prev) sections[0].rows.push(p);
+      }
+      if (!sections.some((s) => s.rows.length)) continue;
+      const sum = (k) => sections.reduce((t, s) => t + s.rows.reduce((u, r) => u + r[k], 0), 0);
+      note = { key: spec.key, type: 'detail', title: spec.title, sections: sections.filter((s) => s.rows.length), total: sum('amount'), prev: two ? sum('prev') : null };
+    }
+    note.num = ++num;
+    for (const k of spec.keys) refs[spec.state][k] = note.num;
+    list.push(note);
+  }
+  return { list, refs };
+}
+
 // Flux : chaque compte de bilan est rangé dans une rubrique ; l'effet sur la trésorerie
 // est l'opposé de son mouvement (débit − crédit). Toute écriture étant équilibrée, la
 // somme des flux égale exactement la variation de la trésorerie.

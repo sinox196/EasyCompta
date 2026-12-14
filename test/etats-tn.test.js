@@ -116,3 +116,29 @@ test('flux de trésorerie, modèle de référence : ventilation par contrepartie
   assert.equal(f.variation, 2380 - 1190 - 23 - 300 - 50 - 5000 + 20000);
   assert.equal(v.fin_tresorerie, 1000 + f.variation);
 });
+
+test('notes détaillées : total de chaque note = montant de la rubrique, numéros reportés', async () => {
+  const { detailNotes, bilanTN, resultatTN } = await import('../src/accounting/etats-tn.js');
+  const B = (account, debit, credit) => ({ account, debit, credit });
+  const year = [B('70510000', 0, 5000), B('64000000', 3000, 0), B('68150000', 500, 0), B('65160000', 40, 0)];
+  const cumul = [
+    B('10100000', 0, 2000), B('15100000', 0, 500), B('22400000', 1500, 0), B('28240000', 0, 300),
+    B('41110001', 900, 0), B('41110002', 0, 100), B('40110001', 50, 0), B('40110002', 0, 700),
+    B('43860000', 2200, 0), B('43671000', 0, 800), B('53210000', 0, 60), B('54110000', 700, 0), B('50500000', 0, 470),
+    ...year,
+  ];
+  const b = bilanTN(cumul, year);
+  const lines = [...b.actif, ...b.passif];
+  const r = resultatTN(year);
+  const { list, refs } = detailNotes({ cumul, year, labelOf: () => 'x', hasImmo: true });
+  for (const nt of list.filter((n) => n.type === 'detail')) {
+    const [src, ref] = r.some((l) => l.key === nt.key) && refs.resultat[nt.key] === nt.num ? [r, refs.resultat] : [lines, refs.bilan];
+    const sum = src.filter((l) => ref[l.key] === nt.num).reduce((t, l) => t + l.amount, 0);
+    assert.equal(nt.total, sum, `note ${nt.title}`);
+  }
+  assert.equal(list[0].type, 'immo');
+  const ac = list.find((n) => n.key === 'autres_ac');
+  assert.deepEqual(ac.sections[0].rows.map((x) => x.account), ['40110001', '43860000']);
+  assert.ok(refs.bilan.autres_ac && refs.bilan.clients && refs.resultat.personnel);
+  assert.ok(!list.some((n) => n.key === 'stocks')); // note vide : pas de numéro
+});
