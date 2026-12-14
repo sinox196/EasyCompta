@@ -255,14 +255,14 @@ export function movementLines(fileSoldes, currentSoldes) {
 
 // Balance de l'exercice telle qu'EasyCompta la présente (à-nouveaux de l'année + mouvements),
 // hors import précédent de la balance de l'exercice (remplacé).
-async function yearSoldes(companyId, year) {
+async function yearSoldes(companyId, year, exclude = ['exercice', 'reprise']) {
   const { rows } = await query(
     `SELECT l.account, sum(l.debit) AS debit, sum(l.credit) AS credit
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
       WHERE e.company_id = $1 AND e.entry_date BETWEEN $2::date AND $3::date
-        AND COALESCE(e.opening, '') NOT IN ('exercice', 'reprise') AND ${openingFilter('e', '$2::date')}
+        AND COALESCE(e.opening, '') <> ALL($4::text[]) AND ${openingFilter('e', '$2::date')}
       GROUP BY l.account`,
-    [companyId, `${year}-01-01`, `${year}-12-31`]
+    [companyId, `${year}-01-01`, `${year}-12-31`, exclude]
   );
   return new Map(rows.map((r) => [r.account, toMillimes(r.debit) - toMillimes(r.credit)]).filter(([, s]) => s));
 }
@@ -284,12 +284,51 @@ async function writeEntry(client, companyId, { journal, date, piece, label, open
   return rows[0].id;
 }
 
+// Balances des exercices suivants déjà importés, telles qu'elles sont avant un changement
+// d'un exercice antérieur : elles restent la cible quand leurs à-nouveaux changent.
+async function laterTargets(companyId, year) {
+  const { rows } = await query(
+    `SELECT DISTINCT date_part('year', entry_date)::int AS y FROM entries
+      WHERE company_id = $1 AND opening = 'exercice' AND date_part('year', entry_date) > $2 ORDER BY 1`,
+    [companyId, year]
+  );
+  const out = [];
+  for (const r of rows) out.push({ year: r.y, target: await yearSoldes(companyId, r.y, []) });
+  return out;
+}
+
+// Recalcule l'écriture BAL de chaque exercice suivant pour qu'il garde sa balance de clôture.
+async function refreshLater(companyId, targets) {
+  if (!targets.length) return;
+  const plan = await loadPlan(companyId);
+  for (const { year, target } of targets) {
+    const lines = movementLines(target, await yearSoldes(companyId, year, ['exercice'])).map((l) => {
+      const acc = plan.get(l.account);
+      return { ...l, account_label: acc?.label || '', third_party: acc?.auxiliary ? acc.label : '' };
+    });
+    await withTransaction(async (client) => {
+      await client.query(
+        `DELETE FROM entries WHERE company_id = $1 AND date_part('year', entry_date) = $2 AND opening = 'exercice'`,
+        [companyId, year]
+      );
+      if (lines.length) {
+        await writeEntry(client, companyId, {
+          journal: 'OD', date: `${year}-12-31`, piece: `BAL-${year}`, opening: 'exercice',
+          label: `Mouvements de l'exercice ${year} (balance importée)`, lines,
+        });
+      }
+    });
+    await syncOpenings(companyId);
+  }
+}
+
 /**
  * Importe la balance de clôture de l'exercice `year`.
  * @param {{account:string, label:string, debit:number, credit:number}[]} rows soldes du fichier (millimes)
  */
 export async function importYearBalance(companyId, year, rows) {
   const notes = [];
+  const later = await laterTargets(companyId, year);
   const plan = await loadPlan(companyId);
   // Comptes du fichier traduits comme à l'ouverture (même compte de détail).
   const fileSoldes = new Map();
@@ -309,7 +348,7 @@ export async function importYearBalance(companyId, year, rows) {
         AND COALESCE(e.opening, '') <> 'reprise'`,
     [companyId, year]
   );
-  if (!an.length) notes.push(`Pas de balance d'ouverture ${year} : tous les soldes du fichier sont traités comme des mouvements de ${year}. Importez d'abord la balance de clôture ${year - 1} dans l'ouverture ${year} pour des flux de trésorerie justes.`);
+  if (!an.length) notes.push(`Pas de balance d'ouverture ${year} : tous les soldes du fichier sont traités comme des mouvements de ${year}. Pour des flux de trésorerie ${year} justes, importez aussi la balance de clôture ${year - 1} (exercice ${year - 1}).`);
   const anLines = an.map((l) => ({ account: l.account, debit: toMillimes(l.debit), credit: toMillimes(l.credit) }));
   // Fichier identique à l'ouverture : c'est la même balance, pas celle de l'exercice.
   const anSoldes = new Map();
@@ -351,16 +390,20 @@ export async function importYearBalance(companyId, year, rows) {
   });
   if (repLines.length) notes.push(`La balance d'ouverture ${year} contenait des charges et produits : ils sont soldés au 01/01/${year} et le résultat ${year - 1} (${reprise.result >= 0 ? 'bénéfice' : 'perte'} de ${fmt(Math.abs(reprise.result))} DT) est repris en ${reprise.result >= 0 ? '13100000' : '13500000'}.`);
   await syncOpenings(companyId);
+  await refreshLater(companyId, later);
+  if (later.length) notes.push(`Exercice${later.length > 1 ? 's' : ''} ${later.map((l) => l.year).join(', ')} déjà importé${later.length > 1 ? 's' : ''} : écriture${later.length > 1 ? 's' : ''} BAL recalculée${later.length > 1 ? 's' : ''} pour garder la balance de clôture du fichier.`);
   const mv = odLines.reduce((t, l) => t + l.debit, 0);
   return { id, lines: odLines.length, total: fromMillimes(mv), notes };
 }
 
 export async function deleteYearBalance(companyId, year) {
+  const later = await laterTargets(companyId, year);
   await query(
     `DELETE FROM entries WHERE company_id = $1 AND date_part('year', entry_date) = $2 AND opening IN ('exercice', 'reprise')`,
     [companyId, year]
   );
   await syncOpenings(companyId);
+  await refreshLater(companyId, later);
 }
 
 export async function yearBalanceStatus(companyId, year) {
