@@ -21,7 +21,8 @@ import { vendorRouter } from './routes/vendor.js';
 import { relayRouter } from './routes/relay.js';
 import { localRouter } from './routes/local.js';
 import { aiGateway } from './routes/ai-gateway.js';
-import { LOCAL, loadLicense, licenseGuard } from './local.js';
+import { latestInstaller } from './release.js';
+import { LOCAL, loadLicense, licenseGuard, ensureLicenseAdmin } from './local.js';
 import { startRelayClient, importInstallerLicense } from './relay-client.js';
 import { startBackups } from './backup.js';
 
@@ -91,11 +92,9 @@ app.get('/scan', (req, res) => res.sendFile(path.join(publicDir, 'scan.html')));
 app.get('/relais', (req, res) => res.sendFile(path.join(publicDir, 'relais.html')));
 // Installateur Windows à télécharger (serveur de l'éditeur) : /telecharger
 if (!LOCAL) {
-  const dir = path.join(publicDir, '..', 'telechargement');
   app.get('/telecharger', (req, res) => {
-    const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^EasyCompta-Setup-[\d.]+\.exe$/.test(f)) : [];
-    const last = files.sort((x, y) => x.localeCompare(y, undefined, { numeric: true })).pop();
-    return last ? res.download(path.join(dir, last)) : res.status(404).send('Installateur indisponible');
+    const last = latestInstaller();
+    return last ? res.download(last.file) : res.status(404).send('Installateur indisponible');
   });
 }
 app.get('/{*splat}', (req, res) => res.sendFile(path.join(publicDir, 'index.html')));
@@ -113,6 +112,7 @@ async function main() {
   await ensureAllPlans();
   await loadLicense();
   await importInstallerLicense().catch((err) => console.warn('[licence] clé de l\'installateur :', err.message));
+  await ensureLicenseAdmin().catch((err) => console.warn('[licence] compte administrateur :', err.message));
   app.listen(port, () => console.log(`EasyCompta en ligne sur le port ${port}${LOCAL ? ' (version installée au cabinet)' : ''}`));
   if (process.env.WORKER_DISABLED !== '1') startWorker();
   startRelayClient();

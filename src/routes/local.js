@@ -3,7 +3,8 @@ import { Router } from 'express';
 import QRCode from 'qrcode';
 import { requireAuth } from '../auth.js';
 import { verifyLicense } from '../license.js';
-import { LOCAL, CLOUD_URL, VERSION, publicLicenseInfo, saveLicense, licenseAllows } from '../local.js';
+import { LOCAL, CLOUD_URL, VERSION, publicLicenseInfo, saveLicense, licenseAllows, registerOpen, latestVersion } from '../local.js';
+import { newer } from '../release.js';
 import { checkIn, cloud } from '../relay-client.js';
 import { activateLicense } from '../machine.js';
 import { BACKUPS, backupDir, listBackups, backupNow, setBackupDir, restoreBackup } from '../backup.js';
@@ -13,8 +14,11 @@ import path from 'node:path';
 export const localRouter = Router();
 
 // Lu par le site au démarrage : mode (cloud ou installé au cabinet) et état de la licence.
-localRouter.get('/config', (req, res) => {
-  res.json(LOCAL ? { mode: 'local', version: VERSION, cloud_url: CLOUD_URL, license: publicLicenseInfo(), backups: BACKUPS } : { mode: 'cloud' });
+localRouter.get('/config', async (req, res) => {
+  if (!LOCAL) return res.json({ mode: 'cloud' });
+  // Nouvelle version annoncée par l'éditeur : lien de téléchargement de l'installateur.
+  const update = newer(latestVersion(), VERSION) ? { version: latestVersion(), url: `${CLOUD_URL}/telecharger` } : null;
+  res.json({ mode: 'local', version: VERSION, cloud_url: CLOUD_URL, license: publicLicenseInfo(), backups: BACKUPS, register: await registerOpen(), update });
 });
 
 function requireLocalAdmin(req, res, next) {

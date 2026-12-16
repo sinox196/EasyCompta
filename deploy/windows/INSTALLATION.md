@@ -1,6 +1,6 @@
 # EasyCompta au cabinet — installation sous Windows
 
-Un seul fichier : **EasyCompta-Setup-1.0.1.exe**. Il contient tout le nécessaire : le programme, Node.js et la base de données. Il n'y a rien d'autre à installer (pas de Docker, pas de PostgreSQL).
+Un seul fichier : **EasyCompta-Setup-1.0.2.exe**. Il contient tout le nécessaire : le programme, Node.js et la base de données. Il n'y a rien d'autre à installer (pas de Docker, pas de PostgreSQL).
 
 ## Avant de commencer
 
@@ -12,7 +12,7 @@ Un seul fichier : **EasyCompta-Setup-1.0.1.exe**. Il contient tout le nécessair
 
 ## Installation
 
-1. Double-cliquez sur **EasyCompta-Setup-1.0.1.exe** et acceptez la demande d'autorisation de Windows.
+1. Double-cliquez sur **EasyCompta-Setup-1.0.2.exe** et acceptez la demande d'autorisation de Windows.
 2. **Dossier d'installation** : vous pouvez laisser la valeur proposée.
 3. **Données et sauvegardes** : utilisez les boutons **Parcourir…** pour choisir deux dossiers.
    - **Dossier des données** : c'est là qu'est toute la comptabilité (par défaut `C:\EasyCompta\Donnees`).
@@ -20,13 +20,22 @@ Un seul fichier : **EasyCompta-Setup-1.0.1.exe**. Il contient tout le nécessair
 4. **Clé de licence** : collez la clé ou cliquez sur **Ouvrir le fichier licence…**, puis cliquez sur **Suivant**. La clé est vérifiée et activée pour cet ordinateur.
    - « déjà activée sur un autre ordinateur » : la clé a déjà servi ailleurs. Contactez l'éditeur.
    - « pas de connexion » : vérifiez internet, puis cliquez à nouveau sur **Suivant**.
-5. À la fin, cochez **Ouvrir EasyCompta maintenant**. Créez ensuite le compte du cabinet (premier utilisateur = administrateur).
+5. À la fin, cochez **Ouvrir EasyCompta maintenant**. Connectez-vous avec l'**email et le mot de passe du fichier licence** : c'est le compte administrateur du cabinet. Changez ensuite ce mot de passe (**🔑 Mon mot de passe**, en bas du menu).
 
 L'installation ajoute :
 
 - l'icône **EasyCompta** sur le bureau et dans le menu Démarrer, avec aussi **Arrêter EasyCompta** et **Désinstaller** ;
 - le démarrage automatique d'EasyCompta avec Windows ;
 - une règle du pare-feu pour que les autres postes du réseau du cabinet puissent y accéder.
+
+## Comptes des collaborateurs
+
+Il n'y a pas d'inscription libre. L'administrateur crée les comptes dans **🏢 Mon cabinet** (dernière ligne du menu, visible par les administrateurs seulement) :
+
+- **Créer le compte d'un collaborateur** : nom, email et mot de passe, à lui transmettre ;
+- ou **Inviter un collaborateur** : il choisit lui-même son mot de passe avec le lien.
+
+Le nombre de comptes est limité par la licence (administrateur compris). Pour en ajouter, contactez l'éditeur : la nouvelle limite arrive toute seule dans EasyCompta, en moins de 10 minutes si internet est disponible.
 
 ## Les autres postes du cabinet
 
@@ -46,7 +55,7 @@ Le scan des factures par téléphone fonctionne même hors du cabinet, grâce au
 
 ## Mise à jour
 
-Lancez le nouvel `EasyCompta-Setup-x.y.z.exe`. Les dossiers et la licence déjà en place sont gardés : laissez le champ de la clé vide. EasyCompta est arrêté puis redémarré automatiquement.
+Quand une nouvelle version sort, EasyCompta l'annonce en bas du menu (**⬆ Nouvelle version**). Téléchargez l'installateur (le lien du menu, ou https://easycompta-production.up.railway.app/telecharger), puis lancez `EasyCompta-Setup-x.y.z.exe` sur l'ordinateur où EasyCompta est installé. Les dossiers et la licence déjà en place sont gardés : laissez le champ de la clé vide. EasyCompta est arrêté puis redémarré automatiquement.
 
 ## Désinstallation
 

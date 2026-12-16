@@ -2,7 +2,7 @@
 // Sans licence valide (absente, expirée ou suspendue par l'éditeur), la comptabilité reste
 // consultable et exportable, mais rien ne peut être modifié et l'IA ne lit plus les documents.
 import { readFileSync } from 'node:fs';
-import { query } from './db.js';
+import { query, withTransaction } from './db.js';
 import { verifyLicense } from './license.js';
 import { machineId } from './machine.js';
 import { setSessionsNotBefore } from './auth.js';
@@ -47,6 +47,7 @@ export async function loadLicense() {
   suspended = (await getSetting('license_suspended')) || '';
   activatedFor = (await getSetting('license_activated')) || '';
   setSessionsNotBefore(await getSetting('sessions_not_before'));
+  latest = await getSetting('latest_version');
   const at = await getSetting('license_checked_at');
   lastCheck = at ? new Date(at) : null;
 }
@@ -77,7 +78,64 @@ export async function saveLicense(newToken, { activated } = {}) {
   await setSetting('license', token || null);
   await setSetting('license_suspended', null);
   if (activated) await markActivated();
+  await ensureLicenseAdmin();
 }
+
+// --- Comptes du cabinet ------------------------------------------------------------------
+// La licence donne le compte administrateur (email + empreinte du mot de passe remis dans
+// le fichier licence) et le nombre d'utilisateurs. Pas d'inscription libre : l'administrateur
+// crée les comptes de ses collaborateurs, dans la limite de la licence.
+
+const licensePayload = () => verifyLicense(token).license || null;
+/** Nombre d'utilisateurs permis par la licence (0 : sans limite, anciennes licences). */
+export const licenseSeats = () => (LOCAL ? Number(licensePayload()?.users) || 0 : 0);
+
+export async function cabinetUserCount() {
+  const { rows } = await query(`SELECT count(*)::int AS n FROM users WHERE kind <> 'client'`);
+  return rows[0].n;
+}
+
+/** Refuse un compte de plus quand la licence est complète (version installée seulement). */
+export async function checkSeat() {
+  const seats = licenseSeats();
+  if (!seats) return;
+  const used = await cabinetUserCount();
+  if (used >= seats) {
+    throw Object.assign(new Error(`Votre licence comprend ${seats} utilisateur${seats > 1 ? 's' : ''} (${used} déjà créé${used > 1 ? 's' : ''}). Pour en ajouter, contactez l'éditeur.`), { status: 403 });
+  }
+}
+
+/** Inscription libre : site en ligne, ou ancienne licence sans compte administrateur (premier compte). */
+export async function registerOpen() {
+  if (!LOCAL) return true;
+  if (licensePayload()?.admin) return false;
+  return (await cabinetUserCount()) === 0;
+}
+
+/** Premier démarrage avec la licence : création du compte administrateur qu'elle désigne. */
+export async function ensureLicenseAdmin() {
+  const admin = LOCAL ? licensePayload()?.admin : null;
+  if (!admin?.email || !admin?.hash) return;
+  if ((await cabinetUserCount()) > 0) return;
+  const { createCabinetFor } = await import('./routes/cabinet.js');
+  await withTransaction(async (client) => {
+    const { rows } = await client.query(
+      `INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING RETURNING id`,
+      [String(admin.email).toLowerCase(), 'Administrateur', admin.hash]
+    );
+    if (rows[0]) await createCabinetFor(client, rows[0].id, licensePayload()?.cabinet);
+  });
+  console.log(`[licence] compte administrateur créé : ${admin.email}`);
+}
+
+// Dernière version de l'installateur annoncée par l'éditeur (vérification périodique).
+let latest = null;
+export async function setLatestVersion(v) {
+  if (!v || v === latest) return;
+  latest = String(v).slice(0, 20);
+  await setSetting('latest_version', latest);
+}
+export const latestVersion = () => latest;
 
 /** L'éditeur a accepté l'activation de cette licence sur cet ordinateur. */
 export async function markActivated() {
@@ -99,6 +157,7 @@ export function publicLicenseInfo() {
   return {
     status: s.status, ok: s.ok, message: s.message, days_left: s.days_left ?? null,
     id: l.id || null, cabinet: l.cabinet || null, expires: l.expires || null, ai: l.ai !== false, relay: l.relay !== false,
+    users: Number(l.users) || 0,
     checked_at: lastCheck ? lastCheck.toISOString() : null,
   };
 }

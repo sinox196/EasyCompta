@@ -4,7 +4,9 @@ import QRCode from 'qrcode';
 import { query, withTransaction } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { createPasswordReset } from './auth.js';
+import bcrypt from 'bcryptjs';
 import { AGENT_LEVELS } from '../agent.js';
+import { LOCAL, checkSeat, licenseSeats, cabinetUserCount } from '../local.js';
 
 // Espace du cabinet : chaque cabinet est séparé des autres. Ses utilisateurs
 // (administrateurs et collaborateurs) voient tous les dossiers du cabinet et le
@@ -76,7 +78,9 @@ cabinetRouter.get('/cabinet', async (req, res) => {
     const base = publicBaseUrl(req);
     invitations = rows.map((i) => ({ ...i, url: `${base}/invite?token=${i.token}` }));
   }
-  res.json({ cabinet: cabinet[0], me: { id: req.user.id, role: req.user.cabinet_role }, members, invitations });
+  // Version installée : nombre d'utilisateurs permis par la licence.
+  const seats = LOCAL ? { limit: licenseSeats(), used: await cabinetUserCount() } : null;
+  res.json({ cabinet: cabinet[0], me: { id: req.user.id, role: req.user.cabinet_role }, members, invitations, seats });
 });
 
 cabinetRouter.put('/cabinet', requireAdmin, async (req, res) => {
@@ -119,7 +123,36 @@ cabinetRouter.get('/cabinet/activity', async (req, res) => {
   res.json({ activity: rows.map((r) => ({ ...r, who_name: byId.get(r.who) || 'Ancien utilisateur' })) });
 });
 
+// Compte créé directement par l'administrateur (nom, email, mot de passe à transmettre au
+// collaborateur, qui pourra le changer). Version installée : limite de la licence.
+cabinetRouter.post('/cabinet/members', requireAdmin, async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const name = String(req.body?.name || '').trim().slice(0, 120);
+  const password = String(req.body?.password || '');
+  const role = CABINET_ROLES[req.body?.role] ? req.body.role : 'member';
+  if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'Email invalide' });
+  if (password.length < 8) return res.status(400).json({ error: 'Mot de passe : 8 caractères minimum' });
+  const { rows: exists } = await query('SELECT 1 FROM users WHERE email = $1', [email]);
+  if (exists[0]) return res.status(409).json({ error: 'Un compte existe déjà avec cet email' });
+  try {
+    await checkSeat();
+  } catch (err) {
+    return res.status(err.status || 403).json({ error: err.message });
+  }
+  const hash = await bcrypt.hash(password, 10);
+  const { rows } = await query(
+    `INSERT INTO users (email, name, password_hash, cabinet_id, cabinet_role) VALUES ($1, $2, $3, $4, $5) RETURNING id, email, name`,
+    [email, name, hash, req.user.cabinet_id, role]
+  );
+  res.json({ user: rows[0] });
+});
+
 cabinetRouter.post('/cabinet/invitations', requireAdmin, async (req, res) => {
+  try {
+    await checkSeat();
+  } catch (err) {
+    return res.status(err.status || 403).json({ error: err.message });
+  }
   const role = CABINET_ROLES[req.body?.role] ? req.body.role : 'member';
   const label = String(req.body?.label || '').trim().slice(0, 120);
   const token = crypto.randomBytes(18).toString('base64url');
