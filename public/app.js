@@ -2562,8 +2562,8 @@ function previousMonth() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 let declMonth = previousMonth();
-let declTab = 'verif';
 let declAll = false;
+const DECL_NAV = { rs: 'Retenues à la source', tfp: 'TFP', foprolos: 'FOPROLOS', dc: 'Droit de consommation', tva: 'TVA', autres: 'Autres taxes', timbre: 'Timbre', cl: 'TCL' };
 const declOpen = new Set();
 
 async function viewDeclaration() {
@@ -2631,7 +2631,7 @@ async function viewDeclaration() {
       <td class="num">${amt(x.base)}${x.manual?.base ? ' ✎' : ''}</td>
       <td class="num">${rateTxt(x)}</td>
       <td class="num"><b>${amt(x.amount)}</b>${x.manual?.amount ? ' ✎' : ''}${x.negative ? ' <span title="Montant négatif : vérifiez les écritures">⚠</span>' : ''}</td>
-      <td><button class="small ghost r-open" data-id="${x.id}" aria-expanded="${open}">${open ? '▾' : '▸'} Détail</button></td>
+      <td><button class="small r-open${open ? ' open' : ''}" data-id="${x.id}" aria-expanded="${open}">${open ? '▾' : '▸'} Détail</button></td>
     </tr>${open ? detailRows(x) : ''}`;
   };
 
@@ -2639,7 +2639,7 @@ async function viewDeclaration() {
     const rows = d.rubriques.filter((x) => x.section === s.id && (declAll || x.active || Number(x.amount) || Number(x.base)));
     if (!rows.length && s.id !== 'tva') return '';
     const tot = d.summary.find((y) => y.section === s.id)?.amount;
-    return `<div class="card">
+    return `<div class="card decl-anchor" id="decl-sec-${s.id}">
       <div class="row"><h3 style="margin:0">${esc(s.fr)}</h3><span class="small muted" dir="rtl" lang="ar">${esc(s.ar)}</span><span class="spacer"></span><b>${money(tot)}</b></div>
       ${rows.length ? `<div class="table-wrap"><table class="decl-table">
         <thead><tr><th style="width:28px">✓</th><th>N°</th><th>Rubrique</th><th>Comptes</th><th class="num">Base</th><th class="num">Taux</th><th class="num">Montant</th><th></th></tr></thead>
@@ -2654,19 +2654,24 @@ async function viewDeclaration() {
     </div>`;
   };
 
+  const pdfUrl = `/api/companies/${c.id}/declaration/${d.month}/pdf`;
+  const navItems = [
+    ...d.sections.filter((s) => sectionCard(s)).map((s) => ({ id: `decl-sec-${s.id}`, label: DECL_NAV[s.id] || s.fr, amount: d.summary.find((y) => y.section === s.id)?.amount })),
+    { id: 'decl-recap', label: 'Récapitulatif', amount: d.total },
+    { id: 'decl-form', label: '📄 Formulaire officiel' },
+  ];
   main().innerHTML = `
-    <div class="page-head no-print"><h1>Déclaration fiscale mensuelle</h1>
-      <input type="month" id="decl-month" value="${d.month}" style="width:auto">
-      ${validated ? `<span class="badge validated">Validée${d.validated_at ? ` le ${fmtDate(String(d.validated_at).slice(0, 10))}` : ''}${d.validated_by ? ` par ${esc(d.validated_by)}` : ''}</span>` : '<span class="badge draft">Brouillon</span>'}
-      <span class="spacer"></span>
-      <button id="decl-export">⬇ Excel</button><button id="print">🖨 Imprimer / PDF</button>
-      ${d.can_edit ? (validated ? '<button id="decl-reopen">Rouvrir</button>' : `<button class="primary" id="decl-validate" ${nDone < nCheck ? 'title="Cochez d\'abord toutes les rubriques"' : ''}>✓ Valider la déclaration</button>`) : ''}
+    <div class="decl-sticky no-print">
+      <div class="page-head"><h1>Déclaration mensuelle</h1>
+        <input type="month" id="decl-month" value="${d.month}" style="width:auto">
+        ${validated ? `<span class="badge validated">Validée${d.validated_at ? ` le ${fmtDate(String(d.validated_at).slice(0, 10))}` : ''}${d.validated_by ? ` par ${esc(d.validated_by)}` : ''}</span>` : '<span class="badge draft">Brouillon</span>'}
+        <span class="decl-progress${nDone === nCheck ? ' done' : ''}" title="Rubriques vérifiées">✓ ${nDone}/${nCheck}</span>
+        <span class="spacer"></span>
+        <button class="small" id="decl-export">⬇ Excel</button><button class="small" id="decl-pdf">📄 Exporter PDF</button><button class="small" id="decl-print">🖨 Imprimer</button>
+        ${d.can_edit ? (validated ? '<button class="small" id="decl-reopen">Rouvrir</button>' : `<button class="small primary" id="decl-validate" ${nDone < nCheck ? 'title="Cochez d\'abord toutes les rubriques"' : ''}>✓ Valider la déclaration</button>`) : ''}
+      </div>
+      <nav class="tabs etat-tabs decl-nav" aria-label="Rubriques de la déclaration">${navItems.map((n, i) => `<button data-go="${n.id}" class="${i === 0 ? 'active' : ''}">${esc(n.label)}${n.amount !== undefined ? ` <span class="decl-nav-amt">${money(n.amount)}</span>` : ''}</button>`).join('')}</nav>
     </div>
-    <div class="tabs no-print" role="tablist" style="max-width:560px">
-      <button data-tab="verif" class="${declTab === 'verif' ? 'active' : ''}">1. Vérification des comptes (${nDone}/${nCheck})</button>
-      <button data-tab="form" class="${declTab === 'form' ? 'active' : ''}">2. Formulaire officiel</button>
-    </div>
-    ${declTab === 'verif' ? `
     <div class="no-print">
       <div class="card">
         <div class="row" style="align-items:flex-start">
@@ -2693,7 +2698,7 @@ async function viewDeclaration() {
       ${d.settlements_excluded ? `<p class="small muted">${d.settlements_excluded} écriture(s) de paiement ou de liquidation d'impôts (uniquement des comptes 43…, 4468 et de trésorerie) sont écartées du calcul.</p>` : ''}
       <label class="small decl-all"><input type="checkbox" id="decl-all" ${declAll ? 'checked' : ''}> Afficher toutes les rubriques du formulaire (pour affecter des comptes)</label>
       ${d.sections.map(sectionCard).join('')}
-      <div class="card">
+      <div class="card decl-anchor" id="decl-recap">
         <h3 style="margin-top:0">Récapitulatif à payer</h3>
         <div class="table-wrap"><table>
           <thead><tr><th>Impôt / taxe</th><th class="num">Montant (DT)</th></tr></thead>
@@ -2708,7 +2713,13 @@ async function viewDeclaration() {
           <thead><tr><th>Fournisseur</th><th>Facture</th><th class="num">Retenue</th></tr></thead>
           <tbody>${d.withholding_detected.map((r) => `<tr><td><a href="#/documents/${r.document_id}">${esc(r.supplier)}</a></td><td>${esc(r.number)}</td><td class="num">${money(r.amount)}</td></tr>`).join('')}</tbody>
         </table></div></div>` : ''}
-    </div>` : declarationForm(d)}`;
+      <div class="card decl-anchor" id="decl-form">
+        <div class="row"><h3 style="margin:0">Formulaire officiel de la DGI</h3><span class="small muted" dir="rtl" lang="ar">التصريح الشهري بالأداءات</span><span class="spacer"></span>
+          <button class="small" id="decl-pdf2">📄 Exporter PDF</button><button class="small" id="decl-print2">🖨 Imprimer</button></div>
+        <p class="small muted" style="margin:6px 0 10px">Le document officiel de l'administration, rempli avec les montants ${validated ? 'validés' : 'du brouillon'} ci-dessus.${validated ? '' : ' Validez la déclaration avant de le déposer.'}</p>
+        <iframe class="decl-pdf-frame" id="decl-frame" title="Formulaire officiel rempli" loading="lazy" src="${pdfUrl}#view=FitH"></iframe>
+      </div>
+    </div>`;
 
   const reload = () => viewDeclaration();
   const act = async (fn) => { try { await fn(); await reload(); } catch (e) { toast(e.message, 'error'); } };
@@ -2716,7 +2727,33 @@ async function viewDeclaration() {
   const q = (sel) => main().querySelector(sel);
 
   q('#decl-month').addEventListener('change', (e) => { if (e.target.value) { declMonth = e.target.value; if (Number(declMonth.slice(0, 4)) !== state.year) setYear(Number(declMonth.slice(0, 4))); else viewDeclaration(); } });
-  main().querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { declTab = b.dataset.tab; reload(); }));
+  // Barre des rubriques : aller à la section, et suivre la section visible.
+  const navBtns = [...main().querySelectorAll('[data-go]')];
+  const setActive = (id) => navBtns.forEach((b) => {
+    const on = b.dataset.go === id;
+    b.classList.toggle('active', on);
+    if (on) b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
+  navBtns.forEach((b) => b.addEventListener('click', () => {
+    setActive(b.dataset.go);
+    main().querySelector(`#${b.dataset.go}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
+  // Hauteur de la barre : les sections s'arrêtent juste en dessous quand on y va.
+  const barH = q('.decl-sticky').offsetHeight;
+  main().style.setProperty('--decl-bar', `${barH}px`);
+  let lockSpy = 0;
+  navBtns.forEach((b) => b.addEventListener('click', () => { lockSpy = Date.now() + 1200; }));
+  const anchors = [...main().querySelectorAll('.decl-anchor')];
+  if (anchors.length && 'IntersectionObserver' in window) {
+    const seen = new Map();
+    const spy = new IntersectionObserver((entries) => {
+      entries.forEach((e) => seen.set(e.target.id, e.isIntersecting));
+      if (Date.now() < lockSpy) return;
+      const first = anchors.find((a) => seen.get(a.id));
+      if (first) setActive(first.id);
+    }, { rootMargin: `-${barH + 20}px 0px -55% 0px` });
+    anchors.forEach((a) => spy.observe(a));
+  }
   q('#decl-all')?.addEventListener('change', (e) => { declAll = e.target.checked; reload(); });
   main().querySelectorAll('.r-open').forEach((b) => b.addEventListener('click', () => { const id = b.dataset.id; if (declOpen.has(id)) declOpen.delete(id); else declOpen.add(id); reload(); }));
   main().querySelectorAll('.r-check').forEach((b) => b.addEventListener('change', () => act(() => saveDraft({ checks: { ...d.checks, [b.dataset.id]: b.checked } }))));
@@ -2748,19 +2785,44 @@ async function viewDeclaration() {
     act(() => saveDraft({ overrides: o }));
   });
   q('#decl-validate')?.addEventListener('click', () => act(async () => {
-    if (nDone < nCheck) { declTab = 'verif'; throw new Error(`Cochez d'abord les ${nCheck - nDone} rubrique(s) restante(s).`); }
+    if (nDone < nCheck) { throw new Error(`Cochez d'abord les ${nCheck - nDone} rubrique(s) restante(s).`); }
     if (d.drafts && !confirm(`${d.drafts} écriture(s) du mois sont encore « À vérifier ». Valider quand même la déclaration ?`)) return;
     await api(`/companies/${c.id}/declaration/${d.month}/validate`, { method: 'POST' });
-    declTab = 'form';
-    toast('Déclaration validée');
+    toast('Déclaration validée : le formulaire officiel est prêt en bas de page');
   }));
   q('#decl-reopen')?.addEventListener('click', () => act(async () => {
     if (!confirm('Rouvrir la déclaration ? Les montants seront recalculés à partir des écritures actuelles.')) return;
     await api(`/companies/${c.id}/declaration/${d.month}/reopen`, { method: 'POST' });
   }));
-  q('#print').addEventListener('click', () => {
-    if (declTab !== 'form') { declTab = 'form'; reload().then(() => window.print()); } else window.print();
-  });
+  // Formulaire officiel : téléchargement du PDF, ou impression du PDF lui-même (pas de la page).
+  const exportPdf = () => {
+    const a = document.createElement('a');
+    a.href = `${pdfUrl}?download=1`;
+    a.download = `declaration-${c.name}-${d.month}.pdf`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+  };
+  const frame = q('#decl-frame');
+  frame.addEventListener('load', () => { frame.dataset.ready = '1'; });
+  const printPdf = async () => {
+    if (!frame.dataset.ready) {
+      // L'aperçu se charge seulement quand on y arrive : on le charge avant d'imprimer.
+      frame.loading = 'eager';
+      await new Promise((ok) => { frame.addEventListener('load', ok, { once: true }); frame.src = frame.src; });
+      await new Promise((ok) => setTimeout(ok, 400));
+    }
+    try {
+      frame.contentWindow.focus();
+      frame.contentWindow.print();
+    } catch {
+      window.open(pdfUrl, '_blank');
+    }
+  };
+  q('#decl-pdf').addEventListener('click', exportPdf);
+  q('#decl-pdf2').addEventListener('click', exportPdf);
+  q('#decl-print').addEventListener('click', printPdf);
+  q('#decl-print2').addEventListener('click', printPdf);
   q('#decl-export').addEventListener('click', (ev) => {
     const row = (x) => [x.n, x.fr, x.accounts.amount.join(', '), x.base === null ? null : Number(x.base), x.rate, Number(x.amount)];
     downloadExcel(c.id, {
@@ -2785,94 +2847,6 @@ async function viewDeclaration() {
       filter: false,
     }, ev.currentTarget);
   });
-}
-
-// Formulaire officiel « التصريح الشهري بالأداءات », rempli avec les montants de la déclaration.
-function declarationForm(d) {
-  const [year, month] = d.month.split('-');
-  const v = (x) => (x === null || x === undefined || !Number(x) ? '' : money(x));
-  const rate = (x) => (x.rate === null || x.rate === undefined ? '' : `%${String(x.rate).replace('.', ',')}`);
-  const sec = (id) => d.rubriques.filter((x) => x.section === id);
-  const tot = (id) => d.summary.find((s) => s.section === id)?.amount;
-  const box = (on) => `<span class="dgi-box">${on ? 'X' : ''}</span>`;
-  const rs = sec('rs');
-  const tvaRows = d.rubriques.filter((x) => x.section === 'tva');
-  const col = tvaRows.filter((x) => x.kind === 'collectee');
-  const ded = tvaRows.filter((x) => x.kind === 'deductible');
-  const has = (id) => Number(tot(id)) > 0;
-  return `
-  <div class="dgi" dir="rtl" lang="ar">
-    <h2 class="dgi-title">التصريح الشهري بالأداءات</h2>
-    <table class="dgi-grid dgi-head"><tbody>
-      <tr><td>رمز التصريح</td><td>0 (تلقائي)</td><td>الشهر</td><td class="mono">${month}</td><td>السنة</td><td class="mono">${year}</td></tr>
-      <tr><td>المعرف الجبائي</td><td colspan="5" class="mono" dir="ltr" style="text-align:right">${esc(d.company.matricule_fiscal || '')}</td></tr>
-      <tr><td>الاسم واللقب أو الاسم الاجتماعي</td><td colspan="5">${esc(d.company.name)}</td></tr>
-      <tr><td>العنوان أو المقر الاجتماعي</td><td colspan="5"></td></tr>
-      <tr><td>النشاط</td><td colspan="5">${esc(d.company.activity || '')}</td></tr>
-    </tbody></table>
-    <p class="dgi-sub">نوع الأداء أو المعلوم المدفوع على أساس هذا التصريح</p>
-    <div class="dgi-types">
-      ${box(has('rs'))} الخصم من المورد ${box(has('tfp'))} الأداء على التكوين المهني ${box(has('foprolos'))} المساهمة في صندوق النهوض بالمسكن لفائدة الأجراء
-      ${box(has('dc'))} المعلوم على الاستهلاك ${box(has('tva'))} الأداء على القيمة المضافة ${box(has('autres'))} معاليم أخرى على رقم المعاملات
-      ${box(has('timbre'))} معلوم الطابع الجبائي ${box(has('cl'))} المعلوم على المؤسسات
-    </div>
-
-    <h3 class="dgi-sec">الخصم من المورد</h3>
-    <table class="dgi-grid"><thead><tr><th>البيانات</th><th>أساس الخصم (د)</th><th>النسبة</th><th>مبلغ الخصم (د)</th></tr></thead>
-      <tbody>${rs.map((x) => `<tr><td>${x.n ? `${x.n}- ` : ''}${esc(x.ar)}</td><td class="num">${v(x.base)}</td><td class="num">${rate(x)}</td><td class="num">${v(x.amount)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td colspan="3">المجموع</td><td class="num">${money(tot('rs'))}</td></tr></tfoot></table>
-
-    <h3 class="dgi-sec">الأداء على التكوين المهني</h3>
-    <table class="dgi-grid"><thead><tr><th>البيانات</th><th>أساس الأداء (د)</th><th>النسبة</th><th>الأداء المستوجب (د)</th></tr></thead>
-      <tbody>${sec('tfp').map((x) => `<tr><td>${esc(x.ar)}</td><td class="num">${v(x.base)}</td><td class="num">${rate(x)}</td><td class="num">${v(x.amount)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td colspan="3">المجموع</td><td class="num">${money(tot('tfp'))}</td></tr></tfoot></table>
-
-    <h3 class="dgi-sec">المساهمة في صندوق النهوض بالمسكن لفائدة الأجراء</h3>
-    <table class="dgi-grid"><thead><tr><th>أساس المساهمة (د)</th><th>النسبة</th><th>المساهمة المستوجبة (د)</th></tr></thead>
-      <tbody>${sec('foprolos').map((x) => `<tr><td class="num">${v(x.base)}</td><td class="num">${rate(x)}</td><td class="num">${v(x.amount)}</td></tr>`).join('')}</tbody></table>
-
-    <h3 class="dgi-sec">الأداء على القيمة المضافة (أ.ق.م)</h3>
-    <table class="dgi-grid"><thead><tr><th>البيانات</th><th>المبلغ (د)</th><th>النسبة</th><th>أ.ق.م المستوجب (د) (I)</th><th>أ.ق.م القابل للطرح (د) (II)</th></tr></thead>
-      <tbody>
-        <tr><td colspan="5"><b>1- رقم المعاملات الخاضع للأداء على القيمة المضافة دون اعتبار أ.ق.م</b></td></tr>
-        ${col.map((x) => `<tr><td>رقم المعاملات الخاضع لنسبة ${String(x.rate).replace('.', ',')}%</td><td class="num">${v(x.base)}</td><td class="num">${rate(x)}</td><td class="num">${v(x.amount)}</td><td></td></tr>`).join('')}
-        <tr><td colspan="5"><b>2- الشراءات الخاضعة لـ أ.ق.م دون اعتبار أ.ق.م والتي تخوّل حق الطرح</b></td></tr>
-        ${ded.filter((x) => x.n === '2').map((x) => `<tr><td>${esc(x.ar.replace('الشراءات التي تخوّل حق الطرح — ', ''))}</td><td class="num">${v(x.base)}</td><td></td><td></td><td class="num">${v(x.amount)}</td></tr>`).join('')}
-        ${ded.filter((x) => x.n !== '2').map((x) => `<tr><td><b>${x.n}-</b> ${esc(x.ar)}</td><td class="num">${v(x.base)}</td><td></td><td></td><td class="num">${v(x.amount)}</td></tr>`).join('')}
-      </tbody>
-      <tfoot><tr><td colspan="3">المجموع</td><td class="num">${money(d.tva.collectee)}</td><td class="num">${money(d.tva.deductible)}</td></tr></tfoot></table>
-    <table class="dgi-grid dgi-result"><tbody>
-      <tr><td>الباقي: (ب) مستوجب أو (ف) فائض (I) - (II)</td><td>${Number(d.tva.collectee) >= Number(d.tva.deductible) ? '(ب)' : '(ف)'}</td><td class="num">${money(Math.abs(Number(d.tva.collectee) - Number(d.tva.deductible)))}</td></tr>
-      <tr><td>الفائض من الشهر السابق</td><td></td><td class="num">${money(d.tva.creditReporte)}</td></tr>
-      <tr><td>الباقي المستوجب (ب) أو الفائض (ف)</td><td>${Number(d.tva.aPayer) ? '(ب)' : '(ف)'}</td><td class="num"><b>${money(Number(d.tva.aPayer) || d.tva.creditAReporter)}</b></td></tr>
-    </tbody></table>
-
-    <h3 class="dgi-sec">معاليم أخرى</h3>
-    <table class="dgi-grid"><thead><tr><th>البيانات</th><th>أساس المعلوم (د)</th><th>النسبة</th><th>المعلوم المستوجب (د)</th></tr></thead>
-      <tbody>${sec('autres').map((x) => `<tr><td>${x.n}- ${esc(x.ar)}</td><td class="num">${v(x.base)}</td><td class="num">${rate(x)}</td><td class="num">${v(x.amount)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td colspan="3">المجموع</td><td class="num">${money(tot('autres'))}</td></tr></tfoot></table>
-
-    <h3 class="dgi-sec">معلوم الطابع الجبائي</h3>
-    <table class="dgi-grid"><thead><tr><th>البيانات</th><th>المعلوم المستوجب (د)</th></tr></thead>
-      <tbody>${sec('timbre').map((x) => `<tr><td>${x.n}) ${esc(x.ar)}</td><td class="num">${v(x.amount)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td>المجموع</td><td class="num">${money(tot('timbre'))}</td></tr></tfoot></table>
-
-    <h3 class="dgi-sec">المعلوم على المؤسسات ذات الصبغة الصناعية أو التجارية أو المهنية</h3>
-    <table class="dgi-grid"><thead><tr><th>البيانات</th><th>أساس المعلوم (د)</th><th>النسبة</th><th>المعلوم المستوجب (د)</th></tr></thead>
-      <tbody>${sec('cl').map((x) => `<tr><td>${esc(x.ar)}</td><td class="num">${v(x.base)}</td><td class="num">${rate(x)}</td><td class="num">${v(x.amount)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td colspan="3">المجموع</td><td class="num">${money(tot('cl'))}</td></tr></tfoot></table>
-
-    <h3 class="dgi-sec">خلاصة الأداءات والمعاليم الواجب دفعها</h3>
-    <table class="dgi-grid"><thead><tr><th>الضريبة أو المعلوم</th><th>مبلغ أصل الأداء (I)</th><th>الطرح (II)</th><th>الأداء المستوجب (III)=(I)-(II)</th><th>خطايا التأخير</th><th>المجموع</th></tr></thead>
-      <tbody>${d.summary.map((s) => `<tr><td>${esc(s.ar)}</td><td class="num">${v(s.amount)}</td><td></td><td class="num">${v(s.amount)}</td><td></td><td class="num">${v(s.amount)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td>المجموع</td><td class="num">${money(d.total)}</td><td></td><td class="num">${money(d.total)}</td><td></td><td class="num"><b>${money(d.total)}</b></td></tr></tfoot></table>
-
-    <div class="dgi-sign">
-      <div>إنّي الممضي أسفله أشهد بصحة البيانات التي تضمنها هذا التصريح.<br><br>في ........................<br><br>الإمضاء</div>
-      <div>القباضة المالية بـ ........................<br>رقم الوصل ........................<br>تاريخ الوصل ........................<br><br>طابع القباضة</div>
-    </div>
-    <p class="dgi-note no-print" dir="ltr" lang="fr">Formulaire rempli à partir de la déclaration ${d.status === 'validated' ? 'validée' : '<b>non encore validée</b>'}. Montants en dinars. À reporter sur le formulaire officiel ou sur le portail de télédéclaration.</p>
-  </div>`;
 }
 
 // --- Téléphone -----------------------------------------------------------------

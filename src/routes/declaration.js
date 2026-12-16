@@ -10,11 +10,12 @@ import { loadPlan } from '../accounting/plan.js';
 import { accountLabel } from '../accounting/plan-comptable.js';
 import { deadline } from '../accounting/declaration.js';
 import { computeForm, needsCheck, SECTIONS, RUBRIQUE_IDS, cleanSpec } from '../accounting/declaration-form.js';
+import { declarationPdf } from '../accounting/declaration-pdf.js';
 
 export const declarationRouter = Router();
 declarationRouter.use(requireAuth);
 
-const MONTH = /^\d{4}-\d{2}$/;
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const monthOf = (v) => (MONTH.test(v || '') ? v : new Date().toISOString().slice(0, 7));
 const prevMonth = (m) => {
   const [y, mo] = m.split('-').map(Number);
@@ -250,6 +251,19 @@ declarationRouter.get('/companies/:companyId/declaration', loadCompany, async (r
   const d = await declarationOf(req.company, req.query.month);
   const [withholding, salesVat] = await Promise.all([withholdingDocs(req.company.id, d.month), salesVatByRate(req.company.id, d.month)]);
   res.json({ ...d, withholding_detected: withholding, sales_vat_by_rate: salesVat, can_edit: req.role !== 'client' });
+});
+
+// Formulaire officiel de la DGI rempli (PDF de l'administration, sans ajout).
+declarationRouter.get('/companies/:companyId/declaration/:month/pdf', loadCompany, async (req, res) => {
+  const month = req.params.month;
+  if (!MONTH.test(month)) return res.status(400).json({ error: 'Mois invalide' });
+  const d = await declarationOf(req.company, month);
+  const bytes = await declarationPdf(d);
+  const name = `declaration-${month}.pdf`;
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${name}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(Buffer.from(bytes));
 });
 
 // Paramétrage : comptes repris par une rubrique (pour cette société, tous les mois).

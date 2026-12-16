@@ -95,3 +95,22 @@ test('formulaire : comptes personnalisés, exclusions, montants saisis, comptes 
   assert.deepEqual(f.unmapped.map((u) => u.account), ['43290000']);
   assert.equal(effectiveRubriques({ tfp2: { calc: 'comptes' } }).find((x) => x.id === 'tfp2').calc, 'comptes');
 });
+
+test('formulaire officiel DGI rempli en PDF', async () => {
+  const { declarationPdf, fmtAmount } = await import('../src/accounting/declaration-pdf.js');
+  const { PDFDocument } = await import('pdf-lib');
+  assert.equal(fmtAmount(1240.369), '1 240,369');
+  assert.equal(fmtAmount(0.5), '0,500');
+  const bytes = await declarationPdf({
+    month: '2026-01',
+    company: { name: 'Société تجربة SARL', matricule_fiscal: '1234567A/A/M/000', activity: 'Services' },
+    rubriques: [{ id: 'rs1', base: '4461.150', amount: '69.248' }, { id: 'tva19', kind: 'collectee', base: '22193.458', amount: '4216.757' },
+      { id: 'ded_autres_local', kind: 'deductible', base: null, amount: '3718.946' }],
+    tva: { collectee: '4216.757', deductible: '3718.946', creditReporte: '0.000', aPayer: '497.811', creditAReporter: '0.000' },
+    summary: [{ section: 'rs', amount: '69.248' }, { section: 'tva', amount: '497.811' }],
+    total: '567.059',
+  });
+  const doc = await PDFDocument.load(bytes);
+  assert.equal(doc.getPageCount(), 12); // le document de l'administration, sans page ajoutée
+  assert.equal(doc.getTitle(), 'Déclaration mensuelle 2026-01');
+});
