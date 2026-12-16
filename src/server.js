@@ -89,6 +89,13 @@ app.use(
 );
 app.get('/scan', (req, res) => res.sendFile(path.join(publicDir, 'scan.html')));
 app.get('/relais', (req, res) => res.sendFile(path.join(publicDir, 'relais.html')));
+// Installateur Windows à télécharger (serveur de l'éditeur) : /telecharger
+if (!LOCAL) {
+  const setup = path.join(publicDir, '..', 'telechargement', 'EasyCompta-Setup-1.0.0.exe');
+  app.get('/telecharger', (req, res) =>
+    fs.existsSync(setup) ? res.download(setup) : res.status(404).send('Installateur indisponible')
+  );
+}
 app.get('/{*splat}', (req, res) => res.sendFile(path.join(publicDir, 'index.html')));
 
 // eslint-disable-next-line no-unused-vars
