@@ -10,6 +10,7 @@ import { activateLicense } from '../machine.js';
 import { BACKUPS, backupDir, listBackups, backupNow, setBackupDir, restoreBackup } from '../backup.js';
 import { getSetting } from '../local.js';
 import path from 'node:path';
+import os from 'node:os';
 
 export const localRouter = Router();
 
@@ -18,7 +19,7 @@ localRouter.get('/config', async (req, res) => {
   if (!LOCAL) return res.json({ mode: 'cloud' });
   // Nouvelle version annoncée par l'éditeur : lien de téléchargement de l'installateur.
   const update = newer(latestVersion(), VERSION) ? { version: latestVersion(), url: `${CLOUD_URL}/telecharger` } : null;
-  res.json({ mode: 'local', version: VERSION, cloud_url: CLOUD_URL, license: publicLicenseInfo(), backups: BACKUPS, register: await registerOpen(), update });
+  res.json({ mode: 'local', version: VERSION, host: os.hostname(), cloud_url: CLOUD_URL, license: publicLicenseInfo(), backups: BACKUPS, register: await registerOpen(), update });
 });
 
 function requireLocalAdmin(req, res, next) {
