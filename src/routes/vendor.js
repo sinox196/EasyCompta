@@ -3,7 +3,10 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { query } from '../db.js';
+import bcrypt from 'bcryptjs';
 import { signLicense, verifyLicense, canSign, LicenseError } from '../license.js';
+import { costOf } from '../ai/pricing.js';
+import { latestInstaller } from '../release.js';
 
 export const vendorRouter = Router();
 
@@ -32,15 +35,27 @@ function addMonths(day, months) {
   return isoDay(d);
 }
 
+// La licence porte le nombre d'utilisateurs et le compte administrateur du cabinet
+// (email + empreinte du mot de passe initial) : l'installation crée ce compte toute seule.
 function sign(row) {
   return signLicense({
     id: row.id, cabinet: row.cabinet, email: row.email, issued: isoDay(new Date(row.issued)),
     expires: typeof row.expires === 'string' ? row.expires : isoDay(new Date(row.expires)), ai: row.ai, relay: row.relay,
+    ...(row.seats ? { users: row.seats } : {}),
+    ...(row.admin_password && row.email ? { admin: { email: row.email, hash: bcrypt.hashSync(row.admin_password, 10) } } : {}),
   });
 }
 
+// Mot de passe initial lisible (sans 0/O, 1/l/I), à changer après la première connexion.
+function newPassword() {
+  const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const b = crypto.randomBytes(12);
+  return Array.from(b, (x) => chars[x % chars.length]).join('').replace(/(.{4})(?=.)/g, '$1-');
+}
+const seatsOf = (v) => Math.round(Number(v));
+
 const LIST_SQL = `
-  SELECT l.id, l.cabinet, l.email, l.notes, to_char(l.issued, 'YYYY-MM-DD') AS issued, to_char(l.expires, 'YYYY-MM-DD') AS expires,
+  SELECT l.id, l.cabinet, l.email, l.notes, l.seats, l.admin_password, l.users_count, to_char(l.issued, 'YYYY-MM-DD') AS issued, to_char(l.expires, 'YYYY-MM-DD') AS expires,
          l.ai, l.relay, l.token, l.revoked_at, l.created_at, l.last_seen_at, l.instance_version,
          l.machine_name, l.activated_at,
          jsonb_array_length(l.directory) AS dossiers,
@@ -51,19 +66,44 @@ const LIST_SQL = `
          (SELECT COALESCE(sum(u.output_tokens), 0)::bigint FROM license_ai_usage u WHERE u.license_id = l.id AND u.at >= date_trunc('month', now())) AS ia_sortie_mois
     FROM licenses l`;
 
+// Coût de la lecture IA (prix public du modèle) : ce mois et le mois dernier, par licence.
+async function aiCosts() {
+  const { rows } = await query(
+    `SELECT license_id, model, input_tokens > 100000 AS big, at >= date_trunc('month', now()) AS current,
+            sum(input_tokens)::bigint AS input, sum(output_tokens)::bigint AS output
+       FROM license_ai_usage WHERE at >= date_trunc('month', now()) - interval '1 month'
+      GROUP BY 1, 2, 3, 4`
+  );
+  const by = {};
+  const total = { month: 0, last_month: 0 };
+  for (const r of rows) {
+    const c = costOf(r.model, r.input, r.output, { big: r.big }) ?? 0;
+    const k = r.current ? 'month' : 'last_month';
+    by[r.license_id] ??= { month: 0, last_month: 0 };
+    by[r.license_id][k] += c;
+    total[k] += c;
+  }
+  return { by, total };
+}
+
 vendorRouter.get('/vendor/licenses', requireSupportKey, async (req, res) => {
   const { rows } = await query(`${LIST_SQL} ORDER BY l.created_at DESC`);
-  res.json({ can_sign: canSign(), licenses: rows });
+  const { by, total } = await aiCosts();
+  const licenses = rows.map((l) => ({ ...l, ia_cout_mois: by[l.id]?.month || 0, ia_cout_mois_dernier: by[l.id]?.last_month || 0 }));
+  res.json({ can_sign: canSign(), licenses, ia_cout: total, latest_version: latestInstaller()?.version || null });
 });
 
 vendorRouter.post('/vendor/licenses', requireSupportKey, async (req, res) => {
   const cabinet = String(req.body?.cabinet || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   const email = String(req.body?.email || '').trim().toLowerCase().slice(0, 200);
   const months = Math.round(Number(req.body?.months) || 12);
+  const seats = seatsOf(req.body?.seats ?? 1);
   if (!cabinet) return res.status(400).json({ error: 'Nom du cabinet obligatoire' });
+  if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'Email de connexion de l\'administrateur du cabinet obligatoire' });
   if (months < 1 || months > 60) return res.status(400).json({ error: 'Durée : de 1 à 60 mois' });
+  if (!(seats >= 1 && seats <= 500)) return res.status(400).json({ error: 'Nombre d\'utilisateurs : de 1 à 500' });
   const row = {
-    id: `LIC-${crypto.randomBytes(4).toString('hex').toUpperCase()}`, cabinet, email,
+    id: `LIC-${crypto.randomBytes(4).toString('hex').toUpperCase()}`, cabinet, email, seats, admin_password: newPassword(),
     issued: isoDay(new Date()), ai: req.body?.ai !== false, relay: req.body?.relay !== false,
   };
   row.expires = addMonths(row.issued, months);
@@ -74,8 +114,9 @@ vendorRouter.post('/vendor/licenses', requireSupportKey, async (req, res) => {
     throw e;
   }
   await query(
-    `INSERT INTO licenses (id, cabinet, email, notes, issued, expires, ai, relay, token) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-    [row.id, cabinet, email, String(req.body?.notes || '').slice(0, 1000), row.issued, row.expires, row.ai, row.relay, row.token]
+    `INSERT INTO licenses (id, cabinet, email, notes, issued, expires, ai, relay, token, seats, admin_password)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [row.id, cabinet, email, String(req.body?.notes || '').slice(0, 1000), row.issued, row.expires, row.ai, row.relay, row.token, seats, row.admin_password]
   );
   const { rows } = await query(`${LIST_SQL} WHERE l.id = $1`, [row.id]);
   res.json({ license: rows[0] });
@@ -137,10 +178,21 @@ vendorRouter.post('/licenses/activate', async (req, res) => {
   res.json({ ok: true, token: r.license.token, license: { id: r.license.id, cabinet: r.license.cabinet, expires: r.license.expires, ai: r.license.ai, relay: r.license.relay } });
 });
 
+// Notes, ou nombre d'utilisateurs : nouvelle clé signée, reprise automatiquement par
+// l'installation du cabinet à sa prochaine vérification (toutes les 10 minutes).
 vendorRouter.put('/vendor/licenses/:id', requireSupportKey, async (req, res) => {
-  const { rowCount } = await query(`UPDATE licenses SET notes = $2 WHERE id = $1`, [req.params.id, String(req.body?.notes || '').slice(0, 1000)]);
-  if (!rowCount) return res.status(404).json({ error: 'Licence introuvable' });
-  res.json({ ok: true });
+  const { rows: found } = await query(`SELECT *, to_char(issued, 'YYYY-MM-DD') AS iss, to_char(expires, 'YYYY-MM-DD') AS exp FROM licenses WHERE id = $1`, [req.params.id]);
+  const lic = found[0];
+  if (!lic) return res.status(404).json({ error: 'Licence introuvable' });
+  if (req.body?.notes !== undefined) await query(`UPDATE licenses SET notes = $2 WHERE id = $1`, [lic.id, String(req.body.notes || '').slice(0, 1000)]);
+  if (req.body?.seats !== undefined) {
+    const seats = seatsOf(req.body.seats);
+    if (!(seats >= 1 && seats <= 500)) return res.status(400).json({ error: 'Nombre d\'utilisateurs : de 1 à 500' });
+    const token = sign({ ...lic, issued: lic.iss, expires: lic.exp, seats });
+    await query(`UPDATE licenses SET seats = $2, token = $3 WHERE id = $1`, [lic.id, seats, token]);
+  }
+  const { rows } = await query(`${LIST_SQL} WHERE l.id = $1`, [lic.id]);
+  res.json({ ok: true, license: rows[0] });
 });
 
 /**

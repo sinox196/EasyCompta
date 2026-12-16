@@ -154,6 +154,9 @@ window.addEventListener('hashchange', () => state.user && route());
 
 function renderAuth(mode = 'login') {
   document.body.classList.remove('peek-open');
+  // Version installée au cabinet : pas d'inscription, l'identifiant est dans le fichier licence.
+  const canRegister = !isLocal() || state.config?.register;
+  if (!canRegister) mode = 'login';
   if (state.embed) {
     root.innerHTML = '<p class="muted" style="padding:20px">Session expirée : rechargez la page.</p>';
     return;
@@ -174,11 +177,11 @@ function renderAuth(mode = 'login') {
     <div class="auth-side">
     <div class="card auth-card">
       <div style="text-align:center">${logo()}</div>
-      <p class="muted" style="text-align:center">Connectez-vous pour accéder à vos dossiers.</p>
-      <div class="tabs" role="tablist">
+      <p class="muted" style="text-align:center">${canRegister ? 'Connectez-vous pour accéder à vos dossiers.' : 'Connectez-vous avec l\'email et le mot de passe de votre fichier licence, ou ceux que l\'administrateur du cabinet vous a donnés.'}</p>
+      ${canRegister ? `<div class="tabs" role="tablist">
         <button data-mode="login" class="${mode === 'login' ? 'active' : ''}">Connexion</button>
         <button data-mode="register" class="${mode === 'register' ? 'active' : ''}">Créer un compte</button>
-      </div>
+      </div>` : ''}
       <form id="auth-form">
         ${mode === 'register' ? `
           <div class="field"><label for="f-name">Votre nom</label><input id="f-name" name="name" autocomplete="name"></div>
@@ -329,16 +332,24 @@ async function renderLicences() {
   const statusOf = (l) => (l.revoked_at ? ['error', 'Suspendue'] : l.expires < today ? ['error', 'Expirée']
     : (new Date(l.expires) - new Date()) / 86400000 < 30 ? ['review', 'Expire bientôt'] : ['done', 'Active']);
   const tokens = (n) => new Intl.NumberFormat('fr-FR').format(Number(n || 0));
+  const usd = (n) => `${Number(n || 0) < 0.01 && Number(n) > 0 ? '< 0,01' : new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(n || 0))} $`;
+  const seatsTxt = (l) => (l.seats ? `${l.users_count ?? '–'} / ${l.seats}` : `${l.users_count ?? '–'} / sans limite`);
   root.innerHTML = `
     <div style="max-width:1200px;margin:0 auto;padding:20px 16px 60px">
       <div class="page-head"><span style="display:inline-flex">${logo()}</span><h1 style="margin-left:12px">Licences</h1><span class="spacer"></span>
         <button class="ghost" id="lic-logout">Fermer</button></div>
+      <div class="row" style="gap:12px;margin-bottom:16px;flex-wrap:wrap">
+        <div class="card" style="flex:1;min-width:200px;margin:0"><div class="small muted">Coût IA ce mois (tous les cabinets)</div><div style="font-size:1.6rem;font-weight:700">${usd(data.ia_cout?.month)}</div></div>
+        <div class="card" style="flex:1;min-width:200px;margin:0"><div class="small muted">Coût IA le mois dernier</div><div style="font-size:1.6rem;font-weight:700">${usd(data.ia_cout?.last_month)}</div></div>
+        <div class="card" style="flex:1;min-width:200px;margin:0"><div class="small muted">Dernière version de l'installateur</div><div style="font-size:1.6rem;font-weight:700">${esc(data.latest_version || '–')}</div><a class="small" href="/telecharger">⬇ Télécharger</a></div>
+      </div>
       ${data.can_sign ? '' : '<div class="alert error">La clé de signature (variable <b>LICENSE_PRIVATE_KEY</b>) n\'est pas configurée sur ce serveur : impossible de créer des licences.</div>'}
       <div class="card" style="margin-bottom:16px">
         <h2>Nouvelle licence</h2>
         <form id="lic-new" class="grid-2" style="gap:10px 16px">
           <div class="field"><label>Cabinet</label><input name="cabinet" required placeholder="Cabinet Ben Ali"></div>
-          <div class="field"><label>Email du cabinet</label><input name="email" type="email" placeholder="contact@cabinet.tn"></div>
+          <div class="field"><label>Email de connexion (compte administrateur du cabinet)</label><input name="email" type="email" required placeholder="contact@cabinet.tn"></div>
+          <div class="field"><label>Nombre d'utilisateurs (comptes du cabinet, administrateur compris)</label><input name="seats" type="number" min="1" max="500" value="1" required></div>
           <div class="field"><label>Durée</label><select name="months"><option value="1">1 mois</option><option value="3">3 mois</option><option value="6">6 mois</option><option value="12" selected>12 mois</option><option value="24">24 mois</option></select></div>
           <div class="field"><label>Notes (facture, contact…)</label><input name="notes"></div>
           <label class="row small" style="gap:6px"><input type="checkbox" name="ai" checked style="width:auto"> Lecture IA (clé Claude de l'éditeur, via la passerelle)</label>
@@ -350,30 +361,34 @@ async function renderLicences() {
       <div class="card">
         <h2>Licences (${data.licenses.length})</h2>
         <div class="table-wrap"><table>
-          <thead><tr><th>Licence</th><th>Cabinet</th><th>Validité</th><th>Ordinateur</th><th>Dernier contact</th><th class="num">Dossiers</th><th class="num">Téléphones</th><th class="num">IA ce mois</th><th></th></tr></thead>
+          <thead><tr><th>Licence</th><th>Cabinet</th><th>Validité</th><th>Ordinateur</th><th>Dernier contact</th><th class="num">Utilisateurs</th><th class="num">Dossiers</th><th class="num">Téléphones</th><th class="num">Coût IA ce mois</th><th></th></tr></thead>
           <tbody>${data.licenses.map((l) => { const [cls, txt] = statusOf(l); return `<tr>
             <td class="mono">${esc(l.id)}<br><span class="badge ${cls}">${txt}</span></td>
             <td><b>${esc(l.cabinet)}</b><br><span class="small muted">${esc(l.email)}${l.notes ? ` · ${esc(l.notes)}` : ''}</span><br><span class="small muted">${l.ai ? 'IA' : 'sans IA'} · ${l.relay ? 'relais' : 'sans relais'}</span></td>
             <td>jusqu'au <b>${fmtDate(l.expires)}</b><br><span class="small muted">depuis le ${fmtDate(l.issued)}</span></td>
             <td class="small">${l.activated_at ? `${esc(l.machine_name || 'Ordinateur')}<br><span class="muted">activée le ${fmtDate(l.activated_at)}</span>` : '<span class="muted">pas encore activée</span>'}</td>
             <td class="small">${l.last_seen_at ? fmtDateTime(l.last_seen_at) : '<span class="muted">jamais</span>'}${l.instance_version ? `<br><span class="muted">version ${esc(l.instance_version)}</span>` : ''}</td>
+            <td class="num">${seatsTxt(l)}<br><button class="small ghost" data-seats="${esc(l.id)}" title="Changer le nombre d'utilisateurs">Modifier</button></td>
             <td class="num">${l.dossiers}</td>
             <td class="num">${l.telephones}${l.en_attente ? `<br><span class="small muted">${l.en_attente} doc. en attente</span>` : ''}</td>
-            <td class="num small">${l.ia_appels_mois} appels<br><span class="muted">${tokens(l.ia_entree_mois)} + ${tokens(l.ia_sortie_mois)} jetons</span></td>
+            <td class="num"><b>${usd(l.ia_cout_mois)}</b><br><span class="small muted">${l.ia_appels_mois} appel${l.ia_appels_mois > 1 ? 's' : ''} · mois dernier ${usd(l.ia_cout_mois_dernier)}</span><br><span class="small muted" title="Jetons d'entrée + de sortie">${tokens(l.ia_entree_mois)} + ${tokens(l.ia_sortie_mois)} jetons</span></td>
             <td><div class="row" style="justify-content:flex-end;gap:6px;flex-wrap:wrap">
               <button class="small" data-copy="${esc(l.id)}">📋 Clé</button>
               <button class="small" data-file="${esc(l.id)}">⬇ Fichier</button>
               <button class="small" data-renew="${esc(l.id)}">Renouveler</button>
               ${l.activated_at ? `<button class="small" data-release="${esc(l.id)}" title="Autoriser une nouvelle activation (changement d'ordinateur)">Libérer l'ordinateur</button>` : ''}
               <button class="small ${l.revoked_at ? '' : 'danger'}" data-revoke="${esc(l.id)}" data-on="${l.revoked_at ? 0 : 1}">${l.revoked_at ? 'Réactiver' : 'Suspendre'}</button>
-            </div></td></tr>`; }).join('') || '<tr><td colspan="9" class="muted">Aucune licence.</td></tr>'}</tbody>
+            </div></td></tr>`; }).join('') || '<tr><td colspan="10" class="muted">Aucune licence.</td></tr>'}</tbody>
         </table></div>
-        <p class="small muted">« IA ce mois » : appels à la passerelle IA (clé Claude de l'éditeur) et jetons d'entrée + sortie, pour la facturation. Une licence suspendue garde sa comptabilité locale en lecture, sans IA ni relais.</p>
+        <p class="small muted">« Coût IA » : appels à la passerelle IA (clé Claude de l'éditeur), au prix public du modèle utilisé, en dollars (crédits Claude). « Utilisateurs » : comptes créés dans l'installation du cabinet / nombre permis par la licence. Une licence suspendue garde sa comptabilité locale en lecture, sans IA ni relais.</p>
       </div>
     </div>`;
   const byId = Object.fromEntries(data.licenses.map((l) => [l.id, l]));
   const fileOf = (l) => {
-    const blob = new Blob([`EasyCompta — licence ${l.id}\nCabinet : ${l.cabinet}\nValable jusqu'au ${l.expires}\n\nClé à saisir pendant l'installation d'EasyCompta (ou dans EasyCompta → Licence).\nElle ne s'active que sur un seul ordinateur :\n\n${l.token}\n`], { type: 'text/plain' });
+    const login = l.admin_password
+      ? `\nConnexion à EasyCompta après l'installation (compte administrateur du cabinet) :\n  Email : ${l.email}\n  Mot de passe : ${l.admin_password}\nChangez ce mot de passe après la première connexion. L'administrateur crée ensuite les comptes des collaborateurs (menu « Mon cabinet »)${l.seats ? `, ${l.seats} utilisateur${l.seats > 1 ? 's' : ''} au total` : ''}.\n`
+      : '';
+    const blob = new Blob([`EasyCompta — licence ${l.id}\nCabinet : ${l.cabinet}\nValable jusqu'au ${l.expires}\n${login}\nClé à saisir pendant l'installation d'EasyCompta (ou dans EasyCompta → Licence).\nElle ne s'active que sur un seul ordinateur :\n\n${l.token}\n`], { type: 'text/plain' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `licence-easycompta-${l.id}.txt`;
@@ -385,11 +400,12 @@ async function renderLicences() {
     e.preventDefault();
     const f = new FormData(e.target);
     try {
-      const { license } = await vendorApi('/licenses', { method: 'POST', body: { cabinet: f.get('cabinet'), email: f.get('email'), months: Number(f.get('months')), notes: f.get('notes'), ai: f.get('ai') === 'on', relay: f.get('relay') === 'on' } });
+      const { license } = await vendorApi('/licenses', { method: 'POST', body: { cabinet: f.get('cabinet'), email: f.get('email'), seats: Number(f.get('seats')), months: Number(f.get('months')), notes: f.get('notes'), ai: f.get('ai') === 'on', relay: f.get('relay') === 'on' } });
       toast(`Licence ${license.id} créée`);
       await renderLicences();
-      root.querySelector('#lic-created').innerHTML = `<div class="alert info" style="margin-top:12px">Licence <b>${esc(license.id)}</b> pour ${esc(license.cabinet)}, valable jusqu'au ${fmtDate(license.expires)}. Envoyez la clé au cabinet :
-        <textarea readonly rows="3" style="margin-top:8px;font-family:var(--mono, monospace);font-size:.8rem">${esc(license.token)}</textarea></div>`;
+      root.querySelector('#lic-created').innerHTML = `<div class="alert info" style="margin-top:12px">Licence <b>${esc(license.id)}</b> pour ${esc(license.cabinet)} (${license.seats} utilisateur${license.seats > 1 ? 's' : ''}), valable jusqu'au ${fmtDate(license.expires)}.
+        Le fichier licence vient d'être téléchargé : envoyez-le au cabinet. Il contient la clé et l'identifiant de connexion de l'administrateur (<b>${esc(license.email)}</b>, mot de passe <b class="mono">${esc(license.admin_password)}</b>).</div>`;
+      fileOf(license);
     } catch (err) { toast(err.message, 'error'); }
   });
   root.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => copyText(byId[b.dataset.copy].token)));
@@ -403,6 +419,16 @@ async function renderLicences() {
       toast(`Licence prolongée jusqu'au ${fmtDate(license.expires)} : envoyez la nouvelle clé au cabinet`);
       await renderLicences();
       fileOf(license);
+    } catch (err) { toast(err.message, 'error'); }
+  }));
+  root.querySelectorAll('[data-seats]').forEach((b) => b.addEventListener('click', async () => {
+    const l = byId[b.dataset.seats];
+    const seats = Number(prompt(`Nombre d'utilisateurs pour ${l.id} (${l.cabinet}), administrateur compris :`, String(l.seats || l.users_count || 1)));
+    if (!seats) return;
+    try {
+      await vendorApi(`/licenses/${encodeURIComponent(l.id)}`, { method: 'PUT', body: { seats } });
+      toast(`${seats} utilisateur${seats > 1 ? 's' : ''} : pris en compte par le cabinet dans les 10 minutes (internet nécessaire)`);
+      renderLicences();
     } catch (err) { toast(err.message, 'error'); }
   }));
   root.querySelectorAll('[data-release]').forEach((b) => b.addEventListener('click', async () => {
@@ -473,11 +499,11 @@ const CLIENT_NAV = [
   ['aide', 'Comment ça marche ?'],
 ];
 const isClient = () => company()?.role === 'client' || (state.user?.kind === 'client' && !state.companies.some((c) => c.role !== 'client'));
-const navItems = () => (isClient() ? CLIENT_NAV : NAV);
+const isCabinetAdmin = () => state.user?.cabinet_role === 'admin';
+const navItems = () => (isClient() ? CLIENT_NAV : NAV.filter(([id]) => id !== 'cabinet' || isCabinetAdmin()));
 
 const NAV = [
   ['clients', '👥 Mes clients'],
-  ['cabinet', '🏢 Mon cabinet'],
   ['agent', '🤖 À vérifier'],
   ['dashboard', 'Tableau de bord'],
   ['documents', 'Documents'],
@@ -493,6 +519,7 @@ const NAV = [
   ['tva', 'TVA de l\'année'],
   ['telephone', 'Connecter mon téléphone'],
   ['aide', 'Comment ça marche ?'],
+  ['cabinet', '🏢 Mon cabinet'], // administrateurs seulement (voir navItems)
 ];
 
 function renderShell() {
@@ -518,10 +545,11 @@ function renderShell() {
       </div>
       <nav class="nav" id="nav"></nav>
       <div class="spacer"></div>
-      ${state.user.cabinet_name && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="#/cabinet" title="Mon cabinet">🏢 ${esc(state.user.cabinet_name)}</a>` : ''}
+      ${isLocal() && state.config.update && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="${esc(state.config.update.url)}" title="Télécharger l'installateur de la nouvelle version, puis le lancer sur l'ordinateur où EasyCompta est installé">⬆ Nouvelle version ${esc(state.config.update.version)} <span class="count">!</span></a>` : ''}
       ${isLocal() && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="#/licence" title="Licence de la version installée au cabinet">🔑 Licence${localLicense().ok ? '' : ' <span class="count">!</span>'}</a>` : ''}
       ${isLocal() && state.config.backups && state.user.kind !== 'client' ? '<a class="small cabinet-link" href="#/sauvegardes" title="Sauvegardes de la comptabilité">💾 Sauvegardes</a>' : ''}
       <div class="small muted">${esc(state.user.email)}</div>
+      <button class="ghost small" id="side-password" title="Changer mon mot de passe">🔑 Mon mot de passe</button>
       <button class="ghost small" id="logout">Se déconnecter</button>
     </aside>
     <main class="main" id="main"></main>
@@ -539,6 +567,7 @@ function renderShell() {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isAssistantOpen() && !document.querySelector('.modal-backdrop')) closeAssistant(); });
   setTimeout(() => root.querySelector('#sidebar')?.classList.remove('intro'), 1200);
   root.querySelector('#menu-btn').addEventListener('click', () => root.querySelector('#sidebar').classList.toggle('open'));
+  root.querySelector('#side-password')?.addEventListener('click', openPasswordModal);
   root.querySelector('#logout').addEventListener('click', async () => {
     await api('/auth/logout', { method: 'POST' });
     try { localStorage.removeItem('ec_peek'); } catch { /* stockage indisponible */ }
@@ -637,6 +666,7 @@ async function route() {
   renderSidebar();
   if (!state.companyId && !['clients', 'dossiers', 'aide', 'cabinet', 'licence', 'sauvegardes'].includes(page)) return viewNoCompany();
   if (isClient() && !CLIENT_NAV.some(([id]) => id === page) && page !== 'documents') { location.hash = '#/dashboard'; return; }
+  if (page === 'cabinet' && !isCabinetAdmin()) { location.hash = '#/dashboard'; return; }
   const loader = root.querySelector('#top-loader');
   loader?.classList.add('on');
   const views = { dashboard: viewDashboard, documents: arg ? () => viewDocument(Number(arg)) : viewDocuments, journal: viewJournal, balance: viewBalance, ledger: () => viewLedger(arg), tva: viewTva, declaration: viewDeclaration, assistant: () => { openAssistant(); return viewDashboard(); }, echeancier: viewEcheancier, etats: viewEtats, immobilisations: viewImmobilisations, controles: viewControles, plan: viewPlanComptable, ouverture: viewOuverture, telephone: viewPhone, clients: viewClients, dossiers: viewClients, cabinet: viewCabinet, agent: viewAgent, aide: viewHelp, licence: viewLicence, sauvegardes: viewBackups };
@@ -4011,7 +4041,8 @@ async function viewCabinet() {
     api(`/cabinet/activity?limit=80${cabinetActivityUser ? `&user=${cabinetActivityUser}` : ''}`),
   ]);
   if (seq !== routeSeq) return;
-  const { cabinet, me, members, invitations } = data;
+  const { cabinet, me, members, invitations, seats } = data;
+  const full = seats?.limit && seats.used >= seats.limit;
   const admin = me.role === 'admin';
   const sum = (k) => members.reduce((a, m) => a + (m[k] || 0), 0);
   const nameOf = (m) => esc(m.name || m.email);
@@ -4020,7 +4051,7 @@ async function viewCabinet() {
       ${admin ? '<button id="cab-rename">✎ Renommer le cabinet</button>' : ''}</div>
     <p class="muted" style="margin-top:-6px">Espace privé du cabinet : tous ses utilisateurs voient tous les dossiers et le travail de l'équipe. Aucun autre cabinet n'y a accès.</p>
     <div class="kpis" style="margin-bottom:16px">
-      <div class="card kpi"><div class="label">Utilisateurs</div><div class="value">${members.length}</div></div>
+      <div class="card kpi"><div class="label">Utilisateurs</div><div class="value">${members.length}${seats?.limit ? ` <span class="small muted">/ ${seats.limit}</span>` : ''}</div>${seats?.limit ? `<div class="small muted">permis par la licence</div>` : ''}</div>
       <div class="card kpi"><div class="label">Dossiers clients</div><div class="value">${cabinet.dossiers}</div></div>
       <div class="card kpi"><div class="label">Documents importés ce mois</div><div class="value">${sum('documents_month')}</div><div class="small muted">${sum('pages_month')} page(s)</div></div>
       <div class="card kpi"><div class="label">Écritures validées ce mois</div><div class="value">${sum('validated_month')}</div></div>
@@ -4047,6 +4078,18 @@ async function viewCabinet() {
       </table></div>
     </div>
     ${admin ? `<div class="card" style="margin-bottom:16px">
+      <h2>Créer le compte d'un collaborateur</h2>
+      ${full ? `<div class="alert warn">Votre licence comprend ${seats.limit} utilisateur${seats.limit > 1 ? 's' : ''}, tous créés. Pour en ajouter, contactez l'éditeur d'EasyCompta.</div>` : `
+      <p class="small muted">Donnez-lui ensuite son email et ce mot de passe : il pourra le changer (« 🔑 Mon mot de passe » en bas du menu).${seats?.limit ? ` Encore ${seats.limit - seats.used} compte${seats.limit - seats.used > 1 ? 's' : ''} possible${seats.limit - seats.used > 1 ? 's' : ''} avec votre licence.` : ''}</p>
+      <form id="cab-new-user" class="row" style="flex-wrap:wrap;gap:8px">
+        <input name="name" placeholder="Nom" style="max-width:200px" required>
+        <input name="email" type="email" placeholder="Email" style="max-width:240px" required>
+        <input name="password" type="text" minlength="8" placeholder="Mot de passe (8 caractères min.)" style="max-width:240px" required autocomplete="off">
+        <select name="role" style="width:auto">${Object.entries(CAB_ROLES).map(([k, l]) => `<option value="${k}" ${k === 'member' ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <button class="primary">Créer le compte</button>
+      </form>`}
+    </div>
+    <div class="card" style="margin-bottom:16px">
       <h2>Inviter un collaborateur</h2>
       <p class="small muted">Le collaborateur crée son accès avec le lien (ou le QR code) et voit aussitôt tous les dossiers du cabinet.</p>
       <div class="row">
@@ -4103,6 +4146,15 @@ async function viewCabinet() {
     } catch (err) { toast(err.message, 'error'); }
   }));
   main().querySelector('#my-password')?.addEventListener('click', openPasswordModal);
+  main().querySelector('#cab-new-user')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.target));
+    try {
+      const { user } = await api('/cabinet/members', { method: 'POST', body });
+      toast(`Compte créé pour ${user.name || user.email} : transmettez-lui son email et son mot de passe`);
+      viewCabinet();
+    } catch (err) { toast(err.message, 'error'); }
+  });
   main().querySelectorAll('[data-reset]').forEach((b) => b.addEventListener('click', async () => {
     const m = members.find((x) => String(x.id) === b.dataset.reset);
     if (!confirm(`Créer un lien de réinitialisation du mot de passe pour ${m.name || m.email} ?\n\nTransmettez-le uniquement à cette personne : il permet d'entrer dans son compte.`)) return;

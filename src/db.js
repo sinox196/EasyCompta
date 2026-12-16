@@ -399,6 +399,12 @@ MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS licenses (
 MIGRATIONS.push(`ALTER TABLE licenses ADD COLUMN IF NOT EXISTS machine_id TEXT`);
 MIGRATIONS.push(`ALTER TABLE licenses ADD COLUMN IF NOT EXISTS machine_name TEXT`);
 MIGRATIONS.push(`ALTER TABLE licenses ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ`);
+// Nombre d'utilisateurs du cabinet (0 = sans limite, anciennes licences), compte
+// administrateur créé à l'installation (mot de passe initial, remis dans le fichier licence)
+// et nombre d'utilisateurs déclaré par l'installation.
+MIGRATIONS.push(`ALTER TABLE licenses ADD COLUMN IF NOT EXISTS seats INTEGER NOT NULL DEFAULT 0`);
+MIGRATIONS.push(`ALTER TABLE licenses ADD COLUMN IF NOT EXISTS admin_password TEXT`);
+MIGRATIONS.push(`ALTER TABLE licenses ADD COLUMN IF NOT EXISTS users_count INTEGER`);
 MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS license_ai_usage (
    id            SERIAL PRIMARY KEY,
    license_id    TEXT NOT NULL REFERENCES licenses(id) ON DELETE CASCADE,

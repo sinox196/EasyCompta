@@ -7,10 +7,16 @@ import { createCabinetFor } from './cabinet.js';
 import { setSession, clearSession, requireAuth, companyRole } from '../auth.js';
 import { ensurePlan } from '../accounting/plan.js';
 import { sendMail, mailConfigured } from '../mail.js';
+import { registerOpen } from '../local.js';
 
 export const authRouter = Router();
 
 authRouter.post('/auth/register', async (req, res) => {
+  // Version installée au cabinet : le compte administrateur vient de la licence, les
+  // autres comptes sont créés par l'administrateur (menu « Mon cabinet »).
+  if (!(await registerOpen())) {
+    return res.status(403).json({ error: 'Connectez-vous avec l\'identifiant de votre fichier licence. Les comptes des collaborateurs sont créés par l\'administrateur du cabinet.' });
+  }
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   const name = String(req.body?.name || '').trim();

@@ -5,6 +5,7 @@
 //  - le téléphone (jeton d'appareil, cookie) : liste de ses dossiers, envoi, suivi.
 // Les documents ne restent ici que jusqu'à leur récupération par le cabinet (au plus 30 jours).
 import { Router } from 'express';
+import { latestInstaller } from '../release.js';
 import multer from 'multer';
 import crypto from 'node:crypto';
 import { query, withTransaction } from '../db.js';
@@ -52,8 +53,9 @@ relayRouter.post('/relay/hello', instance(null, { allowExpired: true }), async (
     banks: (Array.isArray(c.banks) ? c.banks : []).slice(0, 50).map((b) => ({ code: String(b.code || '').slice(0, 20), label: String(b.label || '').slice(0, 200) })),
     users: (Array.isArray(c.users) ? c.users : []).map(Number).filter(Boolean).slice(0, 500),
   })).filter((c) => c.id && c.name);
-  await query(`UPDATE licenses SET last_seen_at = now(), instance_version = $2, directory = $3 WHERE id = $1`, [
-    req.license.id, String(req.body?.version || '').slice(0, 40), JSON.stringify(directory),
+  const users = Number.isInteger(req.body?.users) ? req.body.users : null;
+  await query(`UPDATE licenses SET last_seen_at = now(), instance_version = $2, directory = $3, users_count = COALESCE($4, users_count) WHERE id = $1`, [
+    req.license.id, String(req.body?.version || '').slice(0, 40), JSON.stringify(directory), users,
   ]);
   // Documents jamais récupérés : effacés au bout de 30 jours.
   await query(`DELETE FROM relay_inbox WHERE created_at < now() - interval '30 days'`);
@@ -61,7 +63,7 @@ relayRouter.post('/relay/hello', instance(null, { allowExpired: true }), async (
   await query(`DELETE FROM relay_devices WHERE license_id = $1 AND last_used_at IS NULL AND created_at < now() - interval '7 days'`, [req.license.id]);
   // Licence renouvelée ou modifiée par l'éditeur : la nouvelle clé remplace l'ancienne.
   const renewed = req.license.token && req.license.token !== bearer(req) ? req.license.token : null;
-  res.json({ ok: true, token: renewed, license: { id: req.license.id, cabinet: req.license.cabinet, expires: req.license.expires, ai: req.license.ai, relay: req.license.relay } });
+  res.json({ ok: true, token: renewed, latest_version: latestInstaller()?.version || null, license: { id: req.license.id, cabinet: req.license.cabinet, expires: req.license.expires, ai: req.license.ai, relay: req.license.relay } });
 });
 
 // Nouveau téléphone : lien à usage durable (QR code affiché par l'installation du cabinet).
