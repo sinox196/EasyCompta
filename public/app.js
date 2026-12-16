@@ -152,11 +152,10 @@ window.addEventListener('hashchange', () => state.user && route());
 
 // --- Authentification ----------------------------------------------------------
 
-function renderAuth(mode = 'login') {
+// Pas d'inscription libre : le compte administrateur est créé par l'éditeur (fichier licence
+// ou page /licences), les autres par l'administrateur du cabinet.
+function renderAuth() {
   document.body.classList.remove('peek-open');
-  // Version installée au cabinet : pas d'inscription, l'identifiant est dans le fichier licence.
-  const canRegister = !isLocal() || state.config?.register;
-  if (!canRegister) mode = 'login';
   if (state.embed) {
     root.innerHTML = '<p class="muted" style="padding:20px">Session expirée : rechargez la page.</p>';
     return;
@@ -177,32 +176,25 @@ function renderAuth(mode = 'login') {
     <div class="auth-side">
     <div class="card auth-card">
       <div style="text-align:center">${logo()}</div>
-      <p class="muted" style="text-align:center">${canRegister ? 'Connectez-vous pour accéder à vos dossiers.' : 'Connectez-vous avec l\'email et le mot de passe de votre fichier licence, ou ceux que l\'administrateur du cabinet vous a donnés.'}</p>
-      ${canRegister ? `<div class="tabs" role="tablist">
-        <button data-mode="login" class="${mode === 'login' ? 'active' : ''}">Connexion</button>
-        <button data-mode="register" class="${mode === 'register' ? 'active' : ''}">Créer un compte</button>
-      </div>` : ''}
+      <p class="muted" style="text-align:center">${isLocal() ? 'Connectez-vous avec l\'email et le mot de passe de votre fichier licence, ou ceux que l\'administrateur du cabinet vous a donnés.' : 'Connectez-vous pour accéder à vos dossiers.'}</p>
       <form id="auth-form">
-        ${mode === 'register' ? `
-          <div class="field"><label for="f-name">Votre nom</label><input id="f-name" name="name" autocomplete="name"></div>
-          <div class="field"><label for="f-cabinet">Nom de votre cabinet (ou de votre société)</label><input id="f-cabinet" name="cabinet_name" required></div>` : ''}
         <div class="field"><label for="f-email">Email</label><input id="f-email" name="email" type="email" autocomplete="email" required></div>
-        <div class="field"><label for="f-pass">Mot de passe</label><input id="f-pass" name="password" type="password" minlength="8" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" required></div>
-        ${mode === 'login' ? '<p class="small" style="margin:-4px 0 12px;text-align:right"><a href="#" id="forgot-link">Mot de passe oublié ?</a></p>' : ''}
+        <div class="field"><label for="f-pass">Mot de passe</label><input id="f-pass" name="password" type="password" minlength="8" autocomplete="current-password" required></div>
+        <p class="small" style="margin:-4px 0 12px;text-align:right"><a href="#" id="forgot-link">Mot de passe oublié ?</a></p>
         <div id="auth-error" class="alert error hidden"></div>
-        <button class="primary" style="width:100%;justify-content:center;min-height:46px">${mode === 'login' ? 'Se connecter' : 'Créer mon compte'}</button>
+        <button class="primary" style="width:100%;justify-content:center;min-height:46px">Se connecter</button>
       </form>
+      <p class="small muted" style="text-align:center;margin-top:14px">Pas encore de compte ? Demandez-le à l'administrateur de votre cabinet${isLocal() ? '' : ', ou contactez l\'éditeur d\'EasyCompta'}.</p>
     </div>
     </div>
   </div>`;
-  root.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => renderAuth(b.dataset.mode)));
   root.querySelector('#forgot-link')?.addEventListener('click', (e) => { e.preventDefault(); renderForgot(root.querySelector('#f-email').value); });
   root.querySelector('#auth-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target));
     const errBox = root.querySelector('#auth-error');
     try {
-      await api(mode === 'login' ? '/auth/login' : '/auth/register', { method: 'POST', body });
+      await api('/auth/login', { method: 'POST', body });
       boot();
     } catch (err) {
       errBox.textContent = err.message;
@@ -361,6 +353,17 @@ async function renderLicences() {
         </form>
         <div id="lic-created"></div>
       </div>
+      <div class="card" style="margin-bottom:16px">
+        <h2>Nouveau cabinet sur le site en ligne</h2>
+        <p class="small muted">Il n'y a plus d'inscription libre. Ce formulaire crée le cabinet et son compte administrateur sur ce site (version web, pas la version installée). Transmettez l'email et le mot de passe affichés : l'administrateur crée ensuite les comptes de ses collaborateurs (menu « Mon cabinet »).</p>
+        <form id="web-new" class="row" style="flex-wrap:wrap;gap:8px">
+          <input name="cabinet" placeholder="Nom du cabinet" required style="max-width:240px">
+          <input name="name" placeholder="Nom de l'administrateur" style="max-width:220px">
+          <input name="email" type="email" placeholder="Email de connexion" required style="max-width:240px">
+          <button class="primary">Créer le compte</button>
+        </form>
+        <div id="web-created"></div>
+      </div>
       <div class="card">
         <h2>Licences (${data.licenses.length})</h2>
         <div class="table-wrap"><table>
@@ -378,6 +381,7 @@ async function renderLicences() {
             <td><div class="row" style="justify-content:flex-end;gap:6px;flex-wrap:wrap">
               <button class="small" data-copy="${esc(l.id)}">📋 Clé</button>
               <button class="small" data-file="${esc(l.id)}">⬇ Fichier</button>
+              ${l.admin_password ? '' : `<button class="small" data-admin="${esc(l.id)}" title="Ancienne licence sans identifiant : créer le compte administrateur du cabinet">🔑 Créer le login</button>`}
               <button class="small" data-renew="${esc(l.id)}">Renouveler</button>
               ${l.activated_at ? `<button class="small" data-release="${esc(l.id)}" title="Autoriser une nouvelle activation (changement d'ordinateur)">Libérer l'ordinateur</button>` : ''}
               <button class="small ${l.revoked_at ? '' : 'danger'}" data-revoke="${esc(l.id)}" data-on="${l.revoked_at ? 0 : 1}">${l.revoked_at ? 'Réactiver' : 'Suspendre'}</button>
@@ -420,6 +424,30 @@ async function renderLicences() {
     try {
       const { license } = await vendorApi(`/licenses/${encodeURIComponent(l.id)}/renew`, { method: 'POST', body: { months } });
       toast(`Licence prolongée jusqu'au ${fmtDate(license.expires)} : envoyez la nouvelle clé au cabinet`);
+      await renderLicences();
+      fileOf(license);
+    } catch (err) { toast(err.message, 'error'); }
+  }));
+  root.querySelector('#web-new').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.target));
+    try {
+      const { user, password } = await vendorApi('/web-accounts', { method: 'POST', body });
+      e.target.reset();
+      const txt = `EasyCompta — ${body.cabinet}\nAdresse : ${location.origin}\nEmail : ${user.email}\nMot de passe : ${password}\n(à changer après la première connexion : « 🔑 Mon mot de passe » en bas du menu)`;
+      root.querySelector('#web-created').innerHTML = `<div class="alert info" style="margin-top:12px">Compte créé. Transmettez ces informations au cabinet (le mot de passe n'est affiché qu'une fois) :
+        <textarea readonly rows="5" style="margin-top:8px;font-family:var(--mono, monospace);font-size:.85rem">${esc(txt)}</textarea>
+        <button class="small" id="web-copy" style="margin-top:6px">📋 Copier</button></div>`;
+      root.querySelector('#web-copy').addEventListener('click', () => copyText(txt));
+    } catch (err) { toast(err.message, 'error'); }
+  });
+  root.querySelectorAll('[data-admin]').forEach((b) => b.addEventListener('click', async () => {
+    const l = byId[b.dataset.admin];
+    const email = prompt(`Email de connexion de l'administrateur du cabinet ${l.cabinet} :`, l.email || '');
+    if (!email) return;
+    try {
+      const { license } = await vendorApi(`/licenses/${encodeURIComponent(l.id)}/admin`, { method: 'POST', body: { email } });
+      toast('Login créé : fichier licence téléchargé. Si le cabinet n\'a encore aucun compte, il est créé dans les 10 minutes (internet nécessaire).');
       await renderLicences();
       fileOf(license);
     } catch (err) { toast(err.message, 'error'); }
