@@ -30,3 +30,68 @@ test('crédit à reporter quand la TVA déductible dépasse la collectée', () =
   assert.equal(d.tva.creditAReporter, 30000);
   assert.equal(d.deadline, '2027-01-28');
 });
+
+import { computeForm, matches, effectiveRubriques } from '../src/accounting/declaration-form.js';
+
+const bal = (account, debit, credit) => ({ account, label: account, debit, credit });
+
+test('formulaire : comptes par défaut → rubriques (RS, TVA, FODEC, timbre, TFP, FOPROLOS, TCL)', () => {
+  const f = computeForm({
+    balances: [
+      bal('70500000', 0, 1000000),   // CA 1 000 DT
+      bal('43671000', 0, 190000),    // TVA collectée 190 DT
+      bal('43666000', 38000, 0),     // TVA déductible 38 DT
+      bal('43662000', 19000, 0),     // TVA sur immobilisations 19 DT
+      bal('43241000', 0, 12000),     // RS 1 % achats
+      bal('43231000', 0, 3000),      // RS 3 % honoraires
+      bal('43210000', 0, 50000),     // RS salaires
+      bal('64000000', 2000000, 0),   // salaires 2 000 DT
+      bal('44680000', 0, 10000),     // FODEC
+      bal('43678000', 0, 1000),      // timbre
+    ],
+    creditReporte: 20000,
+  });
+  const g = (id) => f.byId[id];
+  assert.equal(g('tva19').amount, 190000);
+  assert.equal(g('tva19').base, 1000000);              // 190 / 19 %
+  assert.equal(g('ded_autres_local').amount, 38000);
+  assert.equal(g('ded_equip_local').amount, 19000);
+  assert.equal(f.tva.aPayer, 190000 - 57000 - 20000);
+  assert.equal(g('rs17a').amount, 12000);
+  assert.equal(g('rs17a').base, 1200000);              // 12 DT / 1 %
+  assert.equal(g('rs6').amount, 3000);
+  assert.equal(g('rs3').amount, 0);                    // 43231 n'est pas la CSS (43230)
+  assert.equal(g('rs1').amount, 50000);
+  assert.equal(g('rs1').base, 2000000);
+  assert.equal(g('tfp2').amount, 40000);               // 2 % de 2 000 DT
+  assert.equal(g('fop').amount, 20000);                // 1 %
+  assert.equal(g('tcl_local').base, 1190000);          // CA TTC
+  assert.equal(g('tcl_local').amount, 2380);
+  assert.equal(g('fodec').amount, 10000);
+  assert.equal(g('timbre').amount, 1000);
+  const s = Object.fromEntries(f.summary.map((x) => [x.section, x.amount]));
+  assert.equal(s.rs, 65000);
+  assert.equal(s.tfp, 40000);
+  assert.equal(s.tva, 113000);
+  assert.equal(f.total, 65000 + 40000 + 20000 + 113000 + 10000 + 1000 + 2380);
+  assert.deepEqual(f.unmapped, []);
+});
+
+test('formulaire : comptes personnalisés, exclusions, montants saisis, comptes non affectés', () => {
+  assert.equal(matches('43671100', ['43671', '-436712']), true);
+  assert.equal(matches('43671200', ['43671', '-436712']), false);
+  const balances = [bal('43671100', 0, 190000), bal('43671200', 0, 70000), bal('43290000', 0, 5000)];
+  const f = computeForm({
+    balances,
+    custom: { tva19: { amount: ['43671', '-436712'] }, tva7: { amount: ['436712'] } },
+    overrides: { tva13: { amount: 13000 }, tva_credit: 0 },
+  });
+  assert.equal(f.byId.tva19.amount, 190000);
+  assert.equal(f.byId.tva7.amount, 70000);
+  assert.equal(f.byId.tva7.base, 1000000);
+  assert.equal(f.byId.tva13.amount, 13000);
+  assert.equal(f.byId.tva13.manual.amount, true);
+  assert.equal(f.tva.collectee, 273000);
+  assert.deepEqual(f.unmapped.map((u) => u.account), ['43290000']);
+  assert.equal(effectiveRubriques({ tfp2: { calc: 'comptes' } }).find((x) => x.id === 'tfp2').calc, 'comptes');
+});
