@@ -4,6 +4,8 @@
 import { readFileSync } from 'node:fs';
 import { query } from './db.js';
 import { verifyLicense } from './license.js';
+import { machineId } from './machine.js';
+import { setSessionsNotBefore } from './auth.js';
 
 export const LOCAL = process.env.EC_MODE === 'local';
 // Serveur de l'éditeur : passerelle IA, relais des téléphones, vérification de la licence.
@@ -37,31 +39,50 @@ export async function setSetting(key, value) {
 let token = '';
 let suspended = ''; // message de l'éditeur quand il a suspendu la licence
 let lastCheck = null; // dernier contact réussi avec le serveur de l'éditeur
+let activatedFor = ''; // « numéro de licence:ordinateur » activé auprès de l'éditeur
 
 export async function loadLicense() {
   if (!LOCAL) return;
   token = (await getSetting('license')) || '';
   suspended = (await getSetting('license_suspended')) || '';
+  activatedFor = (await getSetting('license_activated')) || '';
+  setSessionsNotBefore(await getSetting('sessions_not_before'));
   const at = await getSetting('license_checked_at');
   lastCheck = at ? new Date(at) : null;
 }
 
 export const licenseToken = () => token;
 
+const activationKey = (v) => `${v.license?.id}:${machineId()}`;
+export const licenseActivated = () => {
+  const v = verifyLicense(token);
+  return Boolean(v.license) && activatedFor === activationKey(v);
+};
+
 export function licenseStatus() {
   const v = verifyLicense(token);
   if (v.ok && suspended) return { ...v, ok: false, status: 'suspended', message: suspended };
+  if (v.ok && activatedFor !== activationKey(v)) {
+    return { ...v, ok: false, status: 'not_activated', message: 'Licence pas encore activée sur cet ordinateur : une connexion internet est nécessaire pour l\'activer (une seule fois).' };
+  }
   return v;
 }
 
 export const licenseOk = () => !LOCAL || licenseStatus().ok;
 export const licenseAllows = (feature) => licenseOk() && (!LOCAL || licenseStatus().license?.[feature] !== false);
 
-export async function saveLicense(newToken) {
+export async function saveLicense(newToken, { activated } = {}) {
   token = String(newToken || '').replace(/\s+/g, '');
   suspended = '';
   await setSetting('license', token || null);
   await setSetting('license_suspended', null);
+  if (activated) await markActivated();
+}
+
+/** L'éditeur a accepté l'activation de cette licence sur cet ordinateur. */
+export async function markActivated() {
+  activatedFor = activationKey(verifyLicense(token));
+  await setSetting('license_activated', activatedFor);
 }
 
 /** Réponse du serveur de l'éditeur à la vérification périodique. */

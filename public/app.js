@@ -350,11 +350,12 @@ async function renderLicences() {
       <div class="card">
         <h2>Licences (${data.licenses.length})</h2>
         <div class="table-wrap"><table>
-          <thead><tr><th>Licence</th><th>Cabinet</th><th>Validité</th><th>Dernier contact</th><th class="num">Dossiers</th><th class="num">Téléphones</th><th class="num">IA ce mois</th><th></th></tr></thead>
+          <thead><tr><th>Licence</th><th>Cabinet</th><th>Validité</th><th>Ordinateur</th><th>Dernier contact</th><th class="num">Dossiers</th><th class="num">Téléphones</th><th class="num">IA ce mois</th><th></th></tr></thead>
           <tbody>${data.licenses.map((l) => { const [cls, txt] = statusOf(l); return `<tr>
             <td class="mono">${esc(l.id)}<br><span class="badge ${cls}">${txt}</span></td>
             <td><b>${esc(l.cabinet)}</b><br><span class="small muted">${esc(l.email)}${l.notes ? ` · ${esc(l.notes)}` : ''}</span><br><span class="small muted">${l.ai ? 'IA' : 'sans IA'} · ${l.relay ? 'relais' : 'sans relais'}</span></td>
             <td>jusqu'au <b>${fmtDate(l.expires)}</b><br><span class="small muted">depuis le ${fmtDate(l.issued)}</span></td>
+            <td class="small">${l.activated_at ? `${esc(l.machine_name || 'Ordinateur')}<br><span class="muted">activée le ${fmtDate(l.activated_at)}</span>` : '<span class="muted">pas encore activée</span>'}</td>
             <td class="small">${l.last_seen_at ? fmtDateTime(l.last_seen_at) : '<span class="muted">jamais</span>'}${l.instance_version ? `<br><span class="muted">version ${esc(l.instance_version)}</span>` : ''}</td>
             <td class="num">${l.dossiers}</td>
             <td class="num">${l.telephones}${l.en_attente ? `<br><span class="small muted">${l.en_attente} doc. en attente</span>` : ''}</td>
@@ -363,15 +364,16 @@ async function renderLicences() {
               <button class="small" data-copy="${esc(l.id)}">📋 Clé</button>
               <button class="small" data-file="${esc(l.id)}">⬇ Fichier</button>
               <button class="small" data-renew="${esc(l.id)}">Renouveler</button>
+              ${l.activated_at ? `<button class="small" data-release="${esc(l.id)}" title="Autoriser une nouvelle activation (changement d'ordinateur)">Libérer l'ordinateur</button>` : ''}
               <button class="small ${l.revoked_at ? '' : 'danger'}" data-revoke="${esc(l.id)}" data-on="${l.revoked_at ? 0 : 1}">${l.revoked_at ? 'Réactiver' : 'Suspendre'}</button>
-            </div></td></tr>`; }).join('') || '<tr><td colspan="8" class="muted">Aucune licence.</td></tr>'}</tbody>
+            </div></td></tr>`; }).join('') || '<tr><td colspan="9" class="muted">Aucune licence.</td></tr>'}</tbody>
         </table></div>
         <p class="small muted">« IA ce mois » : appels à la passerelle IA (clé Claude de l'éditeur) et jetons d'entrée + sortie, pour la facturation. Une licence suspendue garde sa comptabilité locale en lecture, sans IA ni relais.</p>
       </div>
     </div>`;
   const byId = Object.fromEntries(data.licenses.map((l) => [l.id, l]));
   const fileOf = (l) => {
-    const blob = new Blob([`EasyCompta — licence ${l.id}\nCabinet : ${l.cabinet}\nValable jusqu'au ${l.expires}\n\nCopiez la clé ci-dessous dans EasyCompta → Licence :\n\n${l.token}\n`], { type: 'text/plain' });
+    const blob = new Blob([`EasyCompta — licence ${l.id}\nCabinet : ${l.cabinet}\nValable jusqu'au ${l.expires}\n\nClé à saisir pendant l'installation d'EasyCompta (ou dans EasyCompta → Licence).\nElle ne s'active que sur un seul ordinateur :\n\n${l.token}\n`], { type: 'text/plain' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `licence-easycompta-${l.id}.txt`;
@@ -401,6 +403,15 @@ async function renderLicences() {
       toast(`Licence prolongée jusqu'au ${fmtDate(license.expires)} : envoyez la nouvelle clé au cabinet`);
       await renderLicences();
       fileOf(license);
+    } catch (err) { toast(err.message, 'error'); }
+  }));
+  root.querySelectorAll('[data-release]').forEach((b) => b.addEventListener('click', async () => {
+    const l = byId[b.dataset.release];
+    if (!confirm(`Libérer la licence ${l.id} de l'ordinateur « ${l.machine_name || ''} » ? La clé pourra être activée une nouvelle fois, sur un autre ordinateur. L'ancien ordinateur perd l'IA et le relais mobile.`)) return;
+    try {
+      await vendorApi(`/licenses/${encodeURIComponent(l.id)}/release`, { method: 'POST', body: {} });
+      toast('Ordinateur libéré : la clé peut être activée sur le nouvel ordinateur');
+      renderLicences();
     } catch (err) { toast(err.message, 'error'); }
   }));
   root.querySelectorAll('[data-revoke]').forEach((b) => b.addEventListener('click', async () => {
@@ -509,6 +520,7 @@ function renderShell() {
       <div class="spacer"></div>
       ${state.user.cabinet_name && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="#/cabinet" title="Mon cabinet">🏢 ${esc(state.user.cabinet_name)}</a>` : ''}
       ${isLocal() && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="#/licence" title="Licence de la version installée au cabinet">🔑 Licence${localLicense().ok ? '' : ' <span class="count">!</span>'}</a>` : ''}
+      ${isLocal() && state.config.backups && state.user.kind !== 'client' ? '<a class="small cabinet-link" href="#/sauvegardes" title="Sauvegardes de la comptabilité">💾 Sauvegardes</a>' : ''}
       <div class="small muted">${esc(state.user.email)}</div>
       <button class="ghost small" id="logout">Se déconnecter</button>
     </aside>
@@ -623,11 +635,11 @@ async function route() {
   // Page d'accueil : « Mes clients » pour un cabinet qui suit plusieurs dossiers.
   if (!page) page = !isClient() && state.companies.filter((c) => c.role !== 'client').length > 1 ? 'clients' : 'dashboard';
   renderSidebar();
-  if (!state.companyId && !['clients', 'dossiers', 'aide', 'cabinet', 'licence'].includes(page)) return viewNoCompany();
+  if (!state.companyId && !['clients', 'dossiers', 'aide', 'cabinet', 'licence', 'sauvegardes'].includes(page)) return viewNoCompany();
   if (isClient() && !CLIENT_NAV.some(([id]) => id === page) && page !== 'documents') { location.hash = '#/dashboard'; return; }
   const loader = root.querySelector('#top-loader');
   loader?.classList.add('on');
-  const views = { dashboard: viewDashboard, documents: arg ? () => viewDocument(Number(arg)) : viewDocuments, journal: viewJournal, balance: viewBalance, ledger: () => viewLedger(arg), tva: viewTva, declaration: viewDeclaration, assistant: () => { openAssistant(); return viewDashboard(); }, echeancier: viewEcheancier, etats: viewEtats, immobilisations: viewImmobilisations, controles: viewControles, plan: viewPlanComptable, ouverture: viewOuverture, telephone: viewPhone, clients: viewClients, dossiers: viewClients, cabinet: viewCabinet, agent: viewAgent, aide: viewHelp, licence: viewLicence };
+  const views = { dashboard: viewDashboard, documents: arg ? () => viewDocument(Number(arg)) : viewDocuments, journal: viewJournal, balance: viewBalance, ledger: () => viewLedger(arg), tva: viewTva, declaration: viewDeclaration, assistant: () => { openAssistant(); return viewDashboard(); }, echeancier: viewEcheancier, etats: viewEtats, immobilisations: viewImmobilisations, controles: viewControles, plan: viewPlanComptable, ouverture: viewOuverture, telephone: viewPhone, clients: viewClients, dossiers: viewClients, cabinet: viewCabinet, agent: viewAgent, aide: viewHelp, licence: viewLicence, sauvegardes: viewBackups };
   try {
     await (views[page] || viewDashboard)();
     licenseBanner(page);
@@ -2623,7 +2635,7 @@ async function refreshConfig() {
 async function viewLicence() {
   if (!isLocal()) { main().innerHTML = '<div class="card"><p>La licence ne concerne que la version installée au cabinet.</p></div>'; return; }
   const { license: l, cloud_url: cloudUrl, version } = await api('/local/license');
-  const STATUS = { valid: ['done', 'Valide'], expired: ['error', 'Expirée'], suspended: ['error', 'Suspendue'], invalid: ['error', 'Clé non reconnue'], missing: ['review', 'Aucune licence'] };
+  const STATUS = { not_activated: ['review', 'À activer'], valid: ['done', 'Valide'], expired: ['error', 'Expirée'], suspended: ['error', 'Suspendue'], invalid: ['error', 'Clé non reconnue'], missing: ['review', 'Aucune licence'] };
   const [cls, label] = STATUS[l.status] || ['review', l.status];
   main().innerHTML = `
     <div class="page-head"><h1>Licence</h1><span class="muted">EasyCompta installé au cabinet · version ${esc(version)}</span></div>
@@ -2672,6 +2684,69 @@ async function viewLicence() {
       btn.disabled = false;
     }
   });
+}
+
+const fileSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1).replace('.', ',')} Mo` : `${Math.max(1, Math.round(n / 1024))} Ko`);
+
+async function viewBackups() {
+  const data = await api('/local/backups');
+  main().innerHTML = `
+    <div class="page-head"><h1>Sauvegardes</h1><span class="muted">Toute la comptabilité de tous les dossiers</span></div>
+    <div class="grid-2">
+      <div class="card">
+        <h2>Dossier des sauvegardes</h2>
+        <p class="muted small">Une sauvegarde complète est faite automatiquement chaque jour dans ce dossier. Choisissez de préférence un disque externe, une clé USB ou un dossier synchronisé (OneDrive, Google Drive…) : une sauvegarde sur le même disque ne protège pas contre une panne ou un vol.</p>
+        <form id="bk-dir" class="row" style="gap:8px;flex-wrap:wrap">
+          <input id="bk-path" value="${esc(data.dir)}" style="flex:1;min-width:260px;font-family:var(--mono, monospace);font-size:.85rem" required>
+          <button>Changer de dossier</button>
+        </form>
+        <p class="small muted" style="margin-top:8px">Dernière sauvegarde : ${data.last ? fmtDateTime(data.last) : 'aucune pour l\'instant'}</p>
+        <button class="primary" id="bk-now">💾 Sauvegarder maintenant</button>
+      </div>
+      <div class="card">
+        <h2>Restaurer</h2>
+        <p class="muted small">Remet toute la comptabilité dans l'état de la sauvegarde choisie (après une panne, ou sur un nouvel ordinateur). L'état actuel est d'abord sauvegardé, par sécurité. La licence de cet ordinateur est gardée.</p>
+        <p class="muted small">Pour restaurer la sauvegarde d'un autre ordinateur : copiez le fichier <span class="mono">easycompta-….tar.gz</span> dans le dossier des sauvegardes ci-contre, puis rechargez cette page.</p>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h2>Sauvegardes disponibles (${data.backups.length})</h2>
+      ${data.backups.length ? `<div class="table-wrap"><table><thead><tr><th>Sauvegarde</th><th>Date</th><th class="num">Taille</th><th></th></tr></thead><tbody>
+        ${data.backups.map((b) => `<tr><td class="mono small">${esc(b.name)}</td><td class="small">${fmtDateTime(b.at)}</td><td class="num small">${fileSize(b.size)}</td>
+          <td><div class="row" style="justify-content:flex-end;gap:6px"><a class="btn ghost small" href="/api/local/backups/${encodeURIComponent(b.name)}" download>⬇ Télécharger</a><button class="small danger" data-restore="${esc(b.name)}">Restaurer</button></div></td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="muted small">Aucune sauvegarde dans ce dossier pour l\'instant.</p>'}
+    </div>`;
+  main().querySelector('#bk-now').addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    e.target.textContent = 'Sauvegarde en cours…';
+    try {
+      await api('/local/backups', { method: 'POST' });
+      toast('Sauvegarde terminée ✓');
+    } catch (err) { toast(err.message, 'error'); }
+    viewBackups();
+  });
+  main().querySelector('#bk-dir').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const { dir } = await api('/local/backups/dir', { method: 'PUT', body: { dir: main().querySelector('#bk-path').value } });
+      toast(`Sauvegardes dans ${dir}`);
+      viewBackups();
+    } catch (err) { toast(err.message, 'error'); }
+  });
+  main().querySelectorAll('[data-restore]').forEach((b) => b.addEventListener('click', async () => {
+    const name = b.dataset.restore;
+    if (!confirm(`Restaurer la sauvegarde ${name} ?\n\nToute la comptabilité (tous les dossiers) revient à l'état de cette sauvegarde. Le travail fait depuis sera remplacé (l'état actuel est sauvegardé avant).`)) return;
+    b.disabled = true;
+    b.textContent = 'Restauration…';
+    try {
+      await api('/local/backups/restore', { method: 'POST', body: { name } });
+      toast('Sauvegarde restaurée ✓ — reconnectez-vous');
+      setTimeout(() => location.reload(), 800);
+    } catch (err) {
+      toast(err.message, 'error');
+      viewBackups();
+    }
+  }));
 }
 
 // Téléphones connectés au relais (version installée au cabinet).

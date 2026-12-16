@@ -4,9 +4,12 @@
 //  - récupération des documents envoyés par téléphone au relais : ils arrivent dans la
 //    file de lecture comme un envoi depuis le téléphone, puis sont effacés du relais.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { query, withTransaction } from './db.js';
 import { accessSql } from './auth.js';
-import { LOCAL, CLOUD_URL, VERSION, licenseToken, licenseStatus, licenseAllows, recordCheck, saveLicense } from './local.js';
+import { LOCAL, CLOUD_URL, VERSION, licenseToken, licenseStatus, licenseAllows, recordCheck, saveLicense, licenseActivated, markActivated } from './local.js';
+import { machineId, activateLicense } from './machine.js';
 import { verifyLicense } from './license.js';
 import { loadPlan } from './accounting/plan.js';
 import { bankAccountsOf } from './accounting/plan-resolve.js';
@@ -18,7 +21,7 @@ const TYPES = ['facture_achat', 'facture_vente', 'releve_bancaire', 'auto'];
 export async function cloud(path, { method = 'GET', body, timeoutMs = 20000, raw = false } = {}) {
   const res = await fetch(`${CLOUD_URL}/api${path}`, {
     method,
-    headers: { authorization: `Bearer ${licenseToken()}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+    headers: { authorization: `Bearer ${licenseToken()}`, 'x-ec-machine': machineId(), ...(body ? { 'content-type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(timeoutMs),
   });
@@ -54,6 +57,18 @@ export async function directory() {
 /** Vérification de la licence auprès de l'éditeur + annuaire à jour pour les téléphones. */
 export async function checkIn({ timeoutMs = 20000 } = {}) {
   if (!LOCAL || !licenseToken() || licenseStatus().status === 'invalid') return null;
+  // Clé pas encore activée (saisie à l'installation, internet absent…) : activation d'abord.
+  if (!licenseActivated()) {
+    const a = await activateLicense(CLOUD_URL, licenseToken(), { timeoutMs });
+    if (!a.ok) {
+      if (a.status) await recordCheck({ ok: false, message: a.error });
+      const err = new Error(a.error);
+      err.status = a.status;
+      throw err;
+    }
+    if (a.token && a.token !== licenseToken() && verifyLicense(a.token).ok) await saveLicense(a.token);
+    await markActivated();
+  }
   try {
     const r = await cloud('/relay/hello', { method: 'POST', body: { version: VERSION, directory: await directory() }, timeoutMs });
     // Licence renouvelée chez l'éditeur : nouvelle clé enregistrée automatiquement.
@@ -142,4 +157,18 @@ export function startRelayClient() {
   setTimeout(() => checkIn().catch(quiet('vérification de la licence')), 5000);
   setInterval(() => checkIn().catch(quiet('vérification de la licence')), 10 * 60 * 1000);
   setInterval(() => pollInbox().catch(quiet('réception des documents')), Number(process.env.RELAY_POLL_MS) || 30000);
+}
+
+// Clé saisie dans l'installateur (déjà activée sur cet ordinateur) : reprise au premier démarrage.
+export async function importInstallerLicense() {
+  const dir = process.env.EC_DATA_DIR;
+  if (!LOCAL || !dir) return;
+  const file = path.join(dir, 'licence.txt');
+  if (!fs.existsSync(file)) return;
+  const found = fs.readFileSync(file, 'utf8').match(/EC1\.[\w-]+\.[\w-]+/)?.[0];
+  if (found && verifyLicense(found).license && found !== licenseToken()) {
+    await saveLicense(found);
+    await checkIn({ timeoutMs: 10000 }).catch((err) => console.warn(`[licence] activation : ${err.message}`));
+  }
+  fs.rmSync(file, { force: true });
 }

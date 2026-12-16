@@ -2,7 +2,9 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { migrate, query } from './db.js';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import { migrate, query, closeDb, DATA_DIR } from './db.js';
 import { ensureAllPlans } from './accounting/plan.js';
 import { accountsRouter } from './routes/accounts.js';
 import { membersRouter } from './routes/members.js';
@@ -20,7 +22,8 @@ import { relayRouter } from './routes/relay.js';
 import { localRouter } from './routes/local.js';
 import { aiGateway } from './routes/ai-gateway.js';
 import { LOCAL, loadLicense, licenseGuard } from './local.js';
-import { startRelayClient } from './relay-client.js';
+import { startRelayClient, importInstallerLicense } from './relay-client.js';
+import { startBackups } from './backup.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(here, '..', 'public');
@@ -45,6 +48,20 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
+// Arrêt propre demandé par le lanceur (même ordinateur, clé du dossier de données).
+let shutdownKey = null;
+if (DATA_DIR) {
+  shutdownKey = crypto.randomBytes(24).toString('hex');
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(`${DATA_DIR}/.arret`, shutdownKey);
+  fs.writeFileSync(`${DATA_DIR}/server.pid`, String(process.pid));
+}
+app.post('/api/local/shutdown', (req, res) => {
+  const ok = shutdownKey && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && req.get('x-ec-arret') === shutdownKey;
+  if (!ok) return res.status(403).json({ error: 'Interdit' });
+  res.json({ ok: true });
+  setTimeout(() => stop('lanceur'), 100);
+});
 // Version installée au cabinet : sans licence valide, lecture seule.
 app.use(licenseGuard);
 app.use('/api', localRouter);
@@ -86,12 +103,31 @@ async function main() {
   await migrate();
   await ensureAllPlans();
   await loadLicense();
+  await importInstallerLicense().catch((err) => console.warn('[licence] clé de l\'installateur :', err.message));
   app.listen(port, () => console.log(`EasyCompta en ligne sur le port ${port}${LOCAL ? ' (version installée au cabinet)' : ''}`));
   if (process.env.WORKER_DISABLED !== '1') startWorker();
   startRelayClient();
+  startBackups();
   checkAI();
   fixForeignWithholding().catch((err) => console.error('[fx] retenues :', err.message));
 }
+
+// Base intégrée : fermeture propre avant de quitter (aucune écriture perdue).
+let stopping = false;
+async function stop(reason) {
+  if (stopping) return;
+  stopping = true;
+  console.log(`Arrêt d'EasyCompta (${reason})`);
+  const t = setTimeout(() => process.exit(0), 10000);
+  try {
+    await closeDb();
+  } finally {
+    clearTimeout(t);
+    if (DATA_DIR) fs.rmSync(`${DATA_DIR}/server.pid`, { force: true });
+    process.exit(0);
+  }
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) process.on(sig, () => stop(sig));
 
 main().catch((err) => {
   console.error('Démarrage impossible :', err);

@@ -11,7 +11,7 @@ export const aiGateway = Router();
 
 const UPSTREAM = () => (process.env.AI_GATEWAY_UPSTREAM || 'https://api.anthropic.com').replace(/\/+$/, '');
 const VENDOR_MODEL = () => process.env.AI_GATEWAY_MODEL || process.env.AI_MODEL || 'claude-haiku-5-5';
-const FORWARD = ['anthropic-version', 'anthropic-beta', 'content-type', 'accept'];
+const FORWARD = ['anthropic-version', 'anthropic-beta', 'content-type', 'accept']; // jamais x-ec-machine ni la licence
 
 // Erreurs au format de l'API Claude : le SDK du cabinet les lit comme les vraies.
 const fail = (res, status, message) =>
@@ -19,7 +19,7 @@ const fail = (res, status, message) =>
 
 async function license(req, res, next) {
   if (!process.env.ANTHROPIC_API_KEY) return fail(res, 503, 'Passerelle IA non configurée chez l\'éditeur.');
-  const r = await cloudLicense(bearer(req), 'ai');
+  const r = await cloudLicense(bearer(req), 'ai', { machine: req.get('x-ec-machine') || '' });
   if (r.error) return fail(res, r.status, r.error);
   req.license = r.license;
   next();

@@ -1,10 +1,19 @@
 import pg from 'pg';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import fs from 'node:fs';
+import path from 'node:path';
 
-// Les montants NUMERIC sont renvoyés en string par défaut : on les garde en string
-// et on les convertit explicitement (millimes) dans le code métier.
+// Deux moteurs, même SQL :
+//  - cloud (DATABASE_URL) : serveur PostgreSQL ;
+//  - version installée au cabinet (EC_DATA_DIR) : PostgreSQL intégré (PGlite), stocké dans
+//    le dossier de données choisi à l'installation. Rien à installer en plus.
+// Les montants NUMERIC sont renvoyés en string : on les garde en string et on les
+// convertit explicitement (millimes) dans le code métier.
 const { Pool } = pg;
 
-if (!process.env.DATABASE_URL) {
+export const DATA_DIR = process.env.DATABASE_URL ? null : process.env.EC_DATA_DIR || null;
+
+if (!process.env.DATABASE_URL && !DATA_DIR) {
   console.error(
     '[db] DATABASE_URL manquant. Sur Railway : ajoutez un service PostgreSQL et ' +
       'référencez ${{Postgres.DATABASE_URL}} dans les variables du service web.'
@@ -13,17 +22,87 @@ if (!process.env.DATABASE_URL) {
 
 const useSsl = process.env.PGSSL === 'true';
 
-export const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: useSsl ? { rejectUnauthorized: false } : undefined,
-  max: Number(process.env.PG_POOL_MAX || 10),
-});
+export const pool = DATA_DIR
+  ? null
+  : new Pool({
+      connectionString: process.env.DATABASE_URL,
+      ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+      max: Number(process.env.PG_POOL_MAX || 10),
+    });
 
-export function query(text, params) {
-  return pool.query(text, params);
+// --- PostgreSQL intégré ---------------------------------------------------------------
+let lite = null;
+let liteReady = null;
+const txStore = new AsyncLocalStorage();
+// PGlite : une seule connexion. Une transaction en cours bloque les autres requêtes ;
+// une requête lancée depuis l'intérieur de la transaction y est rattachée (sinon blocage).
+const asPg = (r) => ({ rows: r.rows, rowCount: r.affectedRows ?? r.rows.length, fields: r.fields });
+
+export const dbFile = () => (DATA_DIR ? path.join(DATA_DIR, 'base') : null);
+
+async function openLite() {
+  const { PGlite } = await import('@electric-sql/pglite');
+  fs.mkdirSync(dbFile(), { recursive: true });
+  // Mêmes conversions que node-postgres : bigint en string.
+  lite = await PGlite.create({ dataDir: dbFile(), parsers: { 20: (v) => v } });
+  return lite;
+}
+
+function getLite() {
+  liteReady ||= openLite();
+  return liteReady;
+}
+
+/** Ferme la base intégrée (sauvegarde à froid, restauration, arrêt). */
+export async function closeDb() {
+  if (!DATA_DIR || !liteReady) return;
+  const db = await liteReady;
+  liteReady = null;
+  lite = null;
+  await db.close();
+}
+
+/**
+ * Remplace la base intégrée (restauration) : les requêtes attendent la fin de l'opération.
+ * fn(dossier) reçoit le dossier de la base, base fermée.
+ */
+export async function replaceDb(fn) {
+  const prev = liteReady;
+  liteReady = (async () => {
+    const old = prev ? await prev.catch(() => null) : null;
+    if (old) await old.close();
+    lite = null;
+    try {
+      await fn(dbFile());
+    } finally {
+      lite = null;
+    }
+    return openLite();
+  })();
+  await liteReady;
+}
+
+/** Base intégrée ouverte (sauvegarde : dumpDataDir). */
+export const liteDb = () => getLite();
+
+export async function query(text, params) {
+  if (!DATA_DIR) return pool.query(text, params);
+  const tx = txStore.getStore();
+  if (tx) return asPg(await tx.query(text, params));
+  const db = await getLite();
+  return asPg(await db.query(text, params));
 }
 
 export async function withTransaction(fn) {
+  if (DATA_DIR) {
+    const current = txStore.getStore();
+    if (current) return fn({ query: async (text, params) => asPg(await current.query(text, params)) });
+    const db = await getLite();
+    return db.transaction((tx) => {
+      const client = { query: async (text, params) => asPg(await tx.query(text, params)) };
+      return txStore.run(tx, () => fn(client));
+    });
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -308,6 +387,10 @@ MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS licenses (
    instance_version TEXT,
    directory    JSONB NOT NULL DEFAULT '[]'
  )`);
+// Une licence ne s'active que sur un seul ordinateur.
+MIGRATIONS.push(`ALTER TABLE licenses ADD COLUMN IF NOT EXISTS machine_id TEXT`);
+MIGRATIONS.push(`ALTER TABLE licenses ADD COLUMN IF NOT EXISTS machine_name TEXT`);
+MIGRATIONS.push(`ALTER TABLE licenses ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ`);
 MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS license_ai_usage (
    id            SERIAL PRIMARY KEY,
    license_id    TEXT NOT NULL REFERENCES licenses(id) ON DELETE CASCADE,
@@ -354,10 +437,12 @@ MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS app_settings (
 
 export async function migrate() {
   for (const sql of MIGRATIONS) {
-    await pool.query(sql);
+    // Base intégrée : une migration peut contenir plusieurs instructions.
+    if (DATA_DIR) await (await getLite()).exec(sql);
+    else await query(sql);
   }
   // Documents restés "processing" après un redémarrage : on les remet en file.
-  await pool.query(
+  await query(
     `UPDATE documents SET status = 'pending'
       WHERE status = 'processing' AND started_at < now() - interval '10 minutes'`
   );

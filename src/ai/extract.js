@@ -3,6 +3,7 @@ import { EXPENSE_CATEGORIES, BANK_CATEGORIES } from '../accounting/plan-comptabl
 import { extractWithGemini, askGemini, GeminiError, GEMINI_MODEL } from './gemini.js';
 import { isSheet, sheetToText } from './sheet.js';
 import { LOCAL, CLOUD_URL, licenseToken, licenseAllows } from '../local.js';
+import { machineId } from '../machine.js';
 
 const MODEL = process.env.AI_MODEL || 'claude-opus-5-5';
 const EFFORT = process.env.AI_EFFORT || 'medium';
@@ -20,7 +21,7 @@ function getClient() {
     // Nouvelle client quand la licence change (renouvellement, nouvelle clé collée).
     if (!client || clientKey !== licenseToken()) {
       clientKey = licenseToken();
-      client = new Anthropic({ apiKey: clientKey || 'aucune-licence', baseURL: `${CLOUD_URL}/ai-gateway` });
+      client = new Anthropic({ apiKey: clientKey || 'aucune-licence', baseURL: `${CLOUD_URL}/ai-gateway`, defaultHeaders: { 'x-ec-machine': machineId() } });
     }
     return client;
   }

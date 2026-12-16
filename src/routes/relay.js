@@ -37,7 +37,7 @@ function baseUrl(req) {
 
 function instance(feature, opts) {
   return async (req, res, next) => {
-    const r = await cloudLicense(bearer(req), feature, opts);
+    const r = await cloudLicense(bearer(req), feature, { ...opts, machine: req.get('x-ec-machine') || '' });
     if (r.error) return res.status(r.status).json({ error: r.error });
     req.license = r.license;
     next();

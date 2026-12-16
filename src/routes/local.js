@@ -5,12 +5,16 @@ import { requireAuth } from '../auth.js';
 import { verifyLicense } from '../license.js';
 import { LOCAL, CLOUD_URL, VERSION, publicLicenseInfo, saveLicense, licenseAllows } from '../local.js';
 import { checkIn, cloud } from '../relay-client.js';
+import { activateLicense } from '../machine.js';
+import { BACKUPS, backupDir, listBackups, backupNow, setBackupDir, restoreBackup } from '../backup.js';
+import { getSetting } from '../local.js';
+import path from 'node:path';
 
 export const localRouter = Router();
 
 // Lu par le site au démarrage : mode (cloud ou installé au cabinet) et état de la licence.
 localRouter.get('/config', (req, res) => {
-  res.json(LOCAL ? { mode: 'local', version: VERSION, cloud_url: CLOUD_URL, license: publicLicenseInfo() } : { mode: 'cloud' });
+  res.json(LOCAL ? { mode: 'local', version: VERSION, cloud_url: CLOUD_URL, license: publicLicenseInfo(), backups: BACKUPS } : { mode: 'cloud' });
 });
 
 function requireLocalAdmin(req, res, next) {
@@ -27,9 +31,11 @@ localRouter.put('/local/license', requireAuth, requireLocalAdmin, async (req, re
   const found = raw.match(/EC1\.[\w-]+\.[\w-]+/)?.[0] || raw.replace(/\s+/g, '');
   const v = verifyLicense(found);
   if (v.status === 'invalid' || v.status === 'missing') return res.status(400).json({ error: v.message });
-  await saveLicense(found);
-  // Vérification auprès de l'éditeur (licence suspendue ?) : sans internet, la licence
-  // signée suffit et la vérification sera refaite plus tard.
+  // Activation auprès de l'éditeur : une clé ne s'active que sur un seul ordinateur.
+  const a = await activateLicense(CLOUD_URL, found);
+  if (!a.ok) return res.status(a.status === 0 ? 503 : a.status === 409 ? 409 : 400).json({ error: a.error });
+  await saveLicense(a.token && verifyLicense(a.token).ok ? a.token : found, { activated: true });
+  // Vérification complète (suspendue ? annuaire des dossiers) : sans internet, plus tard.
   await checkIn({ timeoutMs: 8000 }).catch(() => {});
   res.json({ license: publicLicenseInfo() });
 });
@@ -69,4 +75,44 @@ localRouter.delete('/local/relay/devices/:id', requireAuth, requireLocalAdmin, a
   } catch (err) {
     relayError(res, err);
   }
+});
+
+// --- Sauvegardes (base intégrée) ------------------------------------------------------
+const needBackups = (req, res, next) => (BACKUPS ? next() : res.status(404).json({ error: 'Sauvegardes gérées par le serveur de base de données.' }));
+const backupError = (res, err) => res.status(err.status || 500).json({ error: err.message || 'Erreur de sauvegarde' });
+
+localRouter.get('/local/backups', requireAuth, requireLocalAdmin, needBackups, async (req, res) => {
+  res.json({ ...(await listBackups()), last: await getSetting('backup_last') });
+});
+
+localRouter.post('/local/backups', requireAuth, requireLocalAdmin, needBackups, async (req, res) => {
+  try {
+    res.json({ backup: await backupNow() });
+  } catch (err) {
+    backupError(res, err);
+  }
+});
+
+localRouter.put('/local/backups/dir', requireAuth, requireLocalAdmin, needBackups, async (req, res) => {
+  try {
+    res.json({ dir: await setBackupDir(req.body?.dir) });
+  } catch (err) {
+    backupError(res, err);
+  }
+});
+
+localRouter.post('/local/backups/restore', requireAuth, requireLocalAdmin, needBackups, async (req, res) => {
+  try {
+    await restoreBackup(String(req.body?.name || ''));
+    res.json({ ok: true });
+  } catch (err) {
+    backupError(res, err);
+  }
+});
+
+localRouter.get('/local/backups/:name', requireAuth, requireLocalAdmin, needBackups, async (req, res) => {
+  const name = path.basename(String(req.params.name));
+  const { backups, dir } = await listBackups();
+  if (!backups.some((b) => b.name === name)) return res.status(404).json({ error: 'Sauvegarde introuvable' });
+  res.download(path.join(dir, name), name);
 });

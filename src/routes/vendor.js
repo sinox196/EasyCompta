@@ -42,6 +42,7 @@ function sign(row) {
 const LIST_SQL = `
   SELECT l.id, l.cabinet, l.email, l.notes, to_char(l.issued, 'YYYY-MM-DD') AS issued, to_char(l.expires, 'YYYY-MM-DD') AS expires,
          l.ai, l.relay, l.token, l.revoked_at, l.created_at, l.last_seen_at, l.instance_version,
+         l.machine_name, l.activated_at,
          jsonb_array_length(l.directory) AS dossiers,
          (SELECT count(*)::int FROM relay_devices d WHERE d.license_id = l.id) AS telephones,
          (SELECT count(*)::int FROM relay_inbox i WHERE i.license_id = l.id AND i.fetched_at IS NULL) AS en_attente,
@@ -103,6 +104,39 @@ vendorRouter.post('/vendor/licenses/:id/revoke', requireSupportKey, async (req, 
   res.json({ ok: true });
 });
 
+// Changement d'ordinateur (panne, nouveau PC) : la clé pourra être activée une nouvelle fois.
+vendorRouter.post('/vendor/licenses/:id/release', requireSupportKey, async (req, res) => {
+  const { rowCount } = await query(`UPDATE licenses SET machine_id = NULL, machine_name = NULL, activated_at = NULL WHERE id = $1`, [req.params.id]);
+  if (!rowCount) return res.status(404).json({ error: 'Licence introuvable' });
+  res.json({ ok: true });
+});
+
+// Activation par l'installation du cabinet (installateur ou page Licence) : une seule fois,
+// sur un seul ordinateur. Réinstaller sur le même ordinateur reste possible.
+const activations = new Map();
+vendorRouter.post('/licenses/activate', async (req, res) => {
+  const now = Date.now();
+  const a = activations.get(req.ip);
+  if (a && a.n >= 20 && now - a.at < 15 * 60 * 1000) return res.status(429).json({ error: 'Trop d\'essais : réessayez dans 15 minutes.' });
+  activations.set(req.ip, { n: (a && now - a.at < 15 * 60 * 1000 ? a.n : 0) + 1, at: a && now - a.at < 15 * 60 * 1000 ? a.at : now });
+  const machine = String(req.body?.machine_id || '').replace(/[^0-9a-f]/gi, '').slice(0, 64);
+  if (machine.length < 16) return res.status(400).json({ error: 'Ordinateur non identifié.' });
+  const r = await cloudLicense(String(req.body?.token || '').replace(/\s+/g, ''), null, { allowExpired: true });
+  if (r.error) return res.status(r.status).json({ error: r.error });
+  const { rows } = await query(
+    `UPDATE licenses SET machine_id = $2, machine_name = $3, activated_at = COALESCE(activated_at, now())
+      WHERE id = $1 AND (machine_id IS NULL OR machine_id = $2) RETURNING id`,
+    [r.license.id, machine, String(req.body?.machine_name || '').slice(0, 100)]
+  );
+  if (!rows[0]) {
+    const { rows: cur } = await query(`SELECT machine_name, to_char(activated_at, 'DD/MM/YYYY') AS le FROM licenses WHERE id = $1`, [r.license.id]);
+    return res.status(409).json({
+      error: `Cette clé de licence a déjà été activée sur un autre ordinateur${cur[0]?.machine_name ? ` (${cur[0].machine_name}, le ${cur[0].le})` : ''}. Une clé ne s'active qu'une seule fois : contactez l'éditeur pour la transférer.`,
+    });
+  }
+  res.json({ ok: true, token: r.license.token, license: { id: r.license.id, cabinet: r.license.cabinet, expires: r.license.expires, ai: r.license.ai, relay: r.license.relay } });
+});
+
 vendorRouter.put('/vendor/licenses/:id', requireSupportKey, async (req, res) => {
   const { rowCount } = await query(`UPDATE licenses SET notes = $2 WHERE id = $1`, [req.params.id, String(req.body?.notes || '').slice(0, 1000)]);
   if (!rowCount) return res.status(404).json({ error: 'Licence introuvable' });
@@ -116,13 +150,19 @@ vendorRouter.put('/vendor/licenses/:id', requireSupportKey, async (req, res) => 
  */
 // allowExpired : clé expirée mais licence renouvelée depuis → la vérification renvoie la
 // nouvelle clé (renouvellement sans recopier la clé au cabinet).
-export async function cloudLicense(token, feature = null, { allowExpired = false } = {}) {
+// machine : identifiant envoyé par l'installation (en-tête x-ec-machine) ; undefined pour
+// les appels qui ne viennent pas de l'installation (téléphones).
+export async function cloudLicense(token, feature = null, { allowExpired = false, machine } = {}) {
   const v = verifyLicense(token);
   if (!v.ok && !(allowExpired && v.status === 'expired')) return { status: v.status === 'expired' ? 402 : 401, error: v.message };
-  const { rows } = await query(`SELECT id, cabinet, ai, relay, revoked_at, token, to_char(expires, 'YYYY-MM-DD') AS expires FROM licenses WHERE id = $1`, [v.license.id]);
+  const { rows } = await query(`SELECT id, cabinet, ai, relay, revoked_at, token, machine_id, to_char(expires, 'YYYY-MM-DD') AS expires FROM licenses WHERE id = $1`, [v.license.id]);
   const lic = rows[0];
   if (!lic) return { status: 401, error: 'Licence inconnue de l\'éditeur.' };
   if (lic.revoked_at) return { status: 403, error: 'Licence suspendue par l\'éditeur : contactez-le.' };
+  if (machine !== undefined) {
+    if (!lic.machine_id) return { status: 403, error: 'Licence non activée : saisissez la clé dans EasyCompta pour l\'activer sur cet ordinateur.' };
+    if (lic.machine_id !== machine) return { status: 403, error: 'Cette licence est activée sur un autre ordinateur.' };
+  }
   if (lic.expires < isoDay(new Date())) return { status: 402, error: `Licence expirée le ${lic.expires} : renouvelez-la auprès de l'éditeur.` };
   if (feature && !lic[feature]) {
     return { status: 403, error: feature === 'ai' ? 'Lecture IA non comprise dans la licence.' : 'Relais mobile non compris dans la licence.' };
