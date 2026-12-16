@@ -36,7 +36,15 @@ let liteReady = null;
 const txStore = new AsyncLocalStorage();
 // PGlite : une seule connexion. Une transaction en cours bloque les autres requêtes ;
 // une requête lancée depuis l'intérieur de la transaction y est rattachée (sinon blocage).
-const asPg = (r) => ({ rows: r.rows, rowCount: r.affectedRows ?? r.rows.length, fields: r.fields });
+// Les colonnes bytea arrivent en Uint8Array : converties en Buffer, comme avec pg
+// (sinon toString('base64') donne « 255,216,… » et Claude refuse l'image).
+function asPg(r) {
+  const bin = (r.fields || []).filter((f) => f.dataTypeID === 17).map((f) => f.name);
+  if (bin.length) {
+    for (const row of r.rows) for (const k of bin) if (row[k] instanceof Uint8Array && !Buffer.isBuffer(row[k])) row[k] = Buffer.from(row[k].buffer, row[k].byteOffset, row[k].byteLength);
+  }
+  return { rows: r.rows, rowCount: r.affectedRows ?? r.rows.length, fields: r.fields };
+}
 
 export const dbFile = () => (DATA_DIR ? path.join(DATA_DIR, 'base') : null);
 
