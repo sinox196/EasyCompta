@@ -2434,7 +2434,7 @@ async function viewLedger(account = '') {
   };
   const title = account ? `${account} ${accountLabelOf(account)}` : 'tous les comptes';
   main().innerHTML = `
-    <div class="page-head"><a class="btn" href="#/balance">← Balance</a><h1>Grand livre — ${esc(title)}</h1><span class="spacer"></span>${!isClient() ? '<button id="gl-import" title="Fonction de test : importe un grand livre Excel ou CSV en écritures">⬆ Importer (test)</button><input type="file" id="gl-file" accept=".xlsx,.xls,.csv,.txt" hidden><button id="gl-undo" class="ghost" hidden></button>' : ''}<button id="gl-export">⬇ Exporter (Excel)</button></div>
+    <div class="page-head"><a class="btn" href="#/balance">← Balance</a><h1>Grand livre — ${esc(title)}</h1><span class="spacer"></span><button id="gl-export">⬇ Exporter (Excel)</button></div>
     <div class="card" style="margin-bottom:14px">
       <div class="filters">${periodForm(false)}
         <div><label for="gl-acc">Compte (ou début de compte)</label><input id="gl-acc" class="mono" placeholder="ex. 401, 6…" value="${esc(account)}"></div>
@@ -2455,37 +2455,6 @@ async function viewLedger(account = '') {
   acc.addEventListener('change', () => { location.hash = acc.value.trim() ? `#/ledger/${encodeURIComponent(acc.value.trim())}` : '#/ledger'; });
   main().querySelector('#gl-q').addEventListener('input', (ev) => { ledgerFilter.q = ev.target.value; shown = render(); });
   main().querySelectorAll('[data-side]').forEach((b) => b.addEventListener('click', () => { ledgerFilter.side = b.dataset.side; shown = render(); }));
-  // IMPORT DE TEST du grand livre : à retirer après les tests (avec src/routes/ledger-import.js).
-  const glFile = main().querySelector('#gl-file');
-  if (glFile) {
-    const undo = main().querySelector('#gl-undo');
-    api(`/companies/${c.id}/ledger/import`).then((r) => {
-      if (r.imported) { undo.hidden = false; undo.textContent = `🗑 Supprimer l'import de test (${r.imported} écritures)`; }
-    }).catch(() => {});
-    main().querySelector('#gl-import').addEventListener('click', () => glFile.click());
-    glFile.addEventListener('change', async () => {
-      const f = glFile.files[0];
-      if (!f) return;
-      const form = new FormData();
-      form.append('file', f);
-      const btn = main().querySelector('#gl-import');
-      btn.disabled = true; btn.textContent = 'Import…';
-      try {
-        const r = await api(`/companies/${c.id}/ledger/import`, { method: 'POST', form });
-        toast(`${r.entries} écritures importées (${r.lines} lignes, du ${fmtDate(r.from)} au ${fmtDate(r.to)})${r.accounts_created ? `, ${r.accounts_created} compte(s) créé(s)` : ''}${r.skipped_rows ? `, ${r.skipped_rows} ligne(s) ignorée(s)` : ''}`);
-        await loadPlan(true);
-        viewLedger(account);
-      } catch (e) {
-        toast(e.message, 'error');
-        btn.disabled = false; btn.textContent = '⬆ Importer (test)';
-      }
-      glFile.value = '';
-    });
-    undo.addEventListener('click', async () => {
-      if (!confirm('Supprimer toutes les écritures importées avec le bouton de test ?')) return;
-      try { const r = await api(`/companies/${c.id}/ledger/import`, { method: 'DELETE' }); toast(`${r.deleted} écritures supprimées`); viewLedger(account); } catch (e) { toast(e.message, 'error'); }
-    });
-  }
   main().querySelector('#gl-export').addEventListener('click', (ev) => {
     // Même présentation qu'à l'écran : un bloc par compte, solde progressif, sous-total.
     const groups = new Map();
@@ -2658,7 +2627,6 @@ async function viewDeclaration() {
   const navItems = [
     ...d.sections.filter((s) => sectionCard(s)).map((s) => ({ id: `decl-sec-${s.id}`, label: DECL_NAV[s.id] || s.fr, amount: d.summary.find((y) => y.section === s.id)?.amount })),
     { id: 'decl-recap', label: 'Récapitulatif', amount: d.total },
-    { id: 'decl-form', label: '📄 Formulaire officiel' },
   ];
   main().innerHTML = `
     <div class="decl-sticky no-print">

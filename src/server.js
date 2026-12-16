@@ -17,7 +17,6 @@ import { authRouter } from './routes/auth.js';
 import { documentsRouter } from './routes/documents.js';
 import { entriesRouter } from './routes/entries.js';
 import { declarationRouter } from './routes/declaration.js';
-import { ledgerImportRouter } from './routes/ledger-import.js'; // TEST : à retirer après les tests
 import { analyseRouter } from './routes/analyse.js';
 import { vendorRouter } from './routes/vendor.js';
 import { relayRouter } from './routes/relay.js';
@@ -77,7 +76,6 @@ app.use('/api', cabinetRouter);
 app.use('/api', agentRouter);
 app.use('/api', entriesRouter);
 app.use('/api', declarationRouter);
-app.use('/api', ledgerImportRouter); // TEST : à retirer après les tests
 app.use('/api', documentsRouter);
 app.use('/api', analyseRouter);
 app.use('/api', accountsRouter);

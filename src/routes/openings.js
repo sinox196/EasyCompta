@@ -147,7 +147,7 @@ const cellValue = (v) => {
   return v;
 };
 
-export async function readMatrix(buffer) {
+async function readMatrix(buffer) {
   if (buffer[0] === 0x50 && buffer[1] === 0x4b) {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(buffer);
