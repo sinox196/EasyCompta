@@ -105,13 +105,6 @@ export async function checkSeat() {
   }
 }
 
-/** Inscription libre : site en ligne, ou ancienne licence sans compte administrateur (premier compte). */
-export async function registerOpen() {
-  if (!LOCAL) return true;
-  if (licensePayload()?.admin) return false;
-  return (await cabinetUserCount()) === 0;
-}
-
 /** Premier démarrage avec la licence : création du compte administrateur qu'elle désigne. */
 export async function ensureLicenseAdmin() {
   const admin = LOCAL ? licensePayload()?.admin : null;

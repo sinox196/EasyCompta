@@ -5,47 +5,33 @@ import QRCode from 'qrcode';
 import { query, withTransaction } from '../db.js';
 import { createCabinetFor } from './cabinet.js';
 import { setSession, clearSession, requireAuth, companyRole } from '../auth.js';
-import { ensurePlan } from '../accounting/plan.js';
 import { sendMail, mailConfigured } from '../mail.js';
-import { registerOpen } from '../local.js';
 
 export const authRouter = Router();
 
-authRouter.post('/auth/register', async (req, res) => {
-  // Version installée au cabinet : le compte administrateur vient de la licence, les
-  // autres comptes sont créés par l'administrateur (menu « Mon cabinet »).
-  if (!(await registerOpen())) {
-    return res.status(403).json({ error: 'Connectez-vous avec l\'identifiant de votre fichier licence. Les comptes des collaborateurs sont créés par l\'administrateur du cabinet.' });
-  }
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  const password = String(req.body?.password || '');
-  const name = String(req.body?.name || '').trim();
-  const companyName = String(req.body?.company_name || '').trim();
-  if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'Email invalide' });
-  if (password.length < 8) return res.status(400).json({ error: 'Mot de passe : 8 caractères minimum' });
-
+/**
+ * Nouveau cabinet avec son compte administrateur (créé par l'éditeur, page /licences).
+ * @returns {Promise<{id:number, email:string, name:string}>}
+ */
+export async function createAccount({ email, name = '', password, cabinetName }) {
+  email = String(email || '').trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(email)) throw Object.assign(new Error('Email invalide'), { status: 400 });
+  if (String(password || '').length < 8) throw Object.assign(new Error('Mot de passe : 8 caractères minimum'), { status: 400 });
   const exists = await query('SELECT 1 FROM users WHERE email = $1', [email]);
-  if (exists.rows.length) return res.status(409).json({ error: 'Un compte existe déjà avec cet email' });
-
-  const cabinetName = String(req.body?.cabinet_name || '').trim() || companyName || name || email;
+  if (exists.rows.length) throw Object.assign(new Error('Un compte existe déjà avec cet email'), { status: 409 });
   const hash = await bcrypt.hash(password, 10);
-  const rows = await withTransaction(async (client) => {
-    const { rows: u } = await client.query('INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id, email, name', [
-      email,
-      name,
-      hash,
-    ]);
-    // Chaque inscription crée l'espace du cabinet, dont ce compte est administrateur.
-    const cabinetId = await createCabinetFor(client, u[0].id, cabinetName);
-    if (companyName) {
-      const { rows: comp } = await client.query('INSERT INTO companies (user_id, name, cabinet_id) VALUES ($1, $2, $3) RETURNING id', [u[0].id, companyName, cabinetId]);
-      u[0].company_id = comp[0].id;
-    }
-    return u;
+  return withTransaction(async (client) => {
+    const { rows: u } = await client.query('INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id, email, name', [email, String(name || '').trim(), hash]);
+    await createCabinetFor(client, u[0].id, String(cabinetName || '').trim() || name || email);
+    return u[0];
   });
-  if (rows[0].company_id) await ensurePlan(rows[0].company_id);
-  setSession(res, rows[0]);
-  res.json({ user: { id: rows[0].id, email: rows[0].email, name: rows[0].name } });
+}
+
+// Pas d'inscription libre : le compte administrateur d'un cabinet est créé par l'éditeur
+// (fichier licence pour la version installée, page /licences pour le site), puis
+// l'administrateur crée les comptes de ses collaborateurs (menu « Mon cabinet »).
+authRouter.post('/auth/register', (req, res) => {
+  res.status(403).json({ error: 'Les comptes sont créés par l\'éditeur d\'EasyCompta ou par l\'administrateur de votre cabinet.' });
 });
 
 authRouter.post('/auth/login', async (req, res) => {

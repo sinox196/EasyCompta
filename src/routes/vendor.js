@@ -7,6 +7,7 @@ import bcrypt from 'bcryptjs';
 import { signLicense, verifyLicense, canSign, LicenseError } from '../license.js';
 import { costOf } from '../ai/pricing.js';
 import { latestInstaller } from '../release.js';
+import { createAccount } from './auth.js';
 
 export const vendorRouter = Router();
 
@@ -143,6 +144,33 @@ vendorRouter.post('/vendor/licenses/:id/revoke', requireSupportKey, async (req, 
   const { rowCount } = await query(`UPDATE licenses SET revoked_at = CASE WHEN $2 THEN now() ELSE NULL END WHERE id = $1`, [req.params.id, req.body?.revoked !== false]);
   if (!rowCount) return res.status(404).json({ error: 'Licence introuvable' });
   res.json({ ok: true });
+});
+
+// Ancienne licence sans compte administrateur : identifiant créé maintenant (nouvelle clé,
+// reprise par l'installation à sa prochaine vérification ; compte créé s'il n'y en a aucun).
+vendorRouter.post('/vendor/licenses/:id/admin', requireSupportKey, async (req, res) => {
+  const { rows: found } = await query(`SELECT *, to_char(issued, 'YYYY-MM-DD') AS iss, to_char(expires, 'YYYY-MM-DD') AS exp FROM licenses WHERE id = $1`, [req.params.id]);
+  const lic = found[0];
+  if (!lic) return res.status(404).json({ error: 'Licence introuvable' });
+  const email = String(req.body?.email || lic.email || '').trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'Email de connexion obligatoire' });
+  const admin_password = lic.admin_password || newPassword();
+  const token = sign({ ...lic, email, issued: lic.iss, expires: lic.exp, admin_password });
+  await query(`UPDATE licenses SET email = $2, admin_password = $3, token = $4 WHERE id = $1`, [lic.id, email, admin_password, token]);
+  const { rows } = await query(`${LIST_SQL} WHERE l.id = $1`, [lic.id]);
+  res.json({ license: rows[0] });
+});
+
+// Site en ligne : nouveau cabinet et son compte administrateur (plus d'inscription libre).
+vendorRouter.post('/vendor/web-accounts', requireSupportKey, async (req, res) => {
+  const password = newPassword();
+  try {
+    const user = await createAccount({ email: req.body?.email, name: req.body?.name, password, cabinetName: req.body?.cabinet });
+    res.json({ user, password });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    throw err;
+  }
 });
 
 // Changement d'ordinateur (panne, nouveau PC) : la clé pourra être activée une nouvelle fois.
