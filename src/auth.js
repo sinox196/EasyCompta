@@ -9,10 +9,14 @@ if (!secret) {
 }
 
 const COOKIE = 'ec_session';
+// Sessions ouvertes avant cet instant (millisecondes) refusées : restauration d'une sauvegarde
+// (les comptes de la sauvegarde ne sont pas forcément les mêmes).
+let notBefore = 0;
+export const setSessionsNotBefore = (t) => { notBefore = Number(t) || 0; };
 const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.RAILWAY_ENVIRONMENT);
 
 export function setSession(res, user, { days = 30, device = 'web' } = {}) {
-  const token = jwt.sign({ uid: user.id, device }, secret, { expiresIn: `${days}d` });
+  const token = jwt.sign({ uid: user.id, device, t: Date.now() }, secret, { expiresIn: `${days}d` });
   res.cookie(COOKIE, token, {
     httpOnly: true,
     sameSite: 'lax',
@@ -30,6 +34,7 @@ export async function requireAuth(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Non connecté' });
   try {
     const payload = jwt.verify(token, secret);
+    if ((payload.t || payload.iat * 1000) < notBefore) return res.status(401).json({ error: 'Sauvegarde restaurée : reconnectez-vous' });
     const { rows } = await query(
       `SELECT u.id, u.email, u.name, u.kind, u.cabinet_id, u.cabinet_role, cb.name AS cabinet_name, u.password_changed_at
          FROM users u LEFT JOIN cabinets cb ON cb.id = u.cabinet_id WHERE u.id = $1`,
