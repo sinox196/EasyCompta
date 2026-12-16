@@ -21,11 +21,16 @@ const prevMonth = (m) => {
   return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`;
 };
 
-// Écritures de règlement (paiement à l'Etat, liquidation ou report de TVA) : toutes leurs lignes
-// sont sur des comptes d'impôts (43…, 4468) ou de trésorerie (5…). On les écarte, sinon le
-// paiement de la retenue du mois précédent viendrait diminuer celle du mois.
-const SETTLEMENT = `NOT EXISTS (SELECT 1 FROM entry_lines x WHERE x.entry_id = e.id
-                     AND NOT (x.account LIKE '43%' OR x.account LIKE '4468%' OR x.account LIKE '5%'))`;
+// Écritures de règlement : paiement à l'Etat, liquidation ou report de TVA, et écriture de
+// déclaration mensuelle des logiciels comptables (« DM » : débit 432… / 43651 / 6611 / 6612…,
+// crédit 437). Ce sont les écritures qui touchent 437 ou 4365, ou dont toutes les lignes sont
+// sur des comptes d'impôts (43…, 4468) ou de trésorerie (5…). On écarte leurs lignes d'impôts
+// et de trésorerie (les charges 66… restent, pour le contrôle TFP / FOPROLOS / TCL), sinon le
+// paiement de la retenue viendrait l'annuler.
+const SETTLEMENT = `(EXISTS (SELECT 1 FROM entry_lines y WHERE y.entry_id = e.id AND (y.account LIKE '437%' OR y.account LIKE '4365%'))
+                    OR NOT EXISTS (SELECT 1 FROM entry_lines x WHERE x.entry_id = e.id
+                     AND NOT (x.account LIKE '43%' OR x.account LIKE '4468%' OR x.account LIKE '5%')))`;
+const TAX_LINE = `(l.account LIKE '43%' OR l.account LIKE '4468%' OR l.account LIKE '5%')`;
 
 async function monthBalances(companyId, month) {
   const start = `${month}-01`;
@@ -36,7 +41,7 @@ async function monthBalances(companyId, month) {
          FROM entries e JOIN entry_lines l ON l.entry_id = e.id
         WHERE e.company_id = $1 AND e.journal <> 'AN'
           AND e.entry_date >= $2::date AND e.entry_date < ($2::date + interval '1 month')
-          AND NOT ${SETTLEMENT}
+          AND NOT (${TAX_LINE} AND ${SETTLEMENT})
         GROUP BY l.account ORDER BY l.account`,
       [companyId, start]
     ),
@@ -98,7 +103,7 @@ async function vatCredit(companyId, month, custom) {
             COALESCE(sum(l.debit), 0) AS debit, COALESCE(sum(l.credit), 0) AS credit
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
       WHERE e.company_id = $1 AND e.journal <> 'AN' AND e.entry_date < $2::date ${after}
-        AND l.account LIKE '4%' AND NOT ${SETTLEMENT}
+        AND l.account LIKE '4%' AND NOT (${TAX_LINE} AND ${SETTLEMENT})
       GROUP BY 1, 2 ORDER BY 1`,
     params
   );

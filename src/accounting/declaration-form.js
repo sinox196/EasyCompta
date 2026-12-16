@@ -44,9 +44,9 @@ export const RUBRIQUES = [
   r('rs4b', 'rs', '4', 'العمولات وأجور الوساطة والأكرية ومكافآت الأنشطة غير التجارية المدفوعة للمقيمين — أشخاص معنويون',
     'Commissions, courtages, loyers — résidents, personnes morales', 10),
   r('rs5', 'rs', '5', 'الأتعاب المدفوعة للأشخاص الطبيعيين غير الخاضعين للضريبة على الدخل حسب النظام الحقيقي',
-    'Honoraires — personnes physiques hors régime réel', 10, ['43220']),
+    'Honoraires — personnes physiques hors régime réel', 10),
   r('rs6', 'rs', '6', 'الأتعاب المدفوعة للأشخاص المعنويين الخاضعين للضريبة على الشركات وللأشخاص الطبيعيين الخاضعين حسب النظام الحقيقي',
-    'Honoraires — sociétés et personnes au régime réel', 3, ['43231']),
+    'Honoraires — sociétés et personnes au régime réel', 3, ['4322', '43231']),
   r('rs7', 'rs', '7', 'المكافآت المدفوعة إلى الفنانين والمبدعين', 'Rémunérations des artistes et créateurs', 5),
   r('rs8', 'rs', '8', 'أكرية النزل المدفوعة للأشخاص المعنويين وللأشخاص الطبيعيين الخاضعين حسب النظام الحقيقي', 'Loyers des hôtels', 5),
   r('rs9', 'rs', '9', 'المكافآت المدفوعة مقابل النجاعة في إسداء الخدمات', 'Rémunérations de la performance (prestations)', 10),
@@ -93,7 +93,7 @@ export const RUBRIQUES = [
   r('fodec', 'autres', '1', 'استخلاصات لفائدة صندوق تنمية القدرة التنافسية في قطاعات الصناعة والخدمات والصناعات التقليدية',
     'FODEC (1 %)', 1, ['4468']),
   r('timbre', 'timbre', '1', 'المعلوم المستوجب على المبالغ المفوترة والمبالغ المستخلصة', 'Droit de timbre sur les factures', null, ['43678']),
-  r('tcl_local', 'cl', '', 'رقم المعاملات المحلي الخام المحقق', 'TCL — chiffre d\'affaires local brut (TTC)', 0.2, [], { calc: 'taux', base: ['70', '43671'], baseSense: 'C' }),
+  r('tcl_local', 'cl', '', 'رقم المعاملات المحلي الخام المحقق', 'TCL — chiffre d\'affaires local brut (TTC)', 0.2, ['6652'], { calc: 'taux', sense: 'D', base: ['70', '43671'], baseSense: 'C' }),
   r('tcl_export', 'cl', '', 'رقم المعاملات المتأتي من التصدير', 'TCL — chiffre d\'affaires à l\'export', 0.1, [], { calc: 'taux', baseSense: 'C' }),
 ];
 
@@ -101,7 +101,7 @@ export const RUBRIQUE_IDS = new Set(RUBRIQUES.map((x) => x.id));
 
 // Comptes surveillés : un compte de ces familles mouvementé dans le mois et repris dans aucune
 // rubrique est signalé (« compte non affecté »).
-const WATCHED = ['432', '4366', '4367', '4468', '6611', '6612', '6654'];
+const WATCHED = ['432', '4366', '4367', '4468', '6611', '6612'];
 
 // Règle effective : défaut du formulaire + personnalisation de la société.
 export function effectiveRubriques(custom = {}) {

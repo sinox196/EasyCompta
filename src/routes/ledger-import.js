@@ -26,16 +26,53 @@ ledgerImportRouter.use(requireAuth);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 1 } });
 const plain = (t) => String(t ?? '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const COLS = {
-  date: /^date/,
-  journal: /^(journal|jnl|jl|code journal)$/,
-  piece: /^(piece|n.?\s*piece|n.?\s*de\s*piece|reference|ref)$/,
-  account: /^(compte|n.?\s*(de\s*)?compte|numero de compte|code compte|account)$/,
+  date: /^date( (ecriture|operation|piece|comptable))?$/,
+  journal: /^(journal|jnl|jl|code journal|cj)$/,
+  piece: /^(piece|n.?\s*piece|n.?\s*de\s*piece|reference|ref|n.?\s*ecriture)$/,
+  account: /^(compte|cpt|n.?\s*(de\s*)?compte|numero de compte|numero compte|code compte|compte general|account)$/,
   accountLabel: /^(intitule|libelle|designation)\s*(du\s*)?compte$/,
-  label: /^(libelle|intitule|designation|libelle ecriture)$/,
+  label: /^(libelle|intitule|designation|libelle ecriture|libelle operation)$/,
   third: /^(tiers|partenaire)$/,
-  debit: /^(debit|montant debit)$/,
-  credit: /^(credit|montant credit)$/,
+  debit: /^(mouvements?\s*|montant\s*)?debit\s*(\(.*\))?$/,
+  credit: /^(mouvements?\s*|montant\s*)?credit\s*(\(.*\))?$/,
 };
+
+// Lecture du fichier : xlsx, CSV (UTF-8 ou Windows-1252, séparateur ; , ou tabulation),
+// ou tableau HTML enregistré en .xls par certains logiciels.
+class FormatError extends Error {}
+export async function readLedgerFile(buffer) {
+  if (buffer[0] === 0x50 && buffer[1] === 0x4b) return readMatrix(buffer);
+  if (buffer[0] === 0xd0 && buffer[1] === 0xcf && buffer[2] === 0x11 && buffer[3] === 0xe0) {
+    throw new FormatError('Fichier Excel ancien format (.xls) : ouvrez-le dans Excel puis « Enregistrer sous » → Classeur Excel (.xlsx), et importez le .xlsx.');
+  }
+  let text;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(buffer); } catch { text = new TextDecoder('windows-1252').decode(buffer); }
+  text = text.replace(/^\uFEFF/, '');
+  if (/<table[\s>]/i.test(text)) {
+    const cell = (h) => h.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).trim();
+    return [...text.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)].map((m) => [...m[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map((c) => cell(c[1])));
+  }
+  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  const sample = lines.slice(0, 20).join('\n');
+  const count = (ch) => (sample.match(new RegExp(ch, 'g')) || []).length;
+  const sep = [['\t', count('\t')], [';', count(';')], [',', count(',')]].sort((a, b) => b[1] - a[1])[0][0];
+  return lines.map((l) => splitCsv(l, sep));
+}
+
+function splitCsv(line, sep) {
+  const out = [];
+  let cur = '';
+  let q = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (q) {
+      if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === sep) { out.push(cur.trim()); cur = ''; } else cur += ch;
+  }
+  out.push(cur.trim());
+  return out;
+}
 
 const num = (v) => {
   if (v === null || v === undefined || v === '') return 0;
@@ -67,7 +104,10 @@ export function parseLedger(matrix) {
     });
     if (found.date !== undefined && found.debit !== undefined && found.credit !== undefined) { header = i; cols = found; break; }
   }
-  if (!cols) return { error: 'Colonnes non trouvées : il faut au moins « Date », « Débit » et « Crédit » (et « Compte », ou des lignes de groupe « 43210000 — Libellé »).' };
+  if (!cols) {
+    const seen = matrix.slice(0, 3).map((r) => r.filter((c) => String(c ?? '').trim()).slice(0, 10).map((c) => String(c).slice(0, 25)).join(' | ')).filter(Boolean);
+    return { error: `Colonnes non trouvées : il faut au moins « Date », « Débit » et « Crédit » (et « Compte », ou des lignes de groupe « 43210000 — Libellé »). Début du fichier lu : ${seen.join(' / ') || '(vide)'}` };
+  }
   const lines = [];
   const skipped = [];
   let groupAccount = null;
@@ -127,7 +167,7 @@ ledgerImportRouter.post('/companies/:companyId/ledger/import', loadCompany, requ
     try {
       if (!req.file) return res.status(400).json({ error: 'Aucun fichier reçu' });
       let matrix;
-      try { matrix = await readMatrix(req.file.buffer); } catch { return res.status(400).json({ error: 'Fichier illisible : envoyez un fichier Excel (.xlsx) ou CSV.' }); }
+      try { matrix = await readLedgerFile(req.file.buffer); } catch (e) { return res.status(400).json({ error: e instanceof FormatError ? e.message : 'Fichier illisible : envoyez un fichier Excel (.xlsx) ou CSV.' }); }
       const p = parseLedger(matrix);
       if (p.error) return res.status(400).json({ error: p.error });
       if (!p.entries.length) return res.status(400).json({ error: 'Aucune écriture équilibrée trouvée dans le fichier.', unbalanced: p.unbalanced.slice(0, 20) });
