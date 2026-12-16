@@ -1,6 +1,6 @@
 # EasyCompta au cabinet — installation sous Windows
 
-Un seul fichier : **EasyCompta-Setup-1.0.6.exe**. Il contient tout le nécessaire : le programme, Node.js et la base de données. Il n'y a rien d'autre à installer (pas de Docker, pas de PostgreSQL).
+Un seul fichier : **EasyCompta-Setup-1.0.7.exe**. Il contient tout le nécessaire : le programme, Node.js et la base de données. Il n'y a rien d'autre à installer (pas de Docker, pas de PostgreSQL).
 
 ## Avant de commencer
 
@@ -12,7 +12,7 @@ Un seul fichier : **EasyCompta-Setup-1.0.6.exe**. Il contient tout le nécessair
 
 ## Installation
 
-1. Double-cliquez sur **EasyCompta-Setup-1.0.6.exe** et acceptez la demande d'autorisation de Windows.
+1. Double-cliquez sur **EasyCompta-Setup-1.0.7.exe** et acceptez la demande d'autorisation de Windows.
 2. **Dossier d'installation** : vous pouvez laisser la valeur proposée.
 3. **Données et sauvegardes** : utilisez les boutons **Parcourir…** pour choisir deux dossiers.
    - **Dossier des données** : c'est là qu'est toute la comptabilité (par défaut `C:\EasyCompta\Donnees`).
