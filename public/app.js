@@ -333,6 +333,8 @@ async function renderLicences() {
     : (new Date(l.expires) - new Date()) / 86400000 < 30 ? ['review', 'Expire bientôt'] : ['done', 'Active']);
   const tokens = (n) => new Intl.NumberFormat('fr-FR').format(Number(n || 0));
   const usd = (n) => `${Number(n || 0) < 0.01 && Number(n) > 0 ? '< 0,01' : new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(n || 0))} $`;
+  const older = (v) => data.latest_version && v && String(data.latest_version).localeCompare(String(v), undefined, { numeric: true }) > 0;
+  const late = data.licenses.filter((l) => !l.revoked_at && older(l.instance_version));
   const seatsTxt = (l) => (l.seats ? `${l.users_count ?? '–'} / ${l.seats}` : `${l.users_count ?? '–'} / sans limite`);
   root.innerHTML = `
     <div style="max-width:1200px;margin:0 auto;padding:20px 16px 60px">
@@ -341,7 +343,8 @@ async function renderLicences() {
       <div class="row" style="gap:12px;margin-bottom:16px;flex-wrap:wrap">
         <div class="card" style="flex:1;min-width:200px;margin:0"><div class="small muted">Coût IA ce mois (tous les cabinets)</div><div style="font-size:1.6rem;font-weight:700">${usd(data.ia_cout?.month)}</div></div>
         <div class="card" style="flex:1;min-width:200px;margin:0"><div class="small muted">Coût IA le mois dernier</div><div style="font-size:1.6rem;font-weight:700">${usd(data.ia_cout?.last_month)}</div></div>
-        <div class="card" style="flex:1;min-width:200px;margin:0"><div class="small muted">Dernière version de l'installateur</div><div style="font-size:1.6rem;font-weight:700">${esc(data.latest_version || '–')}</div><a class="small" href="/telecharger">⬇ Télécharger</a></div>
+        <div class="card" style="flex:1;min-width:200px;margin:0"><div class="small muted">Dernière version de l'installateur</div><div style="font-size:1.6rem;font-weight:700">${esc(data.latest_version || '–')}</div><a class="small" href="/telecharger">⬇ Télécharger</a>
+          ${late.length ? `<div class="small" style="color:var(--warn, #b26a00);margin-top:4px">⚠ ${late.length} cabinet${late.length > 1 ? 's' : ''} avec une ancienne version</div>` : ''}</div>
       </div>
       ${data.can_sign ? '' : '<div class="alert error">La clé de signature (variable <b>LICENSE_PRIVATE_KEY</b>) n\'est pas configurée sur ce serveur : impossible de créer des licences.</div>'}
       <div class="card" style="margin-bottom:16px">
@@ -367,7 +370,7 @@ async function renderLicences() {
             <td><b>${esc(l.cabinet)}</b><br><span class="small muted">${esc(l.email)}${l.notes ? ` · ${esc(l.notes)}` : ''}</span><br><span class="small muted">${l.ai ? 'IA' : 'sans IA'} · ${l.relay ? 'relais' : 'sans relais'}</span></td>
             <td>jusqu'au <b>${fmtDate(l.expires)}</b><br><span class="small muted">depuis le ${fmtDate(l.issued)}</span></td>
             <td class="small">${l.activated_at ? `${esc(l.machine_name || 'Ordinateur')}<br><span class="muted">activée le ${fmtDate(l.activated_at)}</span>` : '<span class="muted">pas encore activée</span>'}</td>
-            <td class="small">${l.last_seen_at ? fmtDateTime(l.last_seen_at) : '<span class="muted">jamais</span>'}${l.instance_version ? `<br><span class="muted">version ${esc(l.instance_version)}</span>` : ''}</td>
+            <td class="small">${l.last_seen_at ? fmtDateTime(l.last_seen_at) : '<span class="muted">jamais</span>'}${l.instance_version ? `<br><span class="${older(l.instance_version) ? 'badge review' : 'muted'}" ${older(l.instance_version) ? `title="Ancienne version : ${['1.0.0', '1.0.1'].includes(l.instance_version) ? 'cette version n\'affiche pas l\'avis de mise à jour, prévenez le cabinet' : 'le cabinet voit l\'avis de mise à jour dans EasyCompta'}"` : ''}>version ${esc(l.instance_version)}${older(l.instance_version) ? ' · à mettre à jour' : ''}</span>` : ''}</td>
             <td class="num">${seatsTxt(l)}<br><button class="small ghost" data-seats="${esc(l.id)}" title="Changer le nombre d'utilisateurs">Modifier</button></td>
             <td class="num">${l.dossiers}</td>
             <td class="num">${l.telephones}${l.en_attente ? `<br><span class="small muted">${l.en_attente} doc. en attente</span>` : ''}</td>
@@ -664,7 +667,7 @@ async function route() {
   // Page d'accueil : « Mes clients » pour un cabinet qui suit plusieurs dossiers.
   if (!page) page = !isClient() && state.companies.filter((c) => c.role !== 'client').length > 1 ? 'clients' : 'dashboard';
   renderSidebar();
-  if (!state.companyId && !['clients', 'dossiers', 'aide', 'cabinet', 'licence', 'sauvegardes'].includes(page)) return viewNoCompany();
+  if (!state.companyId && !['clients', 'dossiers', 'aide', 'cabinet', 'licence', 'sauvegardes'].includes(page)) { await viewNoCompany(); licenseBanner(page); return; }
   if (isClient() && !CLIENT_NAV.some(([id]) => id === page) && page !== 'documents') { location.hash = '#/dashboard'; return; }
   if (page === 'cabinet' && !isCabinetAdmin()) { location.hash = '#/dashboard'; return; }
   const loader = root.querySelector('#top-loader');
@@ -2653,7 +2656,44 @@ function licenseBanner(page) {
   if (!l.ok) html = `<div class="alert error license-banner">🔒 ${esc(l.message || 'Licence non valide.')} La comptabilité reste consultable et exportable, mais rien ne peut être modifié.${link}</div>`;
   else if (l.days_left !== null && l.days_left <= 30) html = `<div class="alert warn license-banner">⏳ Licence valable encore ${l.days_left} jour${l.days_left > 1 ? 's' : ''} (jusqu'au ${fmtDate(l.expires)}). Pensez à la renouveler auprès de l'éditeur.</div>`;
   if (html) main().insertAdjacentHTML('afterbegin', html);
+  updateBanner();
 }
+
+// Nouvelle version publiée par l'éditeur : bandeau pour tous les utilisateurs du cabinet
+// (masquable jusqu'au lendemain). Le fichier se lance sur l'ordinateur où EasyCompta est installé.
+function updateBanner() {
+  const u = state.config?.update;
+  if (!u || state.user.kind === 'client' || !main()) return;
+  const key = `ec_update_hidden_${u.version}`;
+  try { if (Number(localStorage.getItem(key) || 0) > Date.now()) return; } catch { /* ignoré */ }
+  const admin = isCabinetAdmin();
+  const pc = state.config.host ? ` (<b>${esc(state.config.host)}</b>)` : '';
+  main().insertAdjacentHTML('afterbegin', `<div class="alert info license-banner update-banner" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+    <span style="flex:1;min-width:260px">⬆ <b>Nouvelle version d'EasyCompta : ${esc(u.version)}</b> (vous avez la ${esc(state.config.version)}).
+      ${admin ? `Téléchargez l'installateur, puis lancez-le sur l'ordinateur où EasyCompta est installé${pc}. Les données, la licence et les comptes sont gardés.`
+        : `Prévenez l'administrateur du cabinet : la mise à jour se fait sur l'ordinateur où EasyCompta est installé${pc}.`}</span>
+    ${admin ? `<a class="btn primary small" href="${esc(u.url)}">⬇ Télécharger la mise à jour</a>` : ''}
+    <button class="small ghost" id="update-later">Plus tard</button></div>`);
+  main().querySelector('#update-later').addEventListener('click', (e) => {
+    try { localStorage.setItem(key, String(Date.now() + 24 * 3600 * 1000)); } catch { /* ignoré */ }
+    e.target.closest('.update-banner').remove();
+  });
+}
+
+// La version publiée est apprise par le serveur toutes les 10 minutes : relue ici
+// régulièrement (pages ouvertes toute la journée).
+setInterval(async () => {
+  if (!isLocal() || !state.user) return;
+  const had = state.config?.update?.version;
+  const cfg = await api('/config').catch(() => null);
+  if (!cfg) return;
+  state.config = cfg;
+  if (cfg.update?.version && cfg.update.version !== had && !document.querySelector('.modal-backdrop')) {
+    const keep = location.hash;
+    renderShell();
+    if (location.hash === keep) route();
+  }
+}, 15 * 60 * 1000);
 
 async function refreshConfig() {
   state.config = await api('/config').catch(() => state.config);
