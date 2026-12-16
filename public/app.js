@@ -2434,7 +2434,7 @@ async function viewLedger(account = '') {
   };
   const title = account ? `${account} ${accountLabelOf(account)}` : 'tous les comptes';
   main().innerHTML = `
-    <div class="page-head"><a class="btn" href="#/balance">← Balance</a><h1>Grand livre — ${esc(title)}</h1><span class="spacer"></span>${!isClient() ? '<button id="gl-import" title="Fonction de test : importe un grand livre Excel ou CSV en écritures">⬆ Importer (test)</button><input type="file" id="gl-file" accept=".xlsx,.csv,.txt" hidden><button id="gl-undo" class="ghost" hidden></button>' : ''}<button id="gl-export">⬇ Exporter (Excel)</button></div>
+    <div class="page-head"><a class="btn" href="#/balance">← Balance</a><h1>Grand livre — ${esc(title)}</h1><span class="spacer"></span>${!isClient() ? '<button id="gl-import" title="Fonction de test : importe un grand livre Excel ou CSV en écritures">⬆ Importer (test)</button><input type="file" id="gl-file" accept=".xlsx,.xls,.csv,.txt" hidden><button id="gl-undo" class="ghost" hidden></button>' : ''}<button id="gl-export">⬇ Exporter (Excel)</button></div>
     <div class="card" style="margin-bottom:14px">
       <div class="filters">${periodForm(false)}
         <div><label for="gl-acc">Compte (ou début de compte)</label><input id="gl-acc" class="mono" placeholder="ex. 401, 6…" value="${esc(account)}"></div>
@@ -2591,7 +2591,7 @@ async function viewDeclaration() {
       <div class="small" style="font-weight:600;margin:6px 0 2px">${title}</div>
       <table class="mini"><thead><tr><th>Compte</th><th>Intitulé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Retenu</th></tr></thead>
       <tbody>${rows.map((r) => `<tr><td class="mono">${esc(r.account)}</td><td>${esc(r.label)}</td><td class="num">${money(r.debit)}</td><td class="num">${money(r.credit)}</td><td class="num">${money(r.amount)}</td></tr>`).join('')}</tbody></table>` : '');
-    const booked = x.booked !== null && x.booked !== undefined && Number(x.booked) !== Number(x.amount)
+    const booked = x.booked !== null && x.booked !== undefined && Math.abs(Number(x.booked) - Number(x.amount)) > 1
       ? `<div class="alert warn small" style="margin:6px 0">Comptabilisé sur ${esc(x.accounts.amount.join(', '))} : <b>${money(x.booked)}</b> ≠ calculé ${money(x.amount)}. Vérifiez l'écriture ou saisissez le montant.</div>` : '';
     return `<tr class="decl-detail" data-for="${x.id}"><td></td><td colspan="6">
       ${list(x.detail.amount, `Comptes du montant (${x.sense === 'D' ? 'débit − crédit' : 'crédit − débit'})`)}
