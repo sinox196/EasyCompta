@@ -2531,6 +2531,9 @@ function previousMonth() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 let declMonth = previousMonth();
+let declTab = 'verif';
+let declAll = false;
+const declOpen = new Set();
 
 async function viewDeclaration() {
   const c = company();
@@ -2540,79 +2543,305 @@ async function viewDeclaration() {
     declMonth = pm.startsWith(String(state.year)) ? pm : `${state.year}-${state.year < new Date().getFullYear() ? '12' : '01'}`;
   }
   const d = await api(`/companies/${c.id}/declaration?month=${declMonth}`);
+  const validated = d.status === 'validated';
+  const editable = d.can_edit && !validated;
   const monthLabel = new Date(`${d.month}-01T00:00:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
   const late = new Date(`${d.deadline}T23:59:59`) < new Date();
+  const checked = (id) => Boolean(d.checks?.[id]);
+  const nCheck = d.to_check.length;
+  const nDone = d.to_check.filter(checked).length;
+  const rateTxt = (x) => (x.rate === null || x.rate === undefined ? '—' : `${String(x.rate).replace('.', ',')} %`);
+  const chips = (list) => (list.length ? list.map((a) => `<span class="acc-chip${a.startsWith('-') ? ' excl' : ''}">${esc(a)}</span>`).join('') : '<span class="muted small">aucun compte</span>');
+  const amt = (v) => (v === null || v === undefined ? '' : money(v));
+  const hint = d.sales_vat_by_rate.filter((v) => [7, 13].includes(v.rate) && Number(v.vat) && !d.rubriques.find((x) => x.id === `tva${v.rate}`)?.amount);
+
+  const detailRows = (x) => {
+    const list = (rows, title) => (rows.length ? `
+      <div class="small" style="font-weight:600;margin:6px 0 2px">${title}</div>
+      <table class="mini"><thead><tr><th>Compte</th><th>Intitulé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Retenu</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr><td class="mono">${esc(r.account)}</td><td>${esc(r.label)}</td><td class="num">${money(r.debit)}</td><td class="num">${money(r.credit)}</td><td class="num">${money(r.amount)}</td></tr>`).join('')}</tbody></table>` : '');
+    const booked = x.booked !== null && x.booked !== undefined && Number(x.booked) !== Number(x.amount)
+      ? `<div class="alert warn small" style="margin:6px 0">Comptabilisé sur ${esc(x.accounts.amount.join(', '))} : <b>${money(x.booked)}</b> ≠ calculé ${money(x.amount)}. Vérifiez l'écriture ou saisissez le montant.</div>` : '';
+    return `<tr class="decl-detail" data-for="${x.id}"><td></td><td colspan="6">
+      ${list(x.detail.amount, `Comptes du montant (${x.sense === 'D' ? 'débit − crédit' : 'crédit − débit'})`)}
+      ${list(x.detail.base, 'Comptes de la base')}
+      ${!x.detail.amount.length && !x.detail.base.length ? '<p class="small muted">Aucun mouvement ce mois sur les comptes de cette rubrique.</p>' : ''}
+      ${booked}
+      ${d.can_edit ? `<div class="decl-edit">
+        <div class="small" style="font-weight:600;margin-top:8px">Comptes repris par cette rubrique (pour cette société, tous les mois)</div>
+        <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+          <label class="small">Comptes du montant<input class="m-amount mono" value="${esc(x.accounts.amount.join(', '))}" placeholder="ex. 4321, -43219" style="width:200px"></label>
+          <label class="small">Comptes de la base<input class="m-base mono" value="${esc(x.accounts.base.join(', '))}" placeholder="ex. 640, 642" style="width:200px"></label>
+          <label class="small">Calcul<select class="m-calc"><option value="comptes"${x.calc === 'comptes' ? ' selected' : ''}>Montant lu sur les comptes</option><option value="taux"${x.calc === 'taux' ? ' selected' : ''}>Base × taux</option></select></label>
+          <label class="small">Taux %<input class="m-rate" type="number" step="0.01" min="0" max="100" value="${x.rate ?? ''}" style="width:80px"></label>
+          <button class="small m-save" data-id="${x.id}">Enregistrer</button>
+          ${x.custom ? `<button class="small ghost m-reset" data-id="${x.id}">Rétablir par défaut</button>` : ''}
+        </div>
+        <p class="small muted" style="margin:4px 0 0">Préfixes séparés par des virgules ; « -436712 » exclut ce compte.</p>
+        ${editable ? `<div class="small" style="font-weight:600;margin-top:10px">Montant saisi pour ${esc(monthLabel)} (remplace le calcul)</div>
+        <div class="row" style="gap:8px;align-items:flex-end">
+          <label class="small">Base<input class="o-base" type="number" step="0.001" value="${x.manual?.base ? x.base : ''}" style="width:140px"></label>
+          <label class="small">Montant<input class="o-amount" type="number" step="0.001" value="${x.manual?.amount ? x.amount : ''}" style="width:140px"></label>
+          <button class="small o-save" data-id="${x.id}">Appliquer</button>
+          ${x.manual?.base || x.manual?.amount ? `<button class="small ghost o-clear" data-id="${x.id}">Revenir au calcul</button>` : ''}
+        </div>` : ''}
+      </div>` : ''}
+    </td></tr>`;
+  };
+
+  const rubRow = (x) => {
+    const need = d.to_check.includes(x.id);
+    const open = declOpen.has(x.id);
+    return `<tr class="${need && !checked(x.id) ? 'decl-todo' : ''}">
+      <td>${need ? `<input type="checkbox" class="r-check" data-id="${x.id}" ${checked(x.id) ? 'checked' : ''} ${editable ? '' : 'disabled'} aria-label="Rubrique vérifiée">` : ''}</td>
+      <td class="muted">${esc(x.n)}</td>
+      <td>${esc(x.fr)}<div class="small muted" dir="rtl" lang="ar">${esc(x.ar)}</div>${(d.stale || []).includes(x.id) && !validated ? '<div class="small" style="color:var(--warn)">⚠ Montant modifié depuis la vérification : à revérifier</div>' : ''}</td>
+      <td>${chips(x.accounts.amount)}${x.accounts.base.length ? `<div class="small muted" style="margin-top:2px">base : ${chips(x.accounts.base)}</div>` : ''}</td>
+      <td class="num">${amt(x.base)}${x.manual?.base ? ' ✎' : ''}</td>
+      <td class="num">${rateTxt(x)}</td>
+      <td class="num"><b>${amt(x.amount)}</b>${x.manual?.amount ? ' ✎' : ''}${x.negative ? ' <span title="Montant négatif : vérifiez les écritures">⚠</span>' : ''}</td>
+      <td><button class="small ghost r-open" data-id="${x.id}" aria-expanded="${open}">${open ? '▾' : '▸'} Détail</button></td>
+    </tr>${open ? detailRows(x) : ''}`;
+  };
+
+  const sectionCard = (s) => {
+    const rows = d.rubriques.filter((x) => x.section === s.id && (declAll || x.active || Number(x.amount) || Number(x.base)));
+    if (!rows.length && s.id !== 'tva') return '';
+    const tot = d.summary.find((y) => y.section === s.id)?.amount;
+    return `<div class="card">
+      <div class="row"><h3 style="margin:0">${esc(s.fr)}</h3><span class="small muted" dir="rtl" lang="ar">${esc(s.ar)}</span><span class="spacer"></span><b>${money(tot)}</b></div>
+      ${rows.length ? `<div class="table-wrap"><table class="decl-table">
+        <thead><tr><th style="width:28px">✓</th><th>N°</th><th>Rubrique</th><th>Comptes</th><th class="num">Base</th><th class="num">Taux</th><th class="num">Montant</th><th></th></tr></thead>
+        <tbody>${rows.map(rubRow).join('')}</tbody></table></div>` : ''}
+      ${s.id === 'tva' ? `<div class="table-wrap" style="max-width:520px;margin-left:auto"><table><tbody>
+        <tr><td>TVA collectée</td><td class="num">${money(d.tva.collectee)}</td></tr>
+        <tr><td>− TVA déductible</td><td class="num">${money(d.tva.deductible)}</td></tr>
+        <tr><td>− Crédit de TVA du mois précédent ${editable ? `<input id="tva-credit" type="number" step="0.001" value="${d.tva.creditManual ? d.tva.creditReporte : ''}" placeholder="${d.tva.creditReporte}" style="width:120px" title="Laissez vide pour le calcul automatique">` : ''}${d.tva.creditManual ? ' ✎' : ''}</td><td class="num">${money(d.tva.creditReporte)}</td></tr>
+        <tr><td><b>TVA à payer</b></td><td class="num"><b>${money(d.tva.aPayer)}</b></td></tr>
+        ${Number(d.tva.creditAReporter) ? `<tr><td>Crédit de TVA à reporter</td><td class="num">${money(d.tva.creditAReporter)}</td></tr>` : ''}
+      </tbody></table></div>` : ''}
+    </div>`;
+  };
+
   main().innerHTML = `
     <div class="page-head no-print"><h1>Déclaration fiscale mensuelle</h1>
       <input type="month" id="decl-month" value="${d.month}" style="width:auto">
-      <span class="spacer"></span><button id="decl-export">⬇ Exporter (Excel)</button><button id="print">🖨 Imprimer / PDF</button></div>
-    <div class="alert info no-print">Chaque mois, la société déclare et paie les impôts du mois précédent : la TVA, les retenues à la source, le droit de timbre, le FODEC et la TCL. Pour une société, la date limite est le <b>28 du mois suivant</b> (le 15 pour une personne physique). EasyCompta prépare les montants à partir des documents scannés. Vous les reportez ensuite sur le portail de déclaration en ligne du ministère des Finances, ou vous les transmettez à votre comptable.</div>
-    ${d.drafts ? `<div class="alert warn no-print">${d.drafts} écriture(s) de ce mois sont encore « À vérifier » : validez-les avant de déclarer. <a href="#/documents">Voir les documents</a></div>` : ''}
-    ${d.sales_documents === 0 && Number(d.chiffreAffairesHt) > 0 ? '<div class="alert warn no-print">Des ventes ont été saisies sans facture scannée : le timbre et le FODEC collectés ne sont peut-être pas complets.</div>' : ''}
-    <div class="card">
-      <div class="row" style="align-items:flex-start">
-        <div>
-          <h2 style="margin-bottom:4px">Déclaration mensuelle — ${esc(monthLabel)}</h2>
-          <div>${esc(d.company.name)}${d.company.matricule_fiscal ? ` — MF ${esc(d.company.matricule_fiscal)}` : ' — <span class="muted">matricule fiscal à renseigner dans Sociétés</span>'}</div>
+      ${validated ? `<span class="badge validated">Validée${d.validated_at ? ` le ${fmtDate(String(d.validated_at).slice(0, 10))}` : ''}${d.validated_by ? ` par ${esc(d.validated_by)}` : ''}</span>` : '<span class="badge draft">Brouillon</span>'}
+      <span class="spacer"></span>
+      <button id="decl-export">⬇ Excel</button><button id="print">🖨 Imprimer / PDF</button>
+      ${d.can_edit ? (validated ? '<button id="decl-reopen">Rouvrir</button>' : `<button class="primary" id="decl-validate" ${nDone < nCheck ? 'title="Cochez d\'abord toutes les rubriques"' : ''}>✓ Valider la déclaration</button>`) : ''}
+    </div>
+    <div class="tabs no-print" role="tablist" style="max-width:560px">
+      <button data-tab="verif" class="${declTab === 'verif' ? 'active' : ''}">1. Vérification des comptes (${nDone}/${nCheck})</button>
+      <button data-tab="form" class="${declTab === 'form' ? 'active' : ''}">2. Formulaire officiel</button>
+    </div>
+    ${declTab === 'verif' ? `
+    <div class="no-print">
+      <div class="card">
+        <div class="row" style="align-items:flex-start">
+          <div>
+            <h2 style="margin-bottom:4px">Déclaration mensuelle — ${esc(monthLabel)}</h2>
+            <div>${esc(d.company.name)}${d.company.matricule_fiscal ? ` — MF ${esc(d.company.matricule_fiscal)}` : ' — <span class="muted">matricule fiscal à renseigner dans Sociétés</span>'}</div>
+          </div>
+          <span class="spacer"></span>
+          <div style="text-align:right">
+            <div class="muted small">Date limite de dépôt</div>
+            <div style="font-weight:700;color:${late && !validated ? 'var(--danger)' : 'inherit'}">${fmtDate(d.deadline)}${late && !validated ? ' (dépassée)' : ''}</div>
+            <div class="muted small" style="margin-top:6px">Total à payer</div>
+            <div style="font-weight:700;font-size:1.3rem">${money(d.total)} DT</div>
+          </div>
         </div>
-        <span class="spacer"></span>
-        <div style="text-align:right">
-          <div class="muted small">Date limite de dépôt</div>
-          <div style="font-weight:700;color:${late ? 'var(--danger)' : 'inherit'}">${fmtDate(d.deadline)}${late ? ' (dépassée)' : ''}</div>
-        </div>
+        <p class="small muted" style="margin:10px 0 0">Chaque rubrique du formulaire officiel reprend des comptes. Ouvrez le détail pour voir les comptes et leurs mouvements du mois, corrigez les comptes ou le montant si besoin, puis cochez la rubrique. Quand toutes les rubriques sont cochées, validez : la déclaration est figée et prête à imprimer.</p>
       </div>
+      ${validated ? '<div class="alert ok">Déclaration validée : les montants sont figés. Les écritures saisies depuis ne la modifient plus. Rouvrez-la pour la recalculer.</div>' : ''}
+      ${!validated && d.drafts ? `<div class="alert warn">${d.drafts} écriture(s) de ce mois sont encore « À vérifier » : elles sont comptées, mais validez-les avant de déclarer. <a href="#/documents">Voir les documents</a></div>` : ''}
+      ${!validated && d.unmapped.length ? `<div class="alert warn"><b>Comptes fiscaux non affectés</b> : ces comptes ont bougé ce mois mais aucune rubrique ne les reprend. Ajoutez-les à la bonne rubrique (Détail → Comptes repris).
+        <div class="table-wrap" style="margin-top:6px"><table class="mini"><thead><tr><th>Compte</th><th>Intitulé</th><th class="num">Débit</th><th class="num">Crédit</th></tr></thead>
+        <tbody>${d.unmapped.map((u) => `<tr><td class="mono">${esc(u.account)}</td><td>${esc(u.label)}</td><td class="num">${money(u.debit)}</td><td class="num">${money(u.credit)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+      ${!validated && hint.length ? `<div class="alert info">Les factures de vente lues ce mois contiennent de la TVA à ${hint.map((v) => `<b>${v.rate} %</b> (base ${money(v.base)}, TVA ${money(v.vat)})`).join(' et ')}, mais la rubrique correspondante est vide : toute la TVA collectée est sur la ligne 19 %. Utilisez un sous-compte par taux, ou saisissez le montant de la rubrique.</div>` : ''}
+      ${d.settlements_excluded ? `<p class="small muted">${d.settlements_excluded} écriture(s) de paiement ou de liquidation d'impôts (uniquement des comptes 43…, 4468 et de trésorerie) sont écartées du calcul.</p>` : ''}
+      <label class="small decl-all"><input type="checkbox" id="decl-all" ${declAll ? 'checked' : ''}> Afficher toutes les rubriques du formulaire (pour affecter des comptes)</label>
+      ${d.sections.map(sectionCard).join('')}
+      <div class="card">
+        <h3 style="margin-top:0">Récapitulatif à payer</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Impôt / taxe</th><th class="num">Montant (DT)</th></tr></thead>
+          <tbody>${d.summary.map((s) => `<tr><td>${esc(s.fr)} <span class="small muted" dir="rtl" lang="ar">${esc(s.ar)}</span></td><td class="num">${money(s.amount)}</td></tr>`).join('')}</tbody>
+          <tfoot><tr><td>Total à payer</td><td class="num">${money(d.total)}</td></tr></tfoot>
+        </table></div>
+      </div>
+      ${d.withholding_detected.length ? `<div class="card">
+        <h3 style="margin-top:0">Retenues à la source repérées sur les factures d'achat</h3>
+        <p class="small muted">Elles comptent dans la déclaration seulement si elles ont été passées en écriture sur un compte 432 repris par une rubrique.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Fournisseur</th><th>Facture</th><th class="num">Retenue</th></tr></thead>
+          <tbody>${d.withholding_detected.map((r) => `<tr><td><a href="#/documents/${r.document_id}">${esc(r.supplier)}</a></td><td>${esc(r.number)}</td><td class="num">${money(r.amount)}</td></tr>`).join('')}</tbody>
+        </table></div></div>` : ''}
+    </div>` : declarationForm(d)}`;
 
-      <h3 style="margin-top:18px">1. TVA</h3>
-      <div class="table-wrap"><table>
-        <tbody>
-          <tr><td>Chiffre d'affaires HT du mois</td><td class="num">${money(d.chiffreAffairesHt)}</td></tr>
-          <tr><td>TVA collectée sur les ventes</td><td class="num">${money(d.tva.collectee)}</td></tr>
-          <tr><td>− TVA déductible sur les achats</td><td class="num">${money(d.tva.deductible)}</td></tr>
-          <tr><td>− Crédit de TVA du mois précédent</td><td class="num">${money(d.tva.creditReporte)}</td></tr>
-          <tr><td><b>TVA à payer</b></td><td class="num"><b>${money(d.tva.aPayer)}</b></td></tr>
-          ${Number(d.tva.creditAReporter) ? `<tr><td>Crédit de TVA à reporter sur le mois suivant</td><td class="num">${money(d.tva.creditAReporter)}</td></tr>` : ''}
-        </tbody>
-      </table></div>
+  const reload = () => viewDeclaration();
+  const act = async (fn) => { try { await fn(); await reload(); } catch (e) { toast(e.message, 'error'); } };
+  const saveDraft = (patch) => api(`/companies/${c.id}/declaration/${d.month}`, { method: 'PUT', body: patch });
+  const q = (sel) => main().querySelector(sel);
 
-      <h3 style="margin-top:18px">2. Récapitulatif à payer</h3>
-      <div class="table-wrap"><table>
-        <thead><tr><th>Impôt / taxe</th><th class="num">Base</th><th class="num">Montant (DT)</th></tr></thead>
-        <tbody>${d.lines.map((l) => `<tr><td>${esc(l.label)}</td><td class="num">${l.base === null ? '' : money(l.base)}</td><td class="num">${money(l.amount)}</td></tr>`).join('')}</tbody>
-        <tfoot><tr><td colspan="2">Total à payer</td><td class="num">${money(d.total)}</td></tr></tfoot>
-      </table></div>
-
-      ${d.withholding_detected.length ? `
-      <h3 style="margin-top:18px">3. Retenues à la source repérées sur les factures d'achat</h3>
-      <p class="small muted">Quand vous payez ces fournisseurs, vous devez retenir ces montants et les reverser à l'Etat. Ils comptent dans la ligne « Retenues à la source à reverser » seulement s'ils ont été passés en écriture au compte 432.</p>
-      <div class="table-wrap"><table>
-        <thead><tr><th>Fournisseur</th><th>Facture</th><th class="num">Retenue</th></tr></thead>
-        <tbody>${d.withholding_detected.map((r) => `<tr><td><a href="#/documents/${r.document_id}">${esc(r.supplier)}</a></td><td>${esc(r.number)}</td><td class="num">${money(r.amount)}</td></tr>`).join('')}</tbody>
-      </table></div>` : ''}
-
-      <p class="small muted" style="margin-top:16px">Ces montants sont indicatifs et calculés automatiquement à partir des écritures. Les charges sur salaires (retenues sur salaires, TFP, FOPROLOS) ne sont pas encore calculées. Faites vérifier la déclaration avant de la déposer.</p>
-    </div>`;
-  main().querySelector('#decl-month').addEventListener('change', (e) => { if (e.target.value) { declMonth = e.target.value; if (Number(declMonth.slice(0, 4)) !== state.year) setYear(Number(declMonth.slice(0, 4))); else viewDeclaration(); } });
-  main().querySelector('#decl-export').addEventListener('click', (ev) => {
-    const monthLabel = new Date(`${d.month}-01T00:00:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+  q('#decl-month').addEventListener('change', (e) => { if (e.target.value) { declMonth = e.target.value; if (Number(declMonth.slice(0, 4)) !== state.year) setYear(Number(declMonth.slice(0, 4))); else viewDeclaration(); } });
+  main().querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { declTab = b.dataset.tab; reload(); }));
+  q('#decl-all')?.addEventListener('change', (e) => { declAll = e.target.checked; reload(); });
+  main().querySelectorAll('.r-open').forEach((b) => b.addEventListener('click', () => { const id = b.dataset.id; if (declOpen.has(id)) declOpen.delete(id); else declOpen.add(id); reload(); }));
+  main().querySelectorAll('.r-check').forEach((b) => b.addEventListener('change', () => act(() => saveDraft({ checks: { ...d.checks, [b.dataset.id]: b.checked } }))));
+  const specOf = (v) => v.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
+  main().querySelectorAll('.m-save').forEach((b) => b.addEventListener('click', () => {
+    const box = b.closest('.decl-edit');
+    act(async () => {
+      await api(`/companies/${c.id}/declaration-mapping/${b.dataset.id}`, { method: 'PUT', body: {
+        amount: specOf(box.querySelector('.m-amount').value), base: specOf(box.querySelector('.m-base').value),
+        calc: box.querySelector('.m-calc').value, rate: box.querySelector('.m-rate').value,
+      } });
+      toast('Comptes enregistrés pour cette société');
+    });
+  }));
+  main().querySelectorAll('.m-reset').forEach((b) => b.addEventListener('click', () => act(() => api(`/companies/${c.id}/declaration-mapping/${b.dataset.id}`, { method: 'DELETE' }))));
+  const overrides = () => JSON.parse(JSON.stringify(d.overrides || {}));
+  main().querySelectorAll('.o-save').forEach((b) => b.addEventListener('click', () => {
+    const box = b.closest('.decl-edit');
+    const o = overrides();
+    const base = box.querySelector('.o-base').value;
+    const amount = box.querySelector('.o-amount').value;
+    o[b.dataset.id] = { ...(base !== '' ? { base: Number(base) } : {}), ...(amount !== '' ? { amount: Number(amount) } : {}) };
+    act(() => saveDraft({ overrides: o }));
+  }));
+  main().querySelectorAll('.o-clear').forEach((b) => b.addEventListener('click', () => { const o = overrides(); delete o[b.dataset.id]; act(() => saveDraft({ overrides: o })); }));
+  q('#tva-credit')?.addEventListener('change', (e) => {
+    const o = overrides();
+    if (e.target.value === '') delete o.tva_credit; else o.tva_credit = Number(e.target.value);
+    act(() => saveDraft({ overrides: o }));
+  });
+  q('#decl-validate')?.addEventListener('click', () => act(async () => {
+    if (nDone < nCheck) { declTab = 'verif'; throw new Error(`Cochez d'abord les ${nCheck - nDone} rubrique(s) restante(s).`); }
+    if (d.drafts && !confirm(`${d.drafts} écriture(s) du mois sont encore « À vérifier ». Valider quand même la déclaration ?`)) return;
+    await api(`/companies/${c.id}/declaration/${d.month}/validate`, { method: 'POST' });
+    declTab = 'form';
+    toast('Déclaration validée');
+  }));
+  q('#decl-reopen')?.addEventListener('click', () => act(async () => {
+    if (!confirm('Rouvrir la déclaration ? Les montants seront recalculés à partir des écritures actuelles.')) return;
+    await api(`/companies/${c.id}/declaration/${d.month}/reopen`, { method: 'POST' });
+  }));
+  q('#print').addEventListener('click', () => {
+    if (declTab !== 'form') { declTab = 'form'; reload().then(() => window.print()); } else window.print();
+  });
+  q('#decl-export').addEventListener('click', (ev) => {
+    const row = (x) => [x.n, x.fr, x.accounts.amount.join(', '), x.base === null ? null : Number(x.base), x.rate, Number(x.amount)];
     downloadExcel(c.id, {
       filename: `declaration-${c.name}-${d.month}`, title: `Déclaration mensuelle — ${monthLabel}`,
-      subtitle: `Date limite de dépôt : ${fmtDate(d.deadline)} · montants en dinars`,
-      columns: [{ header: 'Rubrique', width: 50 }, { header: 'Base', type: 'money' }, { header: 'Montant', type: 'money' }],
+      subtitle: `${validated ? 'Validée' : 'Brouillon'} · date limite de dépôt : ${fmtDate(d.deadline)} · montants en dinars`,
+      columns: [{ header: 'N°', width: 6 }, { header: 'Rubrique', width: 56 }, { header: 'Comptes', width: 18 }, { header: 'Base', type: 'money' }, { header: 'Taux %', width: 8 }, { header: 'Montant', type: 'money' }],
       rows: [
+        ...d.sections.flatMap((s) => {
+          const rows = d.rubriques.filter((x) => x.section === s.id && (Number(x.amount) || Number(x.base)));
+          return rows.length ? [{ style: 'head', cells: [s.fr] }, ...rows.map(row)] : [];
+        }),
         { style: 'head', cells: ['TVA'] },
-        ['Chiffre d\'affaires HT', null, Number(d.chiffreAffairesHt)],
-        ['TVA collectée', null, Number(d.tva.collectee)],
-        ['TVA déductible', null, Number(d.tva.deductible)],
-        ['Crédit de TVA reporté', null, Number(d.tva.creditReporte)],
-        ['Crédit de TVA à reporter', null, Number(d.tva.creditAReporter)],
-        { style: 'head', cells: ['Montants à payer'] },
-        ...d.lines.map((l) => [l.label, l.base === null ? null : Number(l.base), Number(l.amount)]),
-        { style: 'grand', cells: ['Total à payer', null, Number(d.total)] },
+        [null, 'TVA collectée', null, null, null, Number(d.tva.collectee)],
+        [null, 'TVA déductible', null, null, null, Number(d.tva.deductible)],
+        [null, 'Crédit du mois précédent', null, null, null, Number(d.tva.creditReporte)],
+        [null, 'TVA à payer', null, null, null, Number(d.tva.aPayer)],
+        [null, 'Crédit à reporter', null, null, null, Number(d.tva.creditAReporter)],
+        { style: 'head', cells: ['Récapitulatif'] },
+        ...d.summary.map((s) => [null, s.fr, null, null, null, Number(s.amount)]),
+        { style: 'grand', cells: [null, 'Total à payer', null, null, null, Number(d.total)] },
       ],
       filter: false,
     }, ev.currentTarget);
   });
-  main().querySelector('#print').addEventListener('click', () => window.print());
+}
+
+// Formulaire officiel « التصريح الشهري بالأداءات », rempli avec les montants de la déclaration.
+function declarationForm(d) {
+  const [year, month] = d.month.split('-');
+  const v = (x) => (x === null || x === undefined || !Number(x) ? '' : money(x));
+  const rate = (x) => (x.rate === null || x.rate === undefined ? '' : `%${String(x.rate).replace('.', ',')}`);
+  const sec = (id) => d.rubriques.filter((x) => x.section === id);
+  const tot = (id) => d.summary.find((s) => s.section === id)?.amount;
+  const box = (on) => `<span class="dgi-box">${on ? 'X' : ''}</span>`;
+  const rs = sec('rs');
+  const tvaRows = d.rubriques.filter((x) => x.section === 'tva');
+  const col = tvaRows.filter((x) => x.kind === 'collectee');
+  const ded = tvaRows.filter((x) => x.kind === 'deductible');
+  const has = (id) => Number(tot(id)) > 0;
+  return `
+  <div class="dgi" dir="rtl" lang="ar">
+    <h2 class="dgi-title">التصريح الشهري بالأداءات</h2>
+    <table class="dgi-grid dgi-head"><tbody>
+      <tr><td>رمز التصريح</td><td>0 (تلقائي)</td><td>الشهر</td><td class="mono">${month}</td><td>السنة</td><td class="mono">${year}</td></tr>
+      <tr><td>المعرف الجبائي</td><td colspan="5" class="mono" dir="ltr" style="text-align:right">${esc(d.company.matricule_fiscal || '')}</td></tr>
+      <tr><td>الاسم واللقب أو الاسم الاجتماعي</td><td colspan="5">${esc(d.company.name)}</td></tr>
+      <tr><td>العنوان أو المقر الاجتماعي</td><td colspan="5"></td></tr>
+      <tr><td>النشاط</td><td colspan="5">${esc(d.company.activity || '')}</td></tr>
+    </tbody></table>
+    <p class="dgi-sub">نوع الأداء أو المعلوم المدفوع على أساس هذا التصريح</p>
+    <div class="dgi-types">
+      ${box(has('rs'))} الخصم من المورد ${box(has('tfp'))} الأداء على التكوين المهني ${box(has('foprolos'))} المساهمة في صندوق النهوض بالمسكن لفائدة الأجراء
+      ${box(has('dc'))} المعلوم على الاستهلاك ${box(has('tva'))} الأداء على القيمة المضافة ${box(has('autres'))} معاليم أخرى على رقم المعاملات
+      ${box(has('timbre'))} معلوم الطابع الجبائي ${box(has('cl'))} المعلوم على المؤسسات
+    </div>
+
+    <h3 class="dgi-sec">الخصم من المورد</h3>
+    <table class="dgi-grid"><thead><tr><th>البيانات</th><th>أساس الخصم (د)</th><th>النسبة</th><th>مبلغ الخصم (د)</th></tr></thead>
+      <tbody>${rs.map((x) => `<tr><td>${x.n ? `${x.n}- ` : ''}${esc(x.ar)}</td><td class="num">${v(x.base)}</td><td class="num">${rate(x)}</td><td class="num">${v(x.amount)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="3">المجموع</td><td class="num">${money(tot('rs'))}</td></tr></tfoot></table>
+
+    <h3 class="dgi-sec">الأداء على التكوين المهني</h3>
+    <table class="dgi-grid"><thead><tr><th>البيانات</th><th>أساس الأداء (د)</th><th>النسبة</th><th>الأداء المستوجب (د)</th></tr></thead>
+      <tbody>${sec('tfp').map((x) => `<tr><td>${esc(x.ar)}</td><td class="num">${v(x.base)}</td><td class="num">${rate(x)}</td><td class="num">${v(x.amount)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="3">المجموع</td><td class="num">${money(tot('tfp'))}</td></tr></tfoot></table>
+
+    <h3 class="dgi-sec">المساهمة في صندوق النهوض بالمسكن لفائدة الأجراء</h3>
+    <table class="dgi-grid"><thead><tr><th>أساس المساهمة (د)</th><th>النسبة</th><th>المساهمة المستوجبة (د)</th></tr></thead>
+      <tbody>${sec('foprolos').map((x) => `<tr><td class="num">${v(x.base)}</td><td class="num">${rate(x)}</td><td class="num">${v(x.amount)}</td></tr>`).join('')}</tbody></table>
+
+    <h3 class="dgi-sec">الأداء على القيمة المضافة (أ.ق.م)</h3>
+    <table class="dgi-grid"><thead><tr><th>البيانات</th><th>المبلغ (د)</th><th>النسبة</th><th>أ.ق.م المستوجب (د) (I)</th><th>أ.ق.م القابل للطرح (د) (II)</th></tr></thead>
+      <tbody>
+        <tr><td colspan="5"><b>1- رقم المعاملات الخاضع للأداء على القيمة المضافة دون اعتبار أ.ق.م</b></td></tr>
+        ${col.map((x) => `<tr><td>رقم المعاملات الخاضع لنسبة ${String(x.rate).replace('.', ',')}%</td><td class="num">${v(x.base)}</td><td class="num">${rate(x)}</td><td class="num">${v(x.amount)}</td><td></td></tr>`).join('')}
+        <tr><td colspan="5"><b>2- الشراءات الخاضعة لـ أ.ق.م دون اعتبار أ.ق.م والتي تخوّل حق الطرح</b></td></tr>
+        ${ded.filter((x) => x.n === '2').map((x) => `<tr><td>${esc(x.ar.replace('الشراءات التي تخوّل حق الطرح — ', ''))}</td><td class="num">${v(x.base)}</td><td></td><td></td><td class="num">${v(x.amount)}</td></tr>`).join('')}
+        ${ded.filter((x) => x.n !== '2').map((x) => `<tr><td><b>${x.n}-</b> ${esc(x.ar)}</td><td class="num">${v(x.base)}</td><td></td><td></td><td class="num">${v(x.amount)}</td></tr>`).join('')}
+      </tbody>
+      <tfoot><tr><td colspan="3">المجموع</td><td class="num">${money(d.tva.collectee)}</td><td class="num">${money(d.tva.deductible)}</td></tr></tfoot></table>
+    <table class="dgi-grid dgi-result"><tbody>
+      <tr><td>الباقي: (ب) مستوجب أو (ف) فائض (I) - (II)</td><td>${Number(d.tva.collectee) >= Number(d.tva.deductible) ? '(ب)' : '(ف)'}</td><td class="num">${money(Math.abs(Number(d.tva.collectee) - Number(d.tva.deductible)))}</td></tr>
+      <tr><td>الفائض من الشهر السابق</td><td></td><td class="num">${money(d.tva.creditReporte)}</td></tr>
+      <tr><td>الباقي المستوجب (ب) أو الفائض (ف)</td><td>${Number(d.tva.aPayer) ? '(ب)' : '(ف)'}</td><td class="num"><b>${money(Number(d.tva.aPayer) || d.tva.creditAReporter)}</b></td></tr>
+    </tbody></table>
+
+    <h3 class="dgi-sec">معاليم أخرى</h3>
+    <table class="dgi-grid"><thead><tr><th>البيانات</th><th>أساس المعلوم (د)</th><th>النسبة</th><th>المعلوم المستوجب (د)</th></tr></thead>
+      <tbody>${sec('autres').map((x) => `<tr><td>${x.n}- ${esc(x.ar)}</td><td class="num">${v(x.base)}</td><td class="num">${rate(x)}</td><td class="num">${v(x.amount)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="3">المجموع</td><td class="num">${money(tot('autres'))}</td></tr></tfoot></table>
+
+    <h3 class="dgi-sec">معلوم الطابع الجبائي</h3>
+    <table class="dgi-grid"><thead><tr><th>البيانات</th><th>المعلوم المستوجب (د)</th></tr></thead>
+      <tbody>${sec('timbre').map((x) => `<tr><td>${x.n}) ${esc(x.ar)}</td><td class="num">${v(x.amount)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td>المجموع</td><td class="num">${money(tot('timbre'))}</td></tr></tfoot></table>
+
+    <h3 class="dgi-sec">المعلوم على المؤسسات ذات الصبغة الصناعية أو التجارية أو المهنية</h3>
+    <table class="dgi-grid"><thead><tr><th>البيانات</th><th>أساس المعلوم (د)</th><th>النسبة</th><th>المعلوم المستوجب (د)</th></tr></thead>
+      <tbody>${sec('cl').map((x) => `<tr><td>${esc(x.ar)}</td><td class="num">${v(x.base)}</td><td class="num">${rate(x)}</td><td class="num">${v(x.amount)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="3">المجموع</td><td class="num">${money(tot('cl'))}</td></tr></tfoot></table>
+
+    <h3 class="dgi-sec">خلاصة الأداءات والمعاليم الواجب دفعها</h3>
+    <table class="dgi-grid"><thead><tr><th>الضريبة أو المعلوم</th><th>مبلغ أصل الأداء (I)</th><th>الطرح (II)</th><th>الأداء المستوجب (III)=(I)-(II)</th><th>خطايا التأخير</th><th>المجموع</th></tr></thead>
+      <tbody>${d.summary.map((s) => `<tr><td>${esc(s.ar)}</td><td class="num">${v(s.amount)}</td><td></td><td class="num">${v(s.amount)}</td><td></td><td class="num">${v(s.amount)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td>المجموع</td><td class="num">${money(d.total)}</td><td></td><td class="num">${money(d.total)}</td><td></td><td class="num"><b>${money(d.total)}</b></td></tr></tfoot></table>
+
+    <div class="dgi-sign">
+      <div>إنّي الممضي أسفله أشهد بصحة البيانات التي تضمنها هذا التصريح.<br><br>في ........................<br><br>الإمضاء</div>
+      <div>القباضة المالية بـ ........................<br>رقم الوصل ........................<br>تاريخ الوصل ........................<br><br>طابع القباضة</div>
+    </div>
+    <p class="dgi-note no-print" dir="ltr" lang="fr">Formulaire rempli à partir de la déclaration ${d.status === 'validated' ? 'validée' : '<b>non encore validée</b>'}. Montants en dinars. À reporter sur le formulaire officiel ou sur le portail de télédéclaration.</p>
+  </div>`;
 }
 
 // --- Téléphone -----------------------------------------------------------------

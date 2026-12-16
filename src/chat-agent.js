@@ -2,7 +2,7 @@ import { query } from './db.js';
 import { loadPlan } from './accounting/plan.js';
 import { echeancier } from './accounting/automation.js';
 import { toMillimes, fromMillimes } from './accounting/money.js';
-import { declarationData } from './routes/entries.js';
+import { declarationOf } from './routes/declaration.js';
 import { mainLine } from './routes/agent.js';
 import { askAI, agentStep, agentToolsAvailable, agentFallbackToText } from './ai/extract.js';
 import { askGemini } from './ai/gemini.js';
@@ -57,7 +57,7 @@ const TOOLS = [
   },
   {
     name: 'declaration_mensuelle',
-    description: 'Prépare la déclaration mensuelle d\'un mois : TVA collectée et déductible, crédit reporté, retenues à la source, droit de timbre, total à payer, et nombre d\'écritures encore à vérifier ce mois-là.',
+    description: 'Déclaration mensuelle d\'un mois (formulaire officiel) : rubriques avec base, taux, montant et comptes repris (retenues à la source, TFP, FOPROLOS, TVA, FODEC, timbre, TCL), crédit de TVA, total à payer, statut (brouillon ou validée), rubriques restant à vérifier et écritures à vérifier.',
     input_schema: {
       type: 'object',
       additionalProperties: false,
@@ -227,15 +227,19 @@ async function openInvoices(companyId, input = {}) {
 
 async function declaration(company, input = {}) {
   if (!/^\d{4}-\d{2}$/.test(input.mois || '')) throw new Error('Mois attendu au format AAAA-MM');
-  const d = await declarationData(company, input.mois);
+  const d = await declarationOf(company, input.mois);
   return {
     mois: d.month,
+    statut: d.status === 'validated' ? 'validée' : 'brouillon',
+    date_limite: d.deadline,
     tva: d.tva,
-    chiffre_affaires_ht: d.chiffreAffairesHt,
-    lignes: d.lines.map((l) => ({ libelle: l.label, base: l.base, montant: l.amount })),
+    rubriques: d.rubriques.filter((x) => Number(x.amount) || Number(x.base))
+      .map((x) => ({ rubrique: x.fr, taux: x.rate, base: x.base, montant: x.amount, comptes: x.accounts.amount.join(', ') })),
+    recapitulatif: d.summary.map((s) => ({ impot: s.fr, montant: s.amount })),
     total_a_payer: d.total,
+    rubriques_a_verifier: d.unchecked.length,
+    comptes_fiscaux_non_affectes: d.unmapped.map((u) => u.account),
     ecritures_a_verifier_ce_mois: d.drafts,
-    retenues_detectees: d.withholding_detected,
   };
 }
 

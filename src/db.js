@@ -448,6 +448,27 @@ MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS app_settings (
    value      TEXT NOT NULL,
    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
  )`);
+// Déclaration mensuelle : comptes repris par chaque rubrique (personnalisation par société)
+// et déclarations du mois (montants saisis, rubriques validées, photo figée une fois validée).
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS declaration_mappings (
+   company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+   rubrique   TEXT NOT NULL,
+   config     JSONB NOT NULL,
+   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+   PRIMARY KEY (company_id, rubrique)
+ )`);
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS declarations (
+   company_id   INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+   month        TEXT NOT NULL,
+   status       TEXT NOT NULL DEFAULT 'draft',
+   overrides    JSONB NOT NULL DEFAULT '{}',
+   checks       JSONB NOT NULL DEFAULT '{}',
+   snapshot     JSONB,
+   validated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+   validated_at TIMESTAMPTZ,
+   updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+   PRIMARY KEY (company_id, month)
+ )`);
 
 export async function migrate() {
   for (const sql of MIGRATIONS) {

@@ -762,3 +762,40 @@ table.etat-wide td, table.etat-wide th { font-size: 0.85rem; }
 .etat-note-block { margin-top: 22px; scroll-margin-top: 16px; }
 .etat-note-block h3 { margin-bottom: 8px; }
 @media print { .etat-note-block { break-inside: avoid; } }
+
+/* ---------- Déclaration mensuelle : vérification des comptes + formulaire officiel ---------- */
+.acc-chip { display: inline-block; font-family: var(--mono, ui-monospace, monospace); font-size: 0.78rem; padding: 1px 7px; margin: 1px 3px 1px 0; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); }
+.acc-chip.excl { text-decoration: line-through; color: var(--muted); }
+.decl-table td { vertical-align: top; }
+.decl-table tr.decl-todo td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+.decl-detail > td { background: var(--surface-2); }
+table.mini { font-size: 0.82rem; }
+table.mini th, table.mini td { padding: 3px 8px; }
+.decl-edit label { display: flex; flex-direction: column; gap: 2px; }
+.dgi { background: #fff; color: #111; padding: 28px 32px; border: 1px solid var(--border); border-radius: 10px; max-width: 900px; margin: 0 auto; font-size: 0.9rem; line-height: 1.45; }
+.dgi-title { text-align: center; font-size: 1.35rem; margin: 0 0 14px; }
+.dgi-sec { background: #e9eef0; padding: 5px 10px; margin: 18px 0 6px; font-size: 0.98rem; text-align: center; border: 1px solid #9aa; }
+.dgi-sub { font-weight: 600; margin: 12px 0 4px; }
+.dgi-grid { width: 100%; border-collapse: collapse; margin: 0; }
+.dgi-grid th, .dgi-grid td { border: 1px solid #555; padding: 4px 7px; text-align: right; color: #111; background: #fff; }
+.dgi-grid th { background: #f1f3f4; font-weight: 600; font-size: 0.85rem; }
+.dgi-grid td.num { text-align: left; direction: ltr; white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 90px; }
+.dgi-grid tfoot td { font-weight: 700; background: #f7f7f7; }
+.dgi-head td:nth-child(odd) { background: #f7f7f7; font-weight: 600; white-space: nowrap; }
+.dgi-result { margin-top: 6px; }
+.dgi-types { line-height: 2; font-size: 0.86rem; }
+.dgi-box { display: inline-block; width: 16px; height: 16px; border: 1px solid #333; text-align: center; line-height: 15px; font-weight: 700; margin: 0 6px 0 2px; vertical-align: middle; }
+.dgi-sign { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid #555; margin-top: 18px; }
+.dgi-sign > div { padding: 12px 14px; min-height: 110px; }
+.dgi-sign > div + div { border-right: 1px solid #555; }
+.dgi-note { margin-top: 12px; font-size: 0.8rem; color: #555; }
+@media print {
+  .dgi { border: none; padding: 0; max-width: none; font-size: 10pt; }
+  .dgi-sec { break-after: avoid; }
+  .dgi-grid tr { break-inside: avoid; }
+}
+.decl-all { display: inline-flex !important; flex-direction: row !important; gap: 8px; align-items: center; margin: 0 0 10px; font-weight: 500; }
+.decl-all input[type=checkbox] { width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; flex: none; accent-color: var(--primary); }
+.decl-table input[type=checkbox] { width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; accent-color: var(--primary); }
+.decl-table .r-open { white-space: nowrap; }
+@media print { .ai-fab, .ai-panel { display: none !important; } }
