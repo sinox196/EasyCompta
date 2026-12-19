@@ -11,6 +11,7 @@ import { membersRouter } from './routes/members.js';
 import { cabinetRouter } from './routes/cabinet.js';
 import { agentRouter } from './routes/agent.js';
 import { openingsRouter } from './routes/openings.js';
+import { ledgerImportRouter } from './routes/ledger-import.js';
 import { startWorker, fixForeignWithholding } from './worker.js';
 import { aiConfigured, aiDescription, checkAI } from './ai/extract.js';
 import { authRouter } from './routes/auth.js';
@@ -80,6 +81,7 @@ app.use('/api', documentsRouter);
 app.use('/api', analyseRouter);
 app.use('/api', accountsRouter);
 app.use('/api', openingsRouter);
+app.use('/api', ledgerImportRouter);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Route inconnue' }));
 
 app.use(

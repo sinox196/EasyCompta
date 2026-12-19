@@ -2281,6 +2281,7 @@ async function viewJournal() {
   }).join('');
   main().innerHTML = `
     <div class="page-head"><h1>Écritures comptables</h1><span class="spacer"></span>
+      ${!isClient() ? '<button id="gl-undo" class="ghost" hidden></button><button id="gl-import" title="Reprise : importe un grand livre Excel ou CSV (Axeane, EasyCompta…) en écritures validées">⬆ Importer un grand livre</button><input type="file" id="gl-file" accept=".xlsx,.xls,.csv,.txt" hidden>' : ''}
       <button class="primary" id="new-entry">＋ Nouvelle écriture</button>
       <a class="btn" href="/api/companies/${c.id}/export.xlsx?${qs}" download>⬇ Exporter (Excel)</a></div>
     <div class="card" style="margin-bottom:14px"><div class="filters">${periodForm(true)}
@@ -2298,11 +2299,66 @@ async function viewJournal() {
   autocomplete(search, { source: () => [...accountItems(false), ...tiersItems()] });
   search.addEventListener('change', () => { journalSearch = search.value; viewJournal(); });
   main().querySelector('#new-entry').addEventListener('click', () => openEntryModal(null, viewJournal));
+  bindLedgerImport(c);
   main().querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
     openEntryModal(entries.find((e) => e.id === Number(b.dataset.edit)), viewJournal);
   }));
 }
 let journalSearch = '';
+
+// Reprise d'un grand livre (Excel / CSV) : écritures validées, Mvt et Réf. du fichier gardés.
+function bindLedgerImport(c) {
+  const file = main().querySelector('#gl-file');
+  if (!file) return;
+  const btn = main().querySelector('#gl-import');
+  const undo = main().querySelector('#gl-undo');
+  api(`/companies/${c.id}/ledger/import`).then((r) => {
+    if (!r.imported) return;
+    undo.hidden = false;
+    undo.textContent = `↶ Annuler le dernier import (${r.imported} écritures)`;
+    undo.title = `${r.file || 'Import'}${r.at ? ` du ${new Date(r.at).toLocaleString('fr-FR')}` : ''}`;
+  }).catch(() => {});
+  btn.addEventListener('click', () => file.click());
+  const send = async (f, flags = {}) => {
+    const form = new FormData();
+    form.append('file', f);
+    for (const [k, v] of Object.entries(flags)) form.append(k, v);
+    try {
+      return await api(`/companies/${c.id}/ledger/import`, { method: 'POST', form });
+    } catch (e) {
+      if (e.status === 409 && e.data?.code === 'an_exists') {
+        if (!confirm(`${e.message}\n\nOK : importer le fichier sans ses lignes d'à-nouveaux (journal AN).\nAnnuler : ne rien importer.`)) return null;
+        return send(f, { ...flags, skip_an: '1' });
+      }
+      if (e.status === 409 && e.data?.code === 'existing') {
+        if (!confirm(`${e.message}\n\nSi ce fichier a déjà été importé, cliquez sur Annuler pour éviter les doublons.\nOK : importer quand même.`)) return null;
+        return send(f, { ...flags, confirm_existing: '1' });
+      }
+      throw e;
+    }
+  };
+  file.addEventListener('change', async () => {
+    const f = file.files[0];
+    file.value = '';
+    if (!f) return;
+    btn.disabled = true; btn.textContent = 'Import…';
+    try {
+      const r = await send(f);
+      if (r) {
+        toast(`${r.entries} écritures importées (${r.lines} lignes, du ${fmtDate(r.from)} au ${fmtDate(r.to)})${r.accounts_created ? `, ${r.accounts_created} compte(s) créé(s)` : ''}${r.skipped_an ? `, à-nouveaux ignorés` : ''}${r.skipped_rows ? `, ${r.skipped_rows} ligne(s) ignorée(s)` : ''}`);
+        await loadPlan(true);
+      }
+      viewJournal();
+    } catch (e) {
+      toast(e.message, 'error');
+      btn.disabled = false; btn.textContent = '⬆ Importer un grand livre';
+    }
+  });
+  undo.addEventListener('click', async () => {
+    if (!confirm(`Supprimer les écritures du dernier import ?\n${undo.title}`)) return;
+    try { const r = await api(`/companies/${c.id}/ledger/import`, { method: 'DELETE' }); toast(`${r.deleted} écritures supprimées`); viewJournal(); } catch (e) { toast(e.message, 'error'); }
+  });
+}
 
 // Saisie manuelle (ou modification) d'une écriture, dans une fenêtre.
 function openEntryModal(entry, onSaved, defaults = {}) {

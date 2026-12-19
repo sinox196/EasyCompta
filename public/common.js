@@ -12,6 +12,7 @@ export async function api(path, { method = 'GET', body, form } = {}) {
   if (!res.ok) {
     const err = new Error(data.error || `Erreur ${res.status}`);
     err.status = res.status;
+    err.data = data;
     throw err;
   }
   return data;
