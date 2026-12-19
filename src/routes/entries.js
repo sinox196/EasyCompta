@@ -155,6 +155,12 @@ const isDate = (v) => {
 };
 const SAME_GROUP = `(journal = $2 AND to_char(entry_date, 'YYYY-MM') = to_char(COALESCE($3::date, entry_date), 'YYYY-MM'))`;
 
+// Une écriture avec ses lignes (ouverture depuis le grand livre).
+entriesRouter.get('/entries/:id', loadEntry, async (req, res) => {
+  const [entry] = await entriesWithLines('e.id = $1', [req.entry.id]);
+  res.json({ entry });
+});
+
 entriesRouter.put('/entries/:id', loadEntry, async (req, res) => {
   const plan = await loadPlan(req.entry.company_id);
   const accounts = await syncAccounts(req.entry.company_id, req.body?.lines, plan);
@@ -361,10 +367,10 @@ entriesRouter.get('/companies/:companyId/export.xlsx', loadCompany, async (req, 
   const rows = [];
   let lines = 0;
   for (const e of entries) {
-    rows.push({ style: 'entry', cells: [e.entry_date, e.journal, e.piece_ref, '', '', e.label, '', null, null, e.status === 'validated' ? 'Validée' : 'Brouillon'] });
+    rows.push({ style: 'entry', cells: [e.entry_date, e.journal, e.mvt ?? null, e.piece_ref, '', '', e.label, '', null, null, e.status === 'validated' ? 'Validée' : 'Brouillon'] });
     for (const l of e.lines) {
       lines++;
-      rows.push([null, null, null, l.account, l.account_label, l.label || e.label, l.third_party, Number(l.debit) || null, Number(l.credit) || null, null]);
+      rows.push([null, null, null, null, l.account, l.account_label, l.label || e.label, l.third_party, Number(l.debit) || null, Number(l.credit) || null, null]);
     }
   }
   await sendWorkbook(res, `ecritures-${req.company.name}`, {
@@ -374,7 +380,7 @@ entriesRouter.get('/companies/:companyId/export.xlsx', loadCompany, async (req, 
     sheets: [{
       name: 'Écritures',
       columns: [
-        { header: 'Date', type: 'date' }, { header: 'Journal', type: 'text' }, { header: 'N° pièce', type: 'text' },
+        { header: 'Date', type: 'date' }, { header: 'Journal', type: 'text' }, { header: 'Mvt', type: 'int' }, { header: 'Réf.', type: 'text' },
         { header: 'Compte', type: 'code' }, { header: 'Intitulé compte', type: 'text', width: 38 }, { header: 'Libellé', type: 'text', width: 40 },
         { header: 'Tiers', type: 'text', width: 24 }, { header: 'Débit', type: 'money' }, { header: 'Crédit', type: 'money' }, { header: 'Statut', type: 'text' },
       ],

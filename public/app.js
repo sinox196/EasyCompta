@@ -2509,9 +2509,9 @@ async function viewBalance() {
         <div><label for="f-lab">Intitulé</label><input type="search" id="f-lab" placeholder="ex. fournisseurs" value="${esc(balanceFilter.label)}"></div>
       </div>
       <div class="chip-filter" style="margin-top:12px">${classes.map(([k, l]) => `<button class="small" data-cls="${k}">${l}</button>`).join('')}</div>
-      <p class="small muted" style="margin:10px 0 0">Cliquez sur un compte pour voir son grand livre (le détail des mouvements).</p>
+      <p class="small muted" style="margin:10px 0 0">Cliquez sur un compte pour voir son grand livre, puis sur une ligne du grand livre pour ouvrir l'écriture.</p>
     </div>
-    <div class="card"><div class="table-wrap"><table>
+    <div class="card"><div class="table-wrap table-scroll"><table>
       <thead><tr><th>Compte</th><th>Intitulé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde débiteur</th><th class="num">Solde créditeur</th></tr></thead>
       <tbody id="bal-body"></tbody><tfoot id="bal-foot"></tfoot>
     </table></div></div>`;
@@ -2550,7 +2550,7 @@ async function viewLedger(account = '') {
       const rows = ls.map((l) => {
         const d = Number(l.debit), cr = Number(l.credit);
         solde += d - cr; gd += d; gc += cr;
-        return `<tr><td>${fmtDate(l.entry_date)}</td><td>${l.journal}</td><td class="small mono">${l.mvt ?? ''}</td><td class="small">${esc(l.piece_ref)}</td><td>${esc(l.label)}${l.third_party ? `<div class="small muted">${esc(l.third_party)}</div>` : ''}</td><td class="num">${d ? money(d) : ''}</td><td class="num">${cr ? money(cr) : ''}</td><td class="num">${money(solde)}</td><td>${l.document_id ? `<a href="#/documents/${l.document_id}" class="small">pièce</a>` : ''}</td></tr>`;
+        return `<tr class="clickable" data-entry="${l.entry_id}" title="Ouvrir l'écriture"><td>${fmtDate(l.entry_date)}</td><td>${l.journal}</td><td class="small mono">${l.mvt ?? ''}</td><td class="small">${esc(l.piece_ref)}</td><td>${esc(l.label)}${l.third_party ? `<div class="small muted">${esc(l.third_party)}</div>` : ''}</td><td class="num">${d ? money(d) : ''}</td><td class="num">${cr ? money(cr) : ''}</td><td class="num">${money(solde)}</td><td>${l.document_id ? `<a href="#/documents/${l.document_id}" class="small">pièce</a>` : ''}</td></tr>`;
       }).join('');
       td += gd; tc += gc;
       return `<tr class="entry-head"><td colspan="9"><a href="#/ledger/${esc(acc)}" class="mono">${esc(acc)}</a> — ${esc(accountLabelOf(acc) || ls[0].account_label)}</td></tr>${rows}
@@ -2559,6 +2559,16 @@ async function viewLedger(account = '') {
     main().querySelector('#gl-body').innerHTML = html || '<tr><td colspan="9" class="muted">Aucun mouvement.</td></tr>';
     main().querySelector('#gl-foot').innerHTML = `<tr><td colspan="5">Total général (${list.length} lignes)</td><td class="num">${money(td)}</td><td class="num">${money(tc)}</td><td class="num">${money(td - tc)}</td><td></td></tr>`;
     main().querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('active', b.dataset.side === ledgerFilter.side));
+    // Clic sur une ligne : ouvre l'écriture complète (modifiable), puis rafraîchit le grand livre.
+    main().querySelectorAll('#gl-body tr[data-entry]').forEach((tr) => tr.addEventListener('click', async (ev) => {
+      if (ev.target.closest('a')) return;
+      try {
+        const { entry } = await api(`/entries/${tr.dataset.entry}`);
+        openEntryModal(entry, () => viewLedger(account));
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }));
     return list;
   };
   const title = account ? `${account} ${accountLabelOf(account)}` : 'tous les comptes';
@@ -2571,7 +2581,7 @@ async function viewLedger(account = '') {
         <div class="chip-filter">${[['', 'Tous'], ['d', 'Débits'], ['c', 'Crédits']].map(([k, l]) => `<button class="small" data-side="${k}">${l}</button>`).join('')}</div>
       </div>
     </div>
-    <div class="card"><div class="table-wrap"><table>
+    <div class="card"><div class="table-wrap table-scroll"><table>
       <thead><tr><th>Date</th><th>Jnl</th><th>Mvt</th><th>Pièce</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th><th></th></tr></thead>
       <tbody id="gl-body"></tbody><tfoot id="gl-foot"></tfoot>
     </table></div></div>`;
