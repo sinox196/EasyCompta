@@ -147,6 +147,12 @@ async function loadEntry(req, res, next) {
   next();
 }
 
+// Mois de déclaration demandé (AAAA-MM) ; undefined = non fourni. La base ne le garde que s'il
+// suit le mois de la date (sinon NULL : l'écriture est déclarée au mois de sa date).
+const DECL_MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+const declMonthOf = (body) => (body && 'decl_month' in body ? (DECL_MONTH.test(body.decl_month || '') ? body.decl_month : null) : undefined);
+const DECL_MONTH_SQL = (param, dateSql) => `CASE WHEN ${param}::text IS NULL OR ${param}::text <= to_char(${dateSql}, 'YYYY-MM') THEN NULL ELSE ${param}::text END`;
+
 entriesRouter.put('/entries/:id', loadEntry, async (req, res) => {
   const plan = await loadPlan(req.entry.company_id);
   const accounts = await syncAccounts(req.entry.company_id, req.body?.lines, plan);
@@ -160,9 +166,11 @@ entriesRouter.put('/entries/:id', loadEntry, async (req, res) => {
   await withTransaction(async (client) => {
     await client.query(
       `UPDATE entries SET journal = $2, entry_date = COALESCE($3::date, entry_date), label = $4, piece_ref = $5, status = $6,
-              validated_by = CASE WHEN $7 THEN $8::int ELSE validated_by END, validated_at = CASE WHEN $7 THEN now() ELSE validated_at END
+              validated_by = CASE WHEN $7 THEN $8::int ELSE validated_by END, validated_at = CASE WHEN $7 THEN now() ELSE validated_at END,
+              decl_month = ${DECL_MONTH_SQL('$9', 'COALESCE($3::date, entry_date)')}
         WHERE id = $1`,
-      [req.entry.id, journal, date, String(req.body?.label ?? req.entry.label).slice(0, 250), String(req.body?.piece_ref ?? req.entry.piece_ref).slice(0, 100), status, human, req.user.id]
+      [req.entry.id, journal, date, String(req.body?.label ?? req.entry.label).slice(0, 250), String(req.body?.piece_ref ?? req.entry.piece_ref).slice(0, 100), status, human, req.user.id,
+        declMonthOf(req.body) === undefined ? req.entry.decl_month : declMonthOf(req.body)]
     );
     // Une écriture modifiée doit être re-lettrée : on libère ses codes et ceux de ses partenaires.
     await client.query(
@@ -208,9 +216,10 @@ entriesRouter.post('/companies/:companyId/entries', loadCompany, async (req, res
   const journal = JOURNALS[req.body?.journal] ? req.body.journal : 'OD';
   const id = await withTransaction(async (client) => {
     const { rows } = await client.query(
-      `INSERT INTO entries (company_id, journal, entry_date, piece_ref, label, status, opening, validated_by, validated_at)
-       VALUES ($1, $2, $3, $4, $5, 'validated', $6, $7, now()) RETURNING id`,
-      [req.company.id, journal, date, String(req.body?.piece_ref || '').slice(0, 100), String(req.body?.label || '').slice(0, 250), journal === 'AN' ? 'manual' : null, req.user.id]
+      `INSERT INTO entries (company_id, journal, entry_date, piece_ref, label, status, opening, validated_by, validated_at, decl_month)
+       VALUES ($1, $2, $3, $4, $5, 'validated', $6, $7, now(), ${DECL_MONTH_SQL('$8', '$3::date')}) RETURNING id`,
+      [req.company.id, journal, date, String(req.body?.piece_ref || '').slice(0, 100), String(req.body?.label || '').slice(0, 250), journal === 'AN' ? 'manual' : null, req.user.id,
+        journal === 'AN' ? null : declMonthOf(req.body) ?? null]
     );
     await writeLines(client, rows[0].id, lines);
     return rows[0].id;
