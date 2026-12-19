@@ -231,9 +231,10 @@ export async function sendWorkbook(res, filename, spec) {
 }
 
 // Grand livre au format d'export d'Axeane Kompta : une seule feuille à plat, une ligne par
-// mouvement, triée par date puis compte puis Mvt. Colonnes et largeurs identiques à Axeane
-// (y compris l'en-tête « Lettage »), solde de la ligne = débit − crédit.
-export const AXEANE_LEDGER_COLUMNS = ['Date', 'Mvt', 'Compte', 'Libellé', 'Journal', 'Pièce', 'Débit', 'Crédit', 'Solde', 'Lettage'];
+// mouvement, triée par date puis compte puis Mvt. Mêmes colonnes qu'Axeane (y compris l'en-tête
+// « Lettage »), avec en plus l'intitulé du compte, et « Réf. » à la place de « Pièce ».
+// Solde de la ligne = débit − crédit.
+export const AXEANE_LEDGER_COLUMNS = ['Date', 'Mvt', 'Compte', 'Intitulé', 'Libellé', 'Journal', 'Réf.', 'Débit', 'Crédit', 'Solde', 'Lettage'];
 
 export function axeaneLedgerRows(lines) {
   const r3 = (x) => Math.round(x * 1000) / 1000;
@@ -247,6 +248,7 @@ export function axeaneLedgerRows(lines) {
         l.entry_date.split('-').reverse().join('/'),
         l.mvt === null || l.mvt === undefined ? '' : String(l.mvt),
         /^\d{1,15}$/.test(l.account) ? Number(l.account) : l.account,
+        l.account_title || l.account_label || '',
         l.label || '',
         l.journal,
         l.piece_ref || '',
@@ -261,12 +263,12 @@ export function axeaneLedgerRows(lines) {
 export async function axeaneLedgerWorkbook(lines, sheetName) {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(String(sheetName).slice(0, 31));
-  const widths = [10.6, 8, 9, 44.6, 7.1, 19.8, 10.9, 10.9, 11.6, 7.2];
+  const widths = [10.6, 8, 9, 34, 44.6, 7.1, 19.8, 10.9, 10.9, 11.6, 7.2];
   ws.columns = AXEANE_LEDGER_COLUMNS.map((header, i) => ({ header, width: widths[i] }));
   ws.getRow(1).font = { bold: true };
   for (const row of axeaneLedgerRows(lines)) ws.addRow(row);
   ws.getColumn(3).numFmt = '0';
-  for (const c of [7, 8, 9]) ws.getColumn(c).numFmt = '#,##0.000';
+  for (const c of [8, 9, 10]) ws.getColumn(c).numFmt = '#,##0.000';
   ws.getRow(1).eachCell((cell) => { cell.numFmt = 'General'; });
   return wb.xlsx.writeBuffer();
 }
