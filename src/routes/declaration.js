@@ -32,16 +32,19 @@ const SETTLEMENT = `(EXISTS (SELECT 1 FROM entry_lines y WHERE y.entry_id = e.id
                     OR NOT EXISTS (SELECT 1 FROM entry_lines x WHERE x.entry_id = e.id
                      AND NOT (x.account LIKE '43%' OR x.account LIKE '4468%' OR x.account LIKE '5%')))`;
 const TAX_LINE = `(l.account LIKE '43%' OR l.account LIKE '4468%' OR l.account LIKE '5%')`;
+// Mois de déclaration d'une écriture : celui choisi à la saisie, sinon le mois de sa date.
+export const declMonthSql = (alias = 'e') => `COALESCE(${alias}.decl_month, to_char(${alias}.entry_date, 'YYYY-MM'))`;
+const DM = declMonthSql('e');
 
 async function monthBalances(companyId, month) {
-  const start = `${month}-01`;
+  const start = month;
   const [{ rows }, { rows: excl }, { rows: drafts }] = await Promise.all([
     query(
       `SELECT l.account, max(l.account_label) AS label,
               COALESCE(sum(l.debit), 0) AS debit, COALESCE(sum(l.credit), 0) AS credit
          FROM entries e JOIN entry_lines l ON l.entry_id = e.id
         WHERE e.company_id = $1 AND e.journal <> 'AN'
-          AND e.entry_date >= $2::date AND e.entry_date < ($2::date + interval '1 month')
+          AND ${DM} = $2
           AND NOT (${TAX_LINE} AND ${SETTLEMENT})
         GROUP BY l.account ORDER BY l.account`,
       [companyId, start]
@@ -49,12 +52,12 @@ async function monthBalances(companyId, month) {
     query(
       `SELECT count(*)::int AS n FROM entries e
         WHERE e.company_id = $1 AND e.journal <> 'AN'
-          AND e.entry_date >= $2::date AND e.entry_date < ($2::date + interval '1 month') AND ${SETTLEMENT}`,
+          AND ${DM} = $2 AND ${SETTLEMENT}`,
       [companyId, start]
     ),
     query(
       `SELECT count(*)::int AS n FROM entries
-        WHERE company_id = $1 AND status = 'draft' AND entry_date >= $2::date AND entry_date < ($2::date + interval '1 month')`,
+        WHERE company_id = $1 AND status = 'draft' AND ${declMonthSql('entries')} = $2`,
       [companyId, start]
     ),
   ]);
@@ -94,16 +97,16 @@ async function vatCredit(companyId, month, custom) {
   let from = null;
   if (last[0]) {
     credit = toMillimes(last[0].snapshot?.tva?.creditAReporter || 0);
-    from = `${last[0].month}-01`;
+    from = last[0].month;
   }
-  const params = [companyId, `${month}-01`];
+  const params = [companyId, month];
   let after = '';
-  if (from) { params.push(from); after = `AND e.entry_date >= ($3::date + interval '1 month')`; }
+  if (from) { params.push(from); after = `AND ${DM} > $3`; }
   const { rows } = await query(
-    `SELECT to_char(e.entry_date, 'YYYY-MM') AS month, l.account,
+    `SELECT ${DM} AS month, l.account,
             COALESCE(sum(l.debit), 0) AS debit, COALESCE(sum(l.credit), 0) AS credit
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
-      WHERE e.company_id = $1 AND e.journal <> 'AN' AND e.entry_date < $2::date ${after}
+      WHERE e.company_id = $1 AND e.journal <> 'AN' AND ${DM} < $2 ${after}
         AND l.account LIKE '4%' AND NOT (${TAX_LINE} AND ${SETTLEMENT})
       GROUP BY 1, 2 ORDER BY 1`,
     params
@@ -217,8 +220,8 @@ async function withholdingDocs(companyId, month) {
         AND COALESCE((d.extracted->'invoice'->>'withholding_tax')::numeric, 0) > 0
         AND ${localCurrencySql('d')}
         AND EXISTS (SELECT 1 FROM entries e WHERE e.document_id = d.id
-                     AND e.entry_date >= $2::date AND e.entry_date < ($2::date + interval '1 month'))`,
-    [companyId, `${month}-01`]
+                     AND ${DM} = $2)`,
+    [companyId, month]
   );
   return rows.map((r) => ({ document_id: r.id, supplier: r.supplier, number: r.number, amount: r.amount }));
 }
@@ -230,8 +233,8 @@ async function salesVatByRate(companyId, month) {
        FROM documents d
       WHERE d.company_id = $1 AND d.doc_type IN ('facture_vente', 'avoir_vente') AND d.status IN ('done', 'review')
         AND EXISTS (SELECT 1 FROM entries e WHERE e.document_id = d.id
-                     AND e.entry_date >= $2::date AND e.entry_date < ($2::date + interval '1 month'))`,
-    [companyId, `${month}-01`]
+                     AND ${DM} = $2)`,
+    [companyId, month]
   );
   const by = {};
   for (const r of rows) {
@@ -251,6 +254,15 @@ declarationRouter.get('/companies/:companyId/declaration', loadCompany, async (r
   const d = await declarationOf(req.company, req.query.month);
   const [withholding, salesVat] = await Promise.all([withholdingDocs(req.company.id, d.month), salesVatByRate(req.company.id, d.month)]);
   res.json({ ...d, withholding_detected: withholding, sales_vat_by_rate: salesVat, can_edit: req.role !== 'client' });
+});
+
+// Mois déjà déclarés (validés) : la saisie propose alors le mois suivant non déclaré.
+declarationRouter.get('/companies/:companyId/declaration-months', loadCompany, async (req, res) => {
+  const { rows } = await query(
+    `SELECT month FROM declarations WHERE company_id = $1 AND status = 'validated' ORDER BY month`,
+    [req.company.id]
+  );
+  res.json({ validated: rows.map((r) => r.month) });
 });
 
 // Formulaire officiel de la DGI rempli (PDF de l'administration, sans ajout).

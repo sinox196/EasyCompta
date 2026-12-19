@@ -317,6 +317,10 @@ tr.entry-head td { background: var(--surface-2); font-weight: 700; }
 .page-enter .entry-card { animation: fadeUp 0.5s var(--ease) both; }
 .entry-card .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 14px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
 .entry-card .head input, .entry-card .head select { width: auto; min-height: 34px; padding: 4px 10px; }
+.entry-card .head .decl-month { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.entry-card .head .decl-month input { width: 150px; }
+.decl-month-hint { padding: 6px 14px; background: var(--info-soft); border-bottom: 1px solid var(--border); }
+.decl-month-hint.warn { background: var(--warn-soft); color: var(--warn); }
 .entry-card table input { min-height: 34px; padding: 4px 8px; }
 .entry-card td { padding: 6px 8px; }
 .entry-card .foot { display: flex; gap: 8px; align-items: center; padding: 12px 14px; flex-wrap: wrap; }

@@ -1,6 +1,6 @@
 {
   "name": "easycompta",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "Saisie comptable automatique par IA (Tunisie) : scan mobile des factures et relevés bancaires, écritures générées en arrière-plan.",
   "type": "module",
   "main": "src/server.js",

@@ -359,6 +359,8 @@ MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS password_resets_user_idx ON password
 // par écriture ; niveau d'autonomie choisi par le cabinet.
 MIGRATIONS.push(`ALTER TABLE entries ADD COLUMN IF NOT EXISTS agent_note TEXT`);
 MIGRATIONS.push(`ALTER TABLE entries ADD COLUMN IF NOT EXISTS agent_suggestions JSONB`);
+// Mois de déclaration (AAAA-MM) quand il diffère du mois de la date (facture reçue en retard). NULL = mois de la date.
+MIGRATIONS.push(`ALTER TABLE entries ADD COLUMN IF NOT EXISTS decl_month TEXT`);
 MIGRATIONS.push(`ALTER TABLE cabinets ADD COLUMN IF NOT EXISTS agent_level TEXT NOT NULL DEFAULT 'auto'`);
 MIGRATIONS.push(`ALTER TABLE cabinets ADD COLUMN IF NOT EXISTS agent_ai BOOLEAN NOT NULL DEFAULT true`);
 MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS entries_draft_idx ON entries(company_id) WHERE status = 'draft'`);
