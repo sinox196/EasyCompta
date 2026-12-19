@@ -66,3 +66,16 @@ export function computeDeclaration({ month, current, history, salesTaxes }) {
     total: lines.reduce((a, l) => a + l.amount, 0),
   };
 }
+
+// Mois de déclaration d'une écriture lue par l'IA : si le mois de sa date est déjà déclaré
+// (déclaration validée), elle est reprise dans le premier mois suivant non déclaré
+// (facture reçue en retard). NULL = mois de la date.
+export function declMonthFor(date, validated) {
+  let m = String(date || '').slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(m) || !validated.has(m)) return null;
+  while (validated.has(m)) {
+    const [y, mo] = m.split('-').map(Number);
+    m = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`;
+  }
+  return m;
+}

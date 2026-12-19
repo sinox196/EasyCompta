@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeDeclaration, vatCreditBefore, deadline } from '../src/accounting/declaration.js';
+import { computeDeclaration, vatCreditBefore, deadline, declMonthFor } from '../src/accounting/declaration.js';
 
 test('crédit de TVA reporté de mois en mois', () => {
   assert.equal(vatCreditBefore([
@@ -113,4 +113,13 @@ test('formulaire officiel DGI rempli en PDF', async () => {
   const doc = await PDFDocument.load(bytes);
   assert.equal(doc.getPageCount(), 12); // le document de l'administration, sans page ajoutée
   assert.equal(doc.getTitle(), 'Déclaration mensuelle 2026-01');
+});
+
+test("mois de déclaration : facture d'un mois déjà déclaré reprise au premier mois suivant non déclaré", () => {
+  const v = new Set(['2025-11', '2025-12']);
+  assert.equal(declMonthFor('2026-01-15', v), null);
+  assert.equal(declMonthFor('2025-12-20', v), '2026-01');
+  assert.equal(declMonthFor('2025-11-03', v), '2026-01');
+  assert.equal(declMonthFor('2025-10-31', v), null);
+  assert.equal(declMonthFor('', v), null);
 });

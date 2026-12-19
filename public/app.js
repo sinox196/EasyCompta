@@ -1995,6 +1995,66 @@ function bindPeek(panel) {
   });
 }
 
+// --- Mois de déclaration d'une écriture -----------------------------------------
+// Par défaut le mois de la date ; si ce mois est déjà déclaré (validé), on propose le premier
+// mois suivant non déclaré (facture reçue en retard). Utilisé par la saisie manuelle et par
+// la vérification des écritures proposées par l'IA.
+let declMonthsCache = null;
+function validatedDeclMonths() {
+  const now = Date.now();
+  if (!declMonthsCache || declMonthsCache.company !== state.companyId || now - declMonthsCache.at > 15000) {
+    declMonthsCache = {
+      company: state.companyId,
+      at: now,
+      p: api(`/companies/${state.companyId}/declaration-months`).then((r) => new Set(r.validated || [])).catch(() => new Set()),
+    };
+  }
+  return declMonthsCache.p;
+}
+const declMonthName = (m) => new Date(`${m}-01T00:00:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+const nextMonthOf = (m) => { const [y, mo] = m.split('-').map(Number); return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`; };
+const declMonthField = (e) => `<label class="decl-month" title="Mois de la déclaration fiscale où cette écriture est reprise (par défaut : le mois de la date)">Mois décl.
+  <input type="month" name="decl_month" value="${esc(e.decl_month || String(e.entry_date || '').slice(0, 7))}" aria-label="Mois de déclaration"></label>`;
+
+function bindDeclMonth(root, e, { isNew = false } = {}) {
+  const dateIn = root.querySelector('[name=entry_date]');
+  const declIn = root.querySelector('[name=decl_month]');
+  let hint = root.querySelector('.decl-month-hint');
+  if (!hint) {
+    root.querySelector('.head').insertAdjacentHTML('afterend', '<div class="decl-month-hint small" hidden></div>');
+    hint = root.querySelector('.decl-month-hint');
+  }
+  let validated = new Set();
+  const initial = e.decl_month || String(e.entry_date || '').slice(0, 7);
+  // Une écriture existante garde son mois ; une nouvelle (ou une date modifiée) suit la proposition.
+  let touched = !isNew && Boolean(e.decl_month);
+  const suggest = (m) => { while (validated.has(m)) m = nextMonthOf(m); return m; };
+  const refresh = (fromDate) => {
+    const dm = (dateIn.value || '').slice(0, 7);
+    if (!dm) return;
+    declIn.min = dm;
+    if (fromDate && !touched) declIn.value = suggest(dm);
+    if (!declIn.value || declIn.value < dm) declIn.value = dm;
+    const dv = declIn.value;
+    let msg = '';
+    if (validated.has(dv) && !isNew && dv === initial) msg = `Écriture de la déclaration de ${declMonthName(dv)} (déjà validée : les montants déclarés ne changent plus).`;
+    else if (validated.has(dv)) msg = `⚠ La déclaration de ${declMonthName(dv)} est déjà validée : cette écriture n'y sera pas reprise.`;
+    else if (dv !== dm) msg = `${validated.has(dm) ? `${declMonthName(dm)} est déjà déclaré : ` : ''}cette écriture sera reprise dans la déclaration de <b>${declMonthName(dv)}</b>.`;
+    hint.innerHTML = msg;
+    hint.hidden = !msg;
+    hint.classList.toggle('warn', validated.has(dv) && (isNew || dv !== initial));
+  };
+  dateIn.addEventListener('change', () => refresh(true));
+  declIn.addEventListener('change', () => { touched = true; refresh(false); });
+  refresh(false);
+  validatedDeclMonths().then((v) => { validated = v; refresh(isNew); });
+  return {
+    value: () => declIn.value || null,
+    confirmOk: () => !(declIn.value && validated.has(declIn.value) && declIn.value !== initial)
+      || confirm(`La déclaration de ${declMonthName(declIn.value)} est déjà validée : cette écriture n'y sera pas reprise. Enregistrer quand même ?`),
+  };
+}
+
 function entryEditor(e) {
   const journals = state.plan.journals;
   const lineRow = (l = {}) => `
@@ -2006,10 +2066,11 @@ function entryEditor(e) {
       <td style="width:36px"><button class="ghost small" data-remove title="Supprimer la ligne">✕</button></td>
     </tr>`;
   return `
-  <div class="entry-card ${isHumanValidated(e) ? 'human' : ''}" data-entry="${e.id}">
+  <div class="entry-card ${isHumanValidated(e) ? 'human' : ''}" data-entry="${e.id}" data-date="${esc(e.entry_date)}" data-decl="${esc(e.decl_month || '')}">
     <div class="head">
       <select name="journal" style="width:auto">${Object.entries(journals).map(([k, l]) => `<option value="${k}" ${k === e.journal ? 'selected' : ''} title="${esc(l)}">${k}</option>`).join('')}</select>
       <input type="date" name="entry_date" value="${esc(e.entry_date)}">
+      ${declMonthField(e)}
       <input name="label" value="${esc(e.label)}" style="flex:1;min-width:160px" aria-label="Libellé de l'écriture">
       ${entryBadge(e)}
     </div>
@@ -2050,6 +2111,7 @@ function bindEntryEditor(card) {
     markAccLabel(tr);
   };
   card.querySelectorAll('tbody tr').forEach(bindRow);
+  const decl = bindDeclMonth(card, { entry_date: card.dataset.date, decl_month: card.dataset.decl || null });
   // Un seul libellé : modifier celui de l'écriture le recopie sur toutes les lignes.
   card.querySelector('.head [name=label]').addEventListener('input', (ev) => {
     card.querySelectorAll('tbody [name=label]').forEach((i) => { i.value = ev.target.value; });
@@ -2073,6 +2135,7 @@ function bindEntryEditor(card) {
       debit: tr.querySelector('[name=debit]').value.replace(',', '.'),
       credit: tr.querySelector('[name=credit]').value.replace(',', '.'),
     }));
+    if (!decl.confirmOk()) return;
     if (!confirmNewAccounts(lines)) return;
     try {
       const r = await api(`/entries/${id}`, {
@@ -2081,6 +2144,7 @@ function bindEntryEditor(card) {
           journal: card.querySelector('[name=journal]').value,
           entry_date: card.querySelector('[name=entry_date]').value,
           label: card.querySelector('.head [name=label]').value,
+          decl_month: decl.value(),
           lines,
           validate: true,
         },
@@ -2240,8 +2304,7 @@ function openEntryModal(entry, onSaved, defaults = {}) {
         <div class="head">
           <select name="journal" aria-label="Journal">${Object.entries(journals).map(([k, l]) => `<option value="${k}" ${k === e.journal ? 'selected' : ''}>${k} — ${esc(l)}</option>`).join('')}</select>
           <input type="date" name="entry_date" value="${esc(e.entry_date)}" aria-label="Date">
-          <label class="decl-month" title="Mois de la déclaration fiscale où cette écriture est reprise (par défaut : le mois de la date)">Mois décl.
-            <input type="month" name="decl_month" value="${esc(e.decl_month || String(e.entry_date).slice(0, 7))}" aria-label="Mois de déclaration"></label>
+          ${declMonthField(e)}
           <input name="piece_ref" value="${esc(e.piece_ref)}" placeholder="N° pièce" style="width:130px" aria-label="Numéro de pièce">
           <input name="label" value="${esc(e.label)}" placeholder="Libellé de l'écriture" style="flex:1;min-width:180px" aria-label="Libellé de l'écriture">
         </div>
@@ -2286,37 +2349,7 @@ function openEntryModal(entry, onSaved, defaults = {}) {
     markAccLabel(tr);
   };
   tbody.querySelectorAll('tr').forEach(bindRow);
-  // Mois de déclaration : par défaut celui de la date ; si ce mois est déjà déclaré (validé),
-  // on propose le premier mois suivant non déclaré (facture reçue en retard).
-  const dateIn = wrap.querySelector('[name=entry_date]');
-  const declIn = wrap.querySelector('[name=decl_month]');
-  const hint = wrap.querySelector('.decl-month-hint');
-  const monthName = (m) => new Date(`${m}-01T00:00:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
-  const nextMonth = (m) => { const [y, mo] = m.split('-').map(Number); return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`; };
-  let validated = new Set();
-  let declTouched = !isNew && Boolean(e.decl_month);
-  const suggest = (m) => { while (validated.has(m)) m = nextMonth(m); return m; };
-  const refreshDecl = (fromDate) => {
-    const dm = (dateIn.value || '').slice(0, 7);
-    if (!dm) return;
-    declIn.min = dm;
-    if (fromDate && !declTouched) declIn.value = suggest(dm);
-    if (!declIn.value || declIn.value < dm) declIn.value = dm;
-    const dv = declIn.value;
-    let msg = '';
-    if (validated.has(dv)) msg = `⚠ La déclaration de ${monthName(dv)} est déjà validée : cette écriture n'y sera pas reprise.`;
-    else if (dv !== dm) msg = `${validated.has(dm) ? `${monthName(dm)} est déjà déclaré : ` : ''}cette écriture sera reprise dans la déclaration de <b>${monthName(dv)}</b>.`;
-    hint.innerHTML = msg;
-    hint.hidden = !msg;
-    hint.classList.toggle('warn', validated.has(dv));
-  };
-  dateIn.addEventListener('change', () => refreshDecl(true));
-  declIn.addEventListener('change', () => { declTouched = true; refreshDecl(false); });
-  refreshDecl(false);
-  api(`/companies/${state.companyId}/declaration-months`).then((r) => {
-    validated = new Set(r.validated || []);
-    refreshDecl(isNew);
-  }).catch(() => {});
+  const decl = bindDeclMonth(wrap, e, { isNew });
   // Libellé répété : celui de l'écriture (ou, à défaut, celui tapé sur une ligne) se recopie
   // sur toutes les lignes qui n'ont pas reçu de libellé propre. Une ligne modifiée à la main garde le sien.
   const head = wrap.querySelector('.head [name=label]');
@@ -2377,12 +2410,11 @@ function openEntryModal(entry, onSaved, defaults = {}) {
       entry_date: wrap.querySelector('[name=entry_date]').value,
       piece_ref: wrap.querySelector('.head [name=piece_ref]').value,
       label: wrap.querySelector('.head [name=label]').value,
-      decl_month: declIn.value || null,
+      decl_month: decl.value(),
       lines,
       validate: true,
     };
-    if (declIn.value && validated.has(declIn.value) && declIn.value !== (e.decl_month || String(e.entry_date).slice(0, 7))
-      && !confirm(`La déclaration de ${monthName(declIn.value)} est déjà validée : cette écriture n'y sera pas reprise. Enregistrer quand même ?`)) return;
+    if (!decl.confirmOk()) return;
     if (!confirmNewAccounts(lines)) return;
     try {
       const r = isNew

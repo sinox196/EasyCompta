@@ -8,6 +8,7 @@ import { ensurePlan, mapEntriesToPlan, loadPlan } from './accounting/plan.js';
 import { guessBankAccount } from './accounting/plan-resolve.js';
 import { syncOpenings } from './accounting/opening.js';
 import { runAgent } from './agent.js';
+import { declMonthFor } from './accounting/declaration.js';
 
 // File de traitement en arrière-plan, stockée dans PostgreSQL : chaque document
 // envoyé (web ou téléphone) est pris par le worker, lu par l'IA, puis transformé
@@ -41,12 +42,17 @@ async function loadRules(companyId) {
 // Statut de chaque écriture décidé par l'agent (e.status), sinon `status`.
 export async function saveEntries(client, doc, entries, status) {
   await client.query('DELETE FROM entries WHERE document_id = $1', [doc.id]);
+  const { rows: decl } = await client.query(
+    `SELECT month FROM declarations WHERE company_id = $1 AND status = 'validated'`,
+    [doc.company_id]
+  );
+  const validated = new Set(decl.map((r) => r.month));
   for (const e of entries) {
     const { rows } = await client.query(
-      `INSERT INTO entries (company_id, document_id, journal, entry_date, piece_ref, label, partner, partner_scope, status, agent_note, agent_suggestions)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+      `INSERT INTO entries (company_id, document_id, journal, entry_date, piece_ref, label, partner, partner_scope, status, agent_note, agent_suggestions, decl_month)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
       [doc.company_id, doc.id, e.journal, e.date, e.piece_ref, e.label, e.partner || '', e.partner_scope || '', e.status || status,
-        e.agent_note || null, e.suggestions?.length ? JSON.stringify(e.suggestions) : null]
+        e.agent_note || null, e.suggestions?.length ? JSON.stringify(e.suggestions) : null, declMonthFor(e.date, validated)]
     );
     let n = 0;
     for (const l of e.lines) {
