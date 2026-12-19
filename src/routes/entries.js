@@ -322,6 +322,9 @@ entriesRouter.get('/companies/:companyId/ledger.xlsx', loadCompany, async (req, 
   const lines = (await ledgerLines(req)).filter((l) => (!q || [l.label, l.third_party, l.piece_ref, l.account].join(' ').toLowerCase().includes(q))
     && (!side || (side === 'd' ? Number(l.debit) > 0 : Number(l.credit) > 0)));
   const year = (isDate(req.query.from) ? req.query.from : isDate(req.query.to) ? req.query.to : new Date().toISOString()).slice(0, 4);
+  // Intitulé du compte : celui du plan comptable de la société, sinon celui de la ligne.
+  const plan = await loadPlan(req.company.id);
+  for (const l of lines) l.account_title = plan.get(l.account)?.label || l.account_label || accountLabel(l.account) || '';
   const buffer = await axeaneLedgerWorkbook(lines, `Grand_Livre_${year}`);
   const company = String(req.company.name || '').trim().replace(/\s+/g, '_');
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');

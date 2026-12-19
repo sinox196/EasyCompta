@@ -84,7 +84,7 @@ function bindAccountAC(scope) {
   }));
 }
 
-// Champ « intitulé du compte » sous le libellé d'une ligne d'écriture. Compte connu :
+// Champ « intitulé du compte » au-dessus du libellé d'une ligne d'écriture. Compte connu :
 // son intitulé du plan (modifiable : il sera renommé dans le plan). Compte inconnu :
 // champ vide à remplir pour créer le compte dans le plan comptable.
 function accLabelInput(l = {}) {
@@ -764,6 +764,14 @@ async function viewDashboard(seq = routeSeq) {
   main().innerHTML = `
     <div class="page-head"><h1>${esc(c.name)}</h1><span class="muted">Exercice ${year}</span></div>
     ${ai_ready ? '' : isLocal() ? '<div class="alert warn">La lecture IA est indisponible (licence non valide ou sans IA). Les documents restent en attente.</div>' : '<div class="alert warn">L\'IA n\'est pas encore configurée sur le serveur (variable <b>GEMINI_API_KEY</b> ou <b>ANTHROPIC_API_KEY</b>). Les documents restent en attente.</div>'}
+    <div class="card qr-top">
+      <div id="qr-slot" class="qr-box"><span class="muted small">Génération…</span></div>
+      <div>
+        <h2>📱 Scanner avec le téléphone</h2>
+        <p class="muted small">Scannez ce QR code avec l'appareil photo du téléphone : il s'ouvre directement sur l'application de scan, connecté à ${esc(c.name)}.</p>
+        <p class="small muted">Astuce : sur le téléphone, « Ajouter à l'écran d'accueil » pour l'avoir comme une application.</p>
+      </div>
+    </div>
     <div class="kpis">
       <div class="card kpi hero"><div class="label">Chiffre d'affaires ${year}</div><div class="value" data-count="${Number(stats.totals.produits)}" data-decimals="3">${money(stats.totals.produits)}</div></div>
       <div class="card kpi hoverable"><div class="label">Charges ${year}</div><div class="value" data-count="${Number(stats.totals.charges)}" data-decimals="3">${money(stats.totals.charges)}</div></div>
@@ -785,19 +793,11 @@ async function viewDashboard(seq = routeSeq) {
         ${evo.dernier_releve ? '' : '<p class="small muted">Aucun relevé bancaire scanné pour l\'instant.</p>'}
       </div>
     </div>
-    <div class="dash-grid" style="margin-top:16px">
-      <div class="stack">
-        ${uploadCard()}
-        <div class="card">
-          <div class="row" style="margin-bottom:8px"><h2 style="margin:0">Derniers documents</h2><span class="spacer"></span><a href="#/documents">Tout voir →</a></div>
-          ${documentsTable(documents)}
-        </div>
-      </div>
+    <div class="dash-grid" style="margin-top:16px;align-items:start">
+      ${uploadCard()}
       <div class="card">
-        <h2>📱 Scanner avec le téléphone</h2>
-        <p class="muted small">Scannez ce QR code avec l'appareil photo du téléphone : il s'ouvre directement sur l'application de scan, connecté à ${esc(c.name)}.</p>
-        <div id="qr-slot" class="qr-box"><span class="muted small">Génération…</span></div>
-        <p class="small muted" style="margin-top:8px">Astuce : sur le téléphone, « Ajouter à l'écran d'accueil » pour l'avoir comme une application.</p>
+        <div class="row" style="margin-bottom:8px"><h2 style="margin:0">Derniers documents</h2><span class="spacer"></span><a href="#/documents">Tout voir →</a></div>
+        ${documentsTable(documents)}
       </div>
     </div>`;
   bindUpload(() => viewDashboard());
@@ -1152,9 +1152,9 @@ async function viewDocument(id) {
         <div class="row" style="margin-bottom:12px">
           <h2 style="margin:0">${bankTable ? `Mouvements (${entries.length})` : `Écritures générées (${entries.length})`}</h2><span class="spacer"></span>
           ${isBankDoc && entries.length ? `<button id="bank-view-toggle">${bankTable ? '☰ Vue détaillée (écritures)' : '▦ Vue tableau'}</button>` : ''}
-          ${!bankTable && entries.some((e) => e.status === 'draft') ? '<button class="primary" id="validate-all">✓ Tout valider</button>' : ''}
         </div>
         <div id="entries">${bankTable ? bankTableHtml(entries) : entries.map(entryEditor).join('')}</div>
+        ${!bankTable && entries.some((e) => !isHumanValidated(e)) ? '<div class="row validate-all-row"><span class="spacer"></span><button class="primary" id="validate-all">✓ Tout valider</button></div>' : ''}
 `;
 
   main().innerHTML = `
@@ -1182,21 +1182,7 @@ async function viewDocument(id) {
           ${extractedDetails(doc.extracted)}
         </div>` : ''}
         ${bankTable ? '' : entriesBlock}
-        <div class="card" style="margin-top:14px">
-          <h3>Le document a été mal lu ?</h3>
-          <div class="row">
-            <select id="reprocess-type" style="width:auto">
-              <option value="auto">Détection automatique</option>
-              <option value="facture_achat">C'est une facture d'achat</option>
-              <option value="facture_vente">C'est une facture de vente</option>
-              <option value="releve_bancaire">C'est un relevé bancaire</option>
-            </select>
-            <button id="reprocess">↻ Relancer l'IA</button>
-            ${doc.extracted && ['done', 'review'].includes(doc.status) ? '<button id="rebuild" title="Refaire les écritures avec les règles actuelles à partir de ce que l\'IA a déjà lu (aucun crédit IA)">↻ Recalculer les écritures (sans IA)</button>' : ''}
-            <span class="spacer"></span>
-            <button class="danger" id="delete-doc">Supprimer le document</button>
-          </div>
-        </div>
+        <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="danger" id="delete-doc">Supprimer le document</button></div>
       </div>
     </div>
     ${bankTable ? `<div class="bank-section">${entriesBlock}</div>` : ''}`;
@@ -1229,15 +1215,6 @@ async function viewDocument(id) {
     toast('Le document va être comptabilisé');
     viewDocument(id);
   });
-  main().querySelector('#rebuild')?.addEventListener('click', async () => {
-    if (entries.some(isHumanValidated) && !confirm('Des écritures de ce document ont été validées à la main : elles seront remplacées. Continuer ?')) return;
-    try {
-      await api(`/documents/${doc.id}/rebuild`, { method: 'POST' });
-      toast('Écritures recalculées avec les règles actuelles');
-      refreshCompanyCounts();
-      viewDocument(id);
-    } catch (err) { toast(err.message, 'error'); }
-  });
   const docBankSel = main().querySelector('#doc-bank-account');
   if (docBankSel) {
     const used = entries.flatMap((e) => e.lines || []).find((l) => isBankCode(l.account))?.account || '';
@@ -1254,11 +1231,6 @@ async function viewDocument(id) {
       } catch (err) { toast(err.message, 'error'); }
     });
   }
-  main().querySelector('#reprocess').addEventListener('click', async () => {
-    await api(`/documents/${doc.id}/reprocess`, { method: 'POST', body: { type_hint: main().querySelector('#reprocess-type').value } });
-    toast('Document renvoyé à l\'IA');
-    viewDocument(id);
-  });
   main().querySelector('#delete-doc').addEventListener('click', async () => {
     if (!confirm('Supprimer ce document et ses écritures ?')) return;
     await api(`/documents/${doc.id}`, { method: 'DELETE' });
@@ -2104,7 +2076,7 @@ function entryEditor(e) {
   const lineRow = (l = {}) => `
     <tr>
       <td style="width:110px"><input class="mono" name="account" value="${esc(l.account)}" aria-label="Compte"></td>
-      <td><input name="label" value="${esc(l.label)}" aria-label="Libellé">${accLabelInput(l)}</td>
+      <td>${accLabelInput(l)}<input name="label" value="${esc(l.label)}" aria-label="Libellé"></td>
       <td style="width:120px"><input class="num" name="debit" inputmode="decimal" value="${Number(l.debit) ? Number(l.debit).toFixed(3) : ''}" aria-label="Débit"></td>
       <td style="width:120px"><input class="num" name="credit" inputmode="decimal" value="${Number(l.credit) ? Number(l.credit).toFixed(3) : ''}" aria-label="Crédit"></td>
       <td style="width:36px"><button class="ghost small" data-remove title="Supprimer la ligne">✕</button></td>
@@ -2127,6 +2099,7 @@ function entryEditor(e) {
       <button class="ghost" data-add>+ Ligne</button><span class="spacer"></span>
       <button class="danger ghost" data-del-entry>Supprimer</button>
       <button class="primary" data-save>Enregistrer et valider</button>
+      <button class="edit-btn" data-unlock hidden>✎ Modifier</button>
     </div>
   </div>`;
 }
@@ -2155,6 +2128,16 @@ function bindEntryEditor(card, entry = {}) {
   };
   card.querySelectorAll('tbody tr').forEach(bindRow);
   const head = bindEntryHead(card, entry);
+  // Écriture validée par le cabinet : verrouillée, bouton « Modifier » à la place de
+  // « Enregistrer et valider ». « Modifier » la déverrouille.
+  const setLocked = (locked) => {
+    card.classList.toggle('locked', locked);
+    card.querySelectorAll('input, select, button:not([data-unlock])').forEach((el) => { el.disabled = locked; });
+    card.querySelector('[data-save]').hidden = locked;
+    card.querySelector('[data-unlock]').hidden = !locked;
+  };
+  card.querySelector('[data-unlock]').addEventListener('click', () => { setLocked(false); card.querySelector('.head [name=e_day]').focus(); });
+  setLocked(isHumanValidated(entry));
   // Un seul libellé : modifier celui de l'écriture le recopie sur toutes les lignes.
   card.querySelector('.head [name=label]').addEventListener('input', (ev) => {
     card.querySelectorAll('tbody [name=label]').forEach((i) => { i.value = ev.target.value; });
@@ -2196,6 +2179,7 @@ function bindEntryEditor(card, entry = {}) {
       card.querySelector('.head .badge').outerHTML = entryBadge(r.entry || { status: 'validated', validated_by: state.user.id });
       card.classList.add('human');
       card.querySelectorAll('tbody tr').forEach((tr) => tr.classList.remove('new-account', 'renamed-account'));
+      setLocked(true);
       await afterAccountsSync(r);
       refreshCompanyCounts();
     } catch (err) {
@@ -2331,7 +2315,7 @@ function openEntryModal(entry, onSaved, defaults = {}) {
   const lineRow = (l = {}) => `
     <tr>
       <td style="width:120px"><input class="mono" name="account" value="${esc(l.account)}" placeholder="ex. 626" aria-label="Compte"></td>
-      <td><input name="label" value="${esc(l.label)}" placeholder="Libellé" aria-label="Libellé">${accLabelInput(l)}</td>
+      <td>${accLabelInput(l)}<input name="label" value="${esc(l.label)}" placeholder="Libellé" aria-label="Libellé"></td>
       <td style="width:150px"><input name="third_party" value="${esc(l.third_party)}" placeholder="Tiers" aria-label="Tiers"></td>
       <td style="width:120px"><input class="num" name="debit" inputmode="decimal" value="${Number(l.debit) ? Number(l.debit).toFixed(3) : ''}" aria-label="Débit"></td>
       <td style="width:120px"><input class="num" name="credit" inputmode="decimal" value="${Number(l.credit) ? Number(l.credit).toFixed(3) : ''}" aria-label="Crédit"></td>
