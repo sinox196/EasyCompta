@@ -2283,13 +2283,34 @@ function openEntryModal(entry, onSaved, defaults = {}) {
     markAccLabel(tr);
   };
   tbody.querySelectorAll('tr').forEach(bindRow);
+  // Libellé répété : celui de l'écriture (ou, à défaut, celui tapé sur une ligne) se recopie
+  // sur toutes les lignes qui n'ont pas reçu de libellé propre. Une ligne modifiée à la main garde le sien.
+  const head = wrap.querySelector('.head [name=label]');
+  const lineLabels = () => [...tbody.querySelectorAll('[name=label]')];
+  const syncLines = (except) => lineLabels().forEach((i) => { if (i !== except && i.dataset.sync === '1') i.value = head.value; });
+  let headSource = null; // ligne dont le libellé remplit celui de l'écriture (tant qu'il est vide)
+  const bindLabel = (input) => {
+    input.dataset.sync = !input.value || input.value === head.value ? '1' : '0';
+    input.addEventListener('input', () => {
+      if (!head.value.trim() || headSource === input) {
+        head.value = input.value;
+        headSource = input;
+        syncLines(input);
+      }
+      input.dataset.sync = input.value === head.value ? '1' : '0';
+    });
+  };
+  lineLabels().forEach(bindLabel);
+  head.addEventListener('input', () => { headSource = null; syncLines(); });
   const close = () => wrap.remove();
   wrap.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', close));
   wrap.addEventListener('click', (ev) => { if (ev.target === wrap) close(); });
   document.addEventListener('keydown', function esc(ev) { if (ev.key === 'Escape') { close(); document.removeEventListener('keydown', esc); } });
   wrap.querySelector('[data-add]').addEventListener('click', () => {
-    tbody.insertAdjacentHTML('beforeend', lineRow({ label: wrap.querySelector('.head [name=label]').value }));
+    const prev = lineLabels().pop();
+    tbody.insertAdjacentHTML('beforeend', lineRow({ label: head.value || prev?.value || '' }));
     bindRow(tbody.lastElementChild);
+    bindLabel(tbody.lastElementChild.querySelector('[name=label]'));
     tbody.lastElementChild.querySelector('[name=account]').focus();
   });
   wrap.querySelector('[data-balance]').addEventListener('click', () => {
