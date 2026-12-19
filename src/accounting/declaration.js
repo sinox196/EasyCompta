@@ -67,10 +67,9 @@ export function computeDeclaration({ month, current, history, salesTaxes }) {
   };
 }
 
-// Mois de déclaration d'une écriture lue par l'IA : si le mois de sa date est déjà déclaré
-// (déclaration validée), elle est reprise dans le premier mois suivant non déclaré
-// (facture reçue en retard). NULL = mois de la date.
-export function declMonthFor(date, validated) {
+// Premier mois non déclaré à partir du mois de `date`, quand ce mois est déjà déclaré (déclaration
+// validée) ; null sinon. Une facture reçue en retard est alors saisie dans ce mois.
+export function nextOpenMonth(date, validated) {
   let m = String(date || '').slice(0, 7);
   if (!/^\d{4}-\d{2}$/.test(m) || !validated.has(m)) return null;
   while (validated.has(m)) {

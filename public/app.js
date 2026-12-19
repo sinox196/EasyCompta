@@ -1201,7 +1201,7 @@ async function viewDocument(id) {
     </div>
     ${bankTable ? `<div class="bank-section">${entriesBlock}</div>` : ''}`;
 
-  main().querySelectorAll('.entry-card').forEach(bindEntryEditor);
+  main().querySelectorAll('.entry-card').forEach((card) => bindEntryEditor(card, entries.find((x) => x.id === Number(card.dataset.entry))));
   if (bankTable) bindBankTable(doc, entries, () => viewDocument(id));
   main().querySelector('#bank-view-toggle')?.addEventListener('click', () => {
     bankView = bankView === 'table' ? 'detail' : 'table';
@@ -1995,10 +1995,10 @@ function bindPeek(panel) {
   });
 }
 
-// --- Mois de déclaration d'une écriture -----------------------------------------
-// Par défaut le mois de la date ; si ce mois est déjà déclaré (validé), on propose le premier
-// mois suivant non déclaré (facture reçue en retard). Utilisé par la saisie manuelle et par
-// la vérification des écritures proposées par l'IA.
+// --- En-tête d'écriture façon Axeane : Journal, Mois, Jour, Mvt, Référence, Libellé ------------
+// Le mois et le jour font la date comptable (mois de saisie). Mvt : numéro automatique par journal et
+// par mois ; Référence vide → « mois-Mvt » (ex. 1-12). Un mois dont la déclaration est validée est
+// signalé : une écriture qui y entre ne change plus la déclaration.
 let declMonthsCache = null;
 function validatedDeclMonths() {
   const now = Date.now();
@@ -2011,52 +2011,96 @@ function validatedDeclMonths() {
   }
   return declMonthsCache.p;
 }
-const declMonthName = (m) => new Date(`${m}-01T00:00:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
-const nextMonthOf = (m) => { const [y, mo] = m.split('-').map(Number); return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`; };
-const declMonthField = (e) => `<label class="decl-month" title="Mois de la déclaration fiscale où cette écriture est reprise (par défaut : le mois de la date)">Mois décl.
-  <input type="month" name="decl_month" value="${esc(e.decl_month || String(e.entry_date || '').slice(0, 7))}" aria-label="Mois de déclaration"></label>`;
+const MOIS_FR = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
+const declMonthName = (m) => `${MOIS_FR[Number(m.slice(5, 7)) - 1].toLowerCase()} ${m.slice(0, 4)}`;
+const daysIn = (m) => new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate();
+// Dernier journal / mois saisis : la saisie suivante reprend là (comme Axeane).
+const lastSaisie = { journal: '', month: '' };
 
-function bindDeclMonth(root, e, { isNew = false } = {}) {
+function entryHeadFields(e, { isNew = false, remember = isNew, journalLabels = true } = {}) {
+  const today = new Date().toISOString().slice(0, 10);
+  let date = e.entry_date;
+  if (remember) {
+    const y = String(state.year);
+    const month = lastSaisie.month.startsWith(y) ? lastSaisie.month : today.startsWith(y) ? today.slice(0, 7) : `${y}-01`;
+    date = `${month}-${month === today.slice(0, 7) ? today.slice(8) : ''}`;
+  }
+  const month = date.slice(0, 7);
+  const day = date.slice(8) ? Number(date.slice(8)) : '';
+  const year = month.slice(0, 4);
+  const journal = remember ? (lastSaisie.journal || e.journal) : e.journal;
+  return `
+    <select name="journal" aria-label="Journal" style="width:auto">${Object.entries(state.plan.journals).map(([k, l]) => `<option value="${k}" ${k === journal ? 'selected' : ''} title="${esc(l)}">${journalLabels ? `${k} — ${esc(l)}` : k}</option>`).join('')}</select>
+    <label class="hf">Mois <select name="e_month" aria-label="Mois">${MOIS_FR.map((n, i) => {
+      const v = `${year}-${String(i + 1).padStart(2, '0')}`;
+      return `<option value="${v}" ${v === month ? 'selected' : ''}>${n}</option>`;
+    }).join('')}</select></label>
+    <label class="hf">Jour <input name="e_day" type="number" min="1" max="31" inputmode="numeric" value="${day}" style="width:64px" aria-label="Jour"></label>
+    <label class="hf">Mvt <input name="mvt" value="${isNew || !e.mvt ? 'auto' : e.mvt}" readonly tabindex="-1" style="width:60px" aria-label="Numéro de mouvement"></label>
+    <label class="hf">Réf. <input name="piece_ref" value="${esc(e.piece_ref || '')}" style="width:120px" aria-label="Référence / N° pièce"></label>
+    <input type="hidden" name="entry_date" value="${esc(date)}">`;
+}
+
+function bindEntryHead(root, e, { isNew = false } = {}) {
+  const jSel = root.querySelector('.head [name=journal]');
+  const mSel = root.querySelector('[name=e_month]');
+  const dIn = root.querySelector('[name=e_day]');
+  const mvtIn = root.querySelector('[name=mvt]');
+  const refIn = root.querySelector('.head [name=piece_ref]');
   const dateIn = root.querySelector('[name=entry_date]');
-  const declIn = root.querySelector('[name=decl_month]');
   let hint = root.querySelector('.decl-month-hint');
   if (!hint) {
     root.querySelector('.head').insertAdjacentHTML('afterend', '<div class="decl-month-hint small" hidden></div>');
     hint = root.querySelector('.decl-month-hint');
   }
+  const initialMonth = isNew ? null : String(e.entry_date).slice(0, 7);
   let validated = new Set();
-  const initial = e.decl_month || String(e.entry_date || '').slice(0, 7);
-  // Une écriture existante garde son mois ; une nouvelle (ou une date modifiée) suit la proposition.
-  let touched = !isNew && Boolean(e.decl_month);
-  const suggest = (m) => { while (validated.has(m)) m = nextMonthOf(m); return m; };
-  const refresh = (fromDate) => {
-    const dm = (dateIn.value || '').slice(0, 7);
-    if (!dm) return;
-    declIn.min = dm;
-    if (fromDate && !touched) declIn.value = suggest(dm);
-    if (!declIn.value || declIn.value < dm) declIn.value = dm;
-    const dv = declIn.value;
+  const refresh = () => {
+    const m = mSel.value;
+    const d = Number(dIn.value);
+    const ok = Number.isInteger(d) && d >= 1 && d <= daysIn(m);
+    dIn.classList.toggle('invalid', Boolean(dIn.value) && !ok);
+    dateIn.value = ok ? `${m}-${String(d).padStart(2, '0')}` : '';
+    const sameGroup = !isNew && m === initialMonth && jSel.value === e.journal && e.mvt;
+    mvtIn.value = sameGroup ? e.mvt : 'auto';
+    refIn.placeholder = `${Number(m.slice(5))}-${sameGroup ? e.mvt : 'auto'}`;
+    // Référence par défaut (« mois-Mvt ») : elle suit le nouveau numéro si l'écriture change de groupe.
+    if (!isNew && e.mvt && refIn.value === `${Number(initialMonth.slice(5))}-${e.mvt}` && !sameGroup) refIn.value = '';
     let msg = '';
-    if (validated.has(dv) && !isNew && dv === initial) msg = `Écriture de la déclaration de ${declMonthName(dv)} (déjà validée : les montants déclarés ne changent plus).`;
-    else if (validated.has(dv)) msg = `⚠ La déclaration de ${declMonthName(dv)} est déjà validée : cette écriture n'y sera pas reprise.`;
-    else if (dv !== dm) msg = `${validated.has(dm) ? `${declMonthName(dm)} est déjà déclaré : ` : ''}cette écriture sera reprise dans la déclaration de <b>${declMonthName(dv)}</b>.`;
+    if (validated.has(m) && m === initialMonth) msg = `Écriture de ${declMonthName(m)} : la déclaration de ce mois est déjà validée (les montants déclarés ne changent plus).`;
+    else if (validated.has(m)) msg = `⚠ La déclaration de ${declMonthName(m)} est déjà validée : cette écriture n'y sera pas reprise. Une facture reçue en retard se saisit dans le mois en cours.`;
     hint.innerHTML = msg;
     hint.hidden = !msg;
-    hint.classList.toggle('warn', validated.has(dv) && (isNew || dv !== initial));
+    hint.classList.toggle('warn', validated.has(m) && m !== initialMonth);
   };
-  dateIn.addEventListener('change', () => refresh(true));
-  declIn.addEventListener('change', () => { touched = true; refresh(false); });
-  refresh(false);
-  validatedDeclMonths().then((v) => { validated = v; refresh(isNew); });
+  [jSel, mSel, dIn].forEach((el) => el.addEventListener('input', refresh));
+  mSel.addEventListener('change', refresh);
+  refresh();
+  validatedDeclMonths().then((v) => {
+    validated = v;
+    [...mSel.options].forEach((o) => { o.textContent = `${MOIS_FR[Number(o.value.slice(5)) - 1]}${v.has(o.value) ? ' · déclaré' : ''}`; });
+    refresh();
+  });
   return {
-    value: () => declIn.value || null,
-    confirmOk: () => !(declIn.value && validated.has(declIn.value) && declIn.value !== initial)
-      || confirm(`La déclaration de ${declMonthName(declIn.value)} est déjà validée : cette écriture n'y sera pas reprise. Enregistrer quand même ?`),
+    // Contrôle avant enregistrement : jour valide, confirmation pour un mois déjà déclaré.
+    check: () => {
+      if (!dateIn.value) {
+        toast(`Jour invalide : ${MOIS_FR[Number(mSel.value.slice(5)) - 1].toLowerCase()} compte ${daysIn(mSel.value)} jours.`, 'error');
+        dIn.focus();
+        return false;
+      }
+      if (validated.has(mSel.value) && mSel.value !== initialMonth
+        && !confirm(`La déclaration de ${declMonthName(mSel.value)} est déjà validée : cette écriture n'y sera pas reprise. Enregistrer quand même ?`)) return false;
+      if (jSel.value !== 'AN') {
+        lastSaisie.journal = jSel.value;
+        lastSaisie.month = mSel.value;
+      }
+      return true;
+    },
   };
 }
 
 function entryEditor(e) {
-  const journals = state.plan.journals;
   const lineRow = (l = {}) => `
     <tr>
       <td style="width:110px"><input class="mono" name="account" value="${esc(l.account)}" aria-label="Compte"></td>
@@ -2066,14 +2110,13 @@ function entryEditor(e) {
       <td style="width:36px"><button class="ghost small" data-remove title="Supprimer la ligne">✕</button></td>
     </tr>`;
   return `
-  <div class="entry-card ${isHumanValidated(e) ? 'human' : ''}" data-entry="${e.id}" data-date="${esc(e.entry_date)}" data-decl="${esc(e.decl_month || '')}">
+  <div class="entry-card ${isHumanValidated(e) ? 'human' : ''}" data-entry="${e.id}">
     <div class="head">
-      <select name="journal" style="width:auto">${Object.entries(journals).map(([k, l]) => `<option value="${k}" ${k === e.journal ? 'selected' : ''} title="${esc(l)}">${k}</option>`).join('')}</select>
-      <input type="date" name="entry_date" value="${esc(e.entry_date)}">
-      ${declMonthField(e)}
+      ${entryHeadFields(e, { journalLabels: false })}
       <input name="label" value="${esc(e.label)}" style="flex:1;min-width:160px" aria-label="Libellé de l'écriture">
       ${entryBadge(e)}
     </div>
+    ${e.agent_note ? `<div class="agent-note entry-note">🤖 ${esc(e.agent_note)}</div>` : ''}
     <div class="table-wrap"><table>
       <thead><tr><th>Compte</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th></th></tr></thead>
       <tbody>${e.lines.map(lineRow).join('')}</tbody>
@@ -2088,7 +2131,7 @@ function entryEditor(e) {
   </div>`;
 }
 
-function bindEntryEditor(card) {
+function bindEntryEditor(card, entry = {}) {
   const id = card.dataset.entry;
   const recompute = () => {
     let d = 0, c = 0;
@@ -2111,7 +2154,7 @@ function bindEntryEditor(card) {
     markAccLabel(tr);
   };
   card.querySelectorAll('tbody tr').forEach(bindRow);
-  const decl = bindDeclMonth(card, { entry_date: card.dataset.date, decl_month: card.dataset.decl || null });
+  const head = bindEntryHead(card, entry);
   // Un seul libellé : modifier celui de l'écriture le recopie sur toutes les lignes.
   card.querySelector('.head [name=label]').addEventListener('input', (ev) => {
     card.querySelectorAll('tbody [name=label]').forEach((i) => { i.value = ev.target.value; });
@@ -2135,7 +2178,7 @@ function bindEntryEditor(card) {
       debit: tr.querySelector('[name=debit]').value.replace(',', '.'),
       credit: tr.querySelector('[name=credit]').value.replace(',', '.'),
     }));
-    if (!decl.confirmOk()) return;
+    if (!head.check()) return;
     if (!confirmNewAccounts(lines)) return;
     try {
       const r = await api(`/entries/${id}`, {
@@ -2144,7 +2187,7 @@ function bindEntryEditor(card) {
           journal: card.querySelector('[name=journal]').value,
           entry_date: card.querySelector('[name=entry_date]').value,
           label: card.querySelector('.head [name=label]').value,
-          decl_month: decl.value(),
+          piece_ref: card.querySelector('.head [name=piece_ref]').value.trim(),
           lines,
           validate: true,
         },
@@ -2249,7 +2292,7 @@ async function viewJournal() {
       td += Number(l.debit); tc += Number(l.credit);
       return `<tr class="${isHumanValidated(e) ? 'human' : ''}"><td></td><td class="mono">${esc(l.account)}</td><td>${esc(l.label)}<div class="small muted">${esc(l.account_label)}${l.third_party ? ` · ${esc(l.third_party)}` : ''}</div></td><td class="num">${Number(l.debit) ? money(l.debit) : ''}</td><td class="num">${Number(l.credit) ? money(l.credit) : ''}</td></tr>`;
     }).join('');
-    return `<tr class="entry-head ${isHumanValidated(e) ? 'human' : ''}"><td>${fmtDate(e.entry_date)}</td><td>${e.journal}</td><td>${esc(e.label)}${e.piece_ref ? ` <span class="muted small">· ${esc(e.piece_ref)}</span>` : ''}${e.decl_month ? ` <span class="badge pending" title="Reprise dans la déclaration de ce mois">décl. ${e.decl_month.split('-').reverse().join('/')}</span>` : ''} ${e.document_id ? `<a href="#/documents/${e.document_id}" class="small">pièce</a>` : '<span class="small muted">· saisie manuelle</span>'}</td>
+    return `<tr class="entry-head ${isHumanValidated(e) ? 'human' : ''}"><td>${fmtDate(e.entry_date)}</td><td>${e.journal}${e.mvt ? `<div class="small muted">Mvt ${e.mvt}</div>` : ''}</td><td>${esc(e.label)}${e.piece_ref ? ` <span class="muted small">· Réf. ${esc(e.piece_ref)}</span>` : ''} ${e.document_id ? `<a href="#/documents/${e.document_id}" class="small">pièce</a>` : '<span class="small muted">· saisie manuelle</span>'}</td>
       <td colspan="2" style="text-align:right">${entryBadge(e)} <button class="ghost small" data-edit="${e.id}" title="Modifier">✎ Modifier</button></td></tr>${lines}`;
   }).join('');
   main().innerHTML = `
@@ -2285,7 +2328,6 @@ function openEntryModal(entry, onSaved, defaults = {}) {
     lines: [{ account: '', label: '', debit: '', credit: '' }, { account: '', label: '', debit: '', credit: '' }],
     ...defaults,
   };
-  const journals = state.plan.journals;
   const lineRow = (l = {}) => `
     <tr>
       <td style="width:120px"><input class="mono" name="account" value="${esc(l.account)}" placeholder="ex. 626" aria-label="Compte"></td>
@@ -2302,11 +2344,9 @@ function openEntryModal(entry, onSaved, defaults = {}) {
       <header><h2>${isNew ? 'Nouvelle écriture' : 'Modifier l\'écriture'}</h2><span class="spacer"></span><button class="ghost" data-close aria-label="Fermer">✕</button></header>
       <div class="entry-card">
         <div class="head">
-          <select name="journal" aria-label="Journal">${Object.entries(journals).map(([k, l]) => `<option value="${k}" ${k === e.journal ? 'selected' : ''}>${k} — ${esc(l)}</option>`).join('')}</select>
-          <input type="date" name="entry_date" value="${esc(e.entry_date)}" aria-label="Date">
-          ${declMonthField(e)}
-          <input name="piece_ref" value="${esc(e.piece_ref)}" placeholder="N° pièce" style="width:130px" aria-label="Numéro de pièce">
-          <input name="label" value="${esc(e.label)}" placeholder="Libellé de l'écriture" style="flex:1;min-width:180px" aria-label="Libellé de l'écriture">
+          ${entryHeadFields(e, { isNew, remember: isNew && !defaults.entry_date })}
+          <input name="label" value="${esc(e.label)}" placeholder="Libellé de l'écriture" style="flex:1;min-width:220px" aria-label="Libellé de l'écriture">
+          ${!isNew && e.created_at ? `<span class="small muted" title="Date à laquelle l'écriture a été saisie">Saisie le ${fmtDate(e.created_at)}</span>` : ''}
         </div>
         <div class="decl-month-hint small" hidden></div>
         <div class="table-wrap"><table>
@@ -2349,7 +2389,7 @@ function openEntryModal(entry, onSaved, defaults = {}) {
     markAccLabel(tr);
   };
   tbody.querySelectorAll('tr').forEach(bindRow);
-  const decl = bindDeclMonth(wrap, e, { isNew });
+  const headCtl = bindEntryHead(wrap, e, { isNew });
   // Libellé répété : celui de l'écriture (ou, à défaut, celui tapé sur une ligne) se recopie
   // sur toutes les lignes qui n'ont pas reçu de libellé propre. Une ligne modifiée à la main garde le sien.
   const head = wrap.querySelector('.head [name=label]');
@@ -2408,13 +2448,12 @@ function openEntryModal(entry, onSaved, defaults = {}) {
     const body = {
       journal: wrap.querySelector('[name=journal]').value,
       entry_date: wrap.querySelector('[name=entry_date]').value,
-      piece_ref: wrap.querySelector('.head [name=piece_ref]').value,
+      piece_ref: wrap.querySelector('.head [name=piece_ref]').value.trim(),
       label: wrap.querySelector('.head [name=label]').value,
-      decl_month: decl.value(),
       lines,
       validate: true,
     };
-    if (!decl.confirmOk()) return;
+    if (!headCtl.check()) return;
     if (!confirmNewAccounts(lines)) return;
     try {
       const r = isNew
@@ -2429,7 +2468,7 @@ function openEntryModal(entry, onSaved, defaults = {}) {
     }
   });
   recompute();
-  wrap.querySelector(isNew ? '.head [name=label]' : '[data-save]').focus();
+  wrap.querySelector(isNew ? (wrap.querySelector('[name=e_day]').value ? '.head [name=label]' : '[name=e_day]') : '[data-save]').focus();
 }
 
 // --- Balance & grand livre -----------------------------------------------------
@@ -2511,14 +2550,14 @@ async function viewLedger(account = '') {
       const rows = ls.map((l) => {
         const d = Number(l.debit), cr = Number(l.credit);
         solde += d - cr; gd += d; gc += cr;
-        return `<tr><td>${fmtDate(l.entry_date)}</td><td>${l.journal}</td><td class="small">${esc(l.piece_ref)}</td><td>${esc(l.label)}${l.third_party ? `<div class="small muted">${esc(l.third_party)}</div>` : ''}</td><td class="num">${d ? money(d) : ''}</td><td class="num">${cr ? money(cr) : ''}</td><td class="num">${money(solde)}</td><td>${l.document_id ? `<a href="#/documents/${l.document_id}" class="small">pièce</a>` : ''}</td></tr>`;
+        return `<tr><td>${fmtDate(l.entry_date)}</td><td>${l.journal}</td><td class="small mono">${l.mvt ?? ''}</td><td class="small">${esc(l.piece_ref)}</td><td>${esc(l.label)}${l.third_party ? `<div class="small muted">${esc(l.third_party)}</div>` : ''}</td><td class="num">${d ? money(d) : ''}</td><td class="num">${cr ? money(cr) : ''}</td><td class="num">${money(solde)}</td><td>${l.document_id ? `<a href="#/documents/${l.document_id}" class="small">pièce</a>` : ''}</td></tr>`;
       }).join('');
       td += gd; tc += gc;
-      return `<tr class="entry-head"><td colspan="8"><a href="#/ledger/${esc(acc)}" class="mono">${esc(acc)}</a> — ${esc(accountLabelOf(acc) || ls[0].account_label)}</td></tr>${rows}
-        <tr class="subtotal"><td colspan="4">Total ${esc(acc)}</td><td class="num">${money(gd)}</td><td class="num">${money(gc)}</td><td class="num">${money(gd - gc)}</td><td></td></tr>`;
+      return `<tr class="entry-head"><td colspan="9"><a href="#/ledger/${esc(acc)}" class="mono">${esc(acc)}</a> — ${esc(accountLabelOf(acc) || ls[0].account_label)}</td></tr>${rows}
+        <tr class="subtotal"><td colspan="5">Total ${esc(acc)}</td><td class="num">${money(gd)}</td><td class="num">${money(gc)}</td><td class="num">${money(gd - gc)}</td><td></td></tr>`;
     }).join('');
-    main().querySelector('#gl-body').innerHTML = html || '<tr><td colspan="8" class="muted">Aucun mouvement.</td></tr>';
-    main().querySelector('#gl-foot').innerHTML = `<tr><td colspan="4">Total général (${list.length} lignes)</td><td class="num">${money(td)}</td><td class="num">${money(tc)}</td><td class="num">${money(td - tc)}</td><td></td></tr>`;
+    main().querySelector('#gl-body').innerHTML = html || '<tr><td colspan="9" class="muted">Aucun mouvement.</td></tr>';
+    main().querySelector('#gl-foot').innerHTML = `<tr><td colspan="5">Total général (${list.length} lignes)</td><td class="num">${money(td)}</td><td class="num">${money(tc)}</td><td class="num">${money(td - tc)}</td><td></td></tr>`;
     main().querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('active', b.dataset.side === ledgerFilter.side));
     return list;
   };
@@ -2533,44 +2572,27 @@ async function viewLedger(account = '') {
       </div>
     </div>
     <div class="card"><div class="table-wrap"><table>
-      <thead><tr><th>Date</th><th>Jnl</th><th>Pièce</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th><th></th></tr></thead>
+      <thead><tr><th>Date</th><th>Jnl</th><th>Mvt</th><th>Pièce</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th><th></th></tr></thead>
       <tbody id="gl-body"></tbody><tfoot id="gl-foot"></tfoot>
     </table></div></div>`;
   bindPeriod(() => viewLedger(account));
-  let shown = render();
+  render();
   const acc = main().querySelector('#gl-acc');
   autocomplete(acc, { source: () => accountItems(false) });
   await loadTiers();
   autocomplete(main().querySelector('#gl-q'), { source: tiersItems });
   acc.addEventListener('change', () => { location.hash = acc.value.trim() ? `#/ledger/${encodeURIComponent(acc.value.trim())}` : '#/ledger'; });
-  main().querySelector('#gl-q').addEventListener('input', (ev) => { ledgerFilter.q = ev.target.value; shown = render(); });
-  main().querySelectorAll('[data-side]').forEach((b) => b.addEventListener('click', () => { ledgerFilter.side = b.dataset.side; shown = render(); }));
-  main().querySelector('#gl-export').addEventListener('click', (ev) => {
-    // Même présentation qu'à l'écran : un bloc par compte, solde progressif, sous-total.
-    const groups = new Map();
-    for (const l of shown) (groups.get(l.account) || groups.set(l.account, []).get(l.account)).push(l);
-    const r3 = (x) => Math.round(x * 1000) / 1000;
-    const rows = [];
-    let td = 0, tc = 0;
-    for (const [acc, ls] of groups) {
-      rows.push({ style: 'group', cells: [`${acc} — ${accountLabelOf(acc) || ls[0].account_label || ''}`] });
-      let solde = 0, gd = 0, gc = 0;
-      for (const l of ls) {
-        const d = Number(l.debit), cr = Number(l.credit);
-        solde += d - cr; gd += d; gc += cr;
-        rows.push([l.entry_date, l.journal, l.piece_ref, l.label, l.third_party, d || null, cr || null, r3(solde)]);
-      }
-      td += gd; tc += gc;
-      rows.push({ style: 'sub', cells: [`Total ${acc}`, null, null, null, null, r3(gd), r3(gc), r3(gd - gc)] });
-    }
-    rows.push({ style: 'grand', cells: [`Total général (${shown.length} lignes)`, null, null, null, null, r3(td), r3(tc), r3(td - tc)] });
-    downloadExcel(c.id, {
-      filename: `grand-livre-${c.name}-${account || 'tous'}-${periodSlug()}`,
-      title: `Grand livre — ${account ? `${account} ${accountLabelOf(account) || ''}`.trim() : 'tous les comptes'}`,
-      subtitle: `${periodText()} · montants en dinars`,
-      columns: [{ header: 'Date', type: 'date' }, 'Journal', 'Pièce', { header: 'Libellé', width: 40 }, { header: 'Tiers', width: 24 }, { header: 'Débit', type: 'money' }, { header: 'Crédit', type: 'money' }, { header: 'Solde', type: 'money' }],
-      rows, filter: false,
-    }, ev.currentTarget);
+  main().querySelector('#gl-q').addEventListener('input', (ev) => { ledgerFilter.q = ev.target.value; render(); });
+  main().querySelectorAll('[data-side]').forEach((b) => b.addEventListener('click', () => { ledgerFilter.side = b.dataset.side; render(); }));
+  // Export au format Axeane (feuille à plat), avec les filtres affichés.
+  main().querySelector('#gl-export').addEventListener('click', () => {
+    const qs = new URLSearchParams({ account, from: period.from, to: period.to, q: ledgerFilter.q, side: ledgerFilter.side });
+    const a = document.createElement('a');
+    a.href = `/api/companies/${c.id}/ledger.xlsx?${qs}`;
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   });
 }
 

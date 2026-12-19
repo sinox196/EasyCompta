@@ -359,8 +359,13 @@ MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS password_resets_user_idx ON password
 // par écriture ; niveau d'autonomie choisi par le cabinet.
 MIGRATIONS.push(`ALTER TABLE entries ADD COLUMN IF NOT EXISTS agent_note TEXT`);
 MIGRATIONS.push(`ALTER TABLE entries ADD COLUMN IF NOT EXISTS agent_suggestions JSONB`);
-// Mois de déclaration (AAAA-MM) quand il diffère du mois de la date (facture reçue en retard). NULL = mois de la date.
+// Ancien « mois de déclaration » (1.0.9-1.0.10) : remplacé par le mois de saisie (la date comptable,
+// comme Axeane). Une écriture qui en avait un passe au 1er de ce mois.
 MIGRATIONS.push(`ALTER TABLE entries ADD COLUMN IF NOT EXISTS decl_month TEXT`);
+MIGRATIONS.push(`UPDATE entries SET entry_date = to_date(decl_month || '-01', 'YYYY-MM-DD'), decl_month = NULL WHERE decl_month IS NOT NULL`);
+// Mvt : numéro de mouvement par société, journal et mois (comme Axeane), attribué automatiquement.
+MIGRATIONS.push(`ALTER TABLE entries ADD COLUMN IF NOT EXISTS mvt INTEGER`);
+MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS entries_mvt_idx ON entries(company_id, journal, entry_date)`);
 MIGRATIONS.push(`ALTER TABLE cabinets ADD COLUMN IF NOT EXISTS agent_level TEXT NOT NULL DEFAULT 'auto'`);
 MIGRATIONS.push(`ALTER TABLE cabinets ADD COLUMN IF NOT EXISTS agent_ai BOOLEAN NOT NULL DEFAULT true`);
 MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS entries_draft_idx ON entries(company_id) WHERE status = 'draft'`);
@@ -472,12 +477,32 @@ MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS declarations (
    PRIMARY KEY (company_id, month)
  )`);
 
+// Numérote (Mvt) les écritures qui n'ont pas encore de numéro : à la suite du plus grand numéro
+// du même journal et du même mois, dans l'ordre des dates. Référence vide → « mois-Mvt » (ex. 1-12),
+// comme Axeane. Appelé après chaque modification des écritures (et au démarrage pour l'existant).
+export async function numberEntries(companyId = null) {
+  const only = companyId ? 'AND company_id = $1' : '';
+  await query(
+    `WITH g AS (SELECT company_id, journal, to_char(entry_date, 'YYYY-MM') AS m, max(mvt) AS mx
+                  FROM entries WHERE true ${only} GROUP BY 1, 2, 3),
+          n AS (SELECT id, company_id, journal, to_char(entry_date, 'YYYY-MM') AS m,
+                       row_number() OVER (PARTITION BY company_id, journal, to_char(entry_date, 'YYYY-MM') ORDER BY entry_date, id) AS k
+                  FROM entries WHERE mvt IS NULL ${only})
+     UPDATE entries e SET mvt = COALESCE(g.mx, 0) + n.k,
+            piece_ref = CASE WHEN e.piece_ref = '' THEN date_part('month', e.entry_date)::int || '-' || (COALESCE(g.mx, 0) + n.k) ELSE e.piece_ref END
+       FROM n JOIN g ON g.company_id = n.company_id AND g.journal = n.journal AND g.m = n.m
+      WHERE e.id = n.id`,
+    companyId ? [companyId] : []
+  );
+}
+
 export async function migrate() {
   for (const sql of MIGRATIONS) {
     // Base intégrée : une migration peut contenir plusieurs instructions.
     if (DATA_DIR) await (await getLite()).exec(sql);
     else await query(sql);
   }
+  await numberEntries();
   // Documents restés "processing" après un redémarrage : on les remet en file.
   await query(
     `UPDATE documents SET status = 'pending'

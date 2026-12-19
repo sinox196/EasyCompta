@@ -1,4 +1,4 @@
-import { query, withTransaction } from './db.js';
+import { query, withTransaction, numberEntries } from './db.js';
 import { extractDocument, isRetryable, aiConfigured } from './ai/extract.js';
 import { buildEntries, isForeignCurrency, localCurrencySql } from './accounting/entries.js';
 import { attachFx } from './accounting/fx.js';
@@ -8,7 +8,7 @@ import { ensurePlan, mapEntriesToPlan, loadPlan } from './accounting/plan.js';
 import { guessBankAccount } from './accounting/plan-resolve.js';
 import { syncOpenings } from './accounting/opening.js';
 import { runAgent } from './agent.js';
-import { declMonthFor } from './accounting/declaration.js';
+import { nextOpenMonth } from './accounting/declaration.js';
 
 // File de traitement en arrière-plan, stockée dans PostgreSQL : chaque document
 // envoyé (web ou téléphone) est pris par le worker, lu par l'IA, puis transformé
@@ -40,6 +40,9 @@ async function loadRules(companyId) {
 }
 
 // Statut de chaque écriture décidé par l'agent (e.status), sinon `status`.
+const MONTHS_FR = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+const monthLabel = (m) => `${MONTHS_FR[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+
 export async function saveEntries(client, doc, entries, status) {
   await client.query('DELETE FROM entries WHERE document_id = $1', [doc.id]);
   const { rows: decl } = await client.query(
@@ -48,11 +51,20 @@ export async function saveEntries(client, doc, entries, status) {
   );
   const validated = new Set(decl.map((r) => r.month));
   for (const e of entries) {
+    // Facture d'un mois déjà déclaré (reçue en retard) : saisie au 1er du premier mois suivant non
+    // déclaré, comme le ferait le comptable dans Axeane. Pas pour la banque (rapprochement par date).
+    let date = e.date;
+    let note = e.agent_note || null;
+    const open = e.journal !== 'BQ' ? nextOpenMonth(e.date, validated) : null;
+    if (open) {
+      date = `${open}-01`;
+      note = [`Pièce du ${String(e.date).split('-').reverse().join('/')} : ${monthLabel(String(e.date).slice(0, 7))} déjà déclaré, saisie en ${monthLabel(open)}.`, note].filter(Boolean).join(' ');
+    }
     const { rows } = await client.query(
-      `INSERT INTO entries (company_id, document_id, journal, entry_date, piece_ref, label, partner, partner_scope, status, agent_note, agent_suggestions, decl_month)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
-      [doc.company_id, doc.id, e.journal, e.date, e.piece_ref, e.label, e.partner || '', e.partner_scope || '', e.status || status,
-        e.agent_note || null, e.suggestions?.length ? JSON.stringify(e.suggestions) : null, declMonthFor(e.date, validated)]
+      `INSERT INTO entries (company_id, document_id, journal, entry_date, piece_ref, label, partner, partner_scope, status, agent_note, agent_suggestions)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+      [doc.company_id, doc.id, e.journal, date, e.piece_ref, e.label, e.partner || '', e.partner_scope || '', e.status || status,
+        note, e.suggestions?.length ? JSON.stringify(e.suggestions) : null]
     );
     let n = 0;
     for (const l of e.lines) {
@@ -223,6 +235,7 @@ export async function rebuildCompanyDocuments(companyId) {
 // Après chaque changement d'écritures : lettrage et immobilisations automatiques.
 export async function afterChange(companyId) {
   try {
+    await numberEntries(companyId);
     await syncImmobilisations(companyId);
     await runLettrage(companyId);
     await syncOpenings(companyId);

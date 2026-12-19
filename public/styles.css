@@ -317,8 +317,9 @@ tr.entry-head td { background: var(--surface-2); font-weight: 700; }
 .page-enter .entry-card { animation: fadeUp 0.5s var(--ease) both; }
 .entry-card .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 14px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
 .entry-card .head input, .entry-card .head select { width: auto; min-height: 34px; padding: 4px 10px; }
-.entry-card .head .decl-month { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--muted); white-space: nowrap; }
-.entry-card .head .decl-month input { width: 150px; }
+.entry-card .head .hf { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.entry-card .head [name=mvt] { background: var(--surface-2); color: var(--muted); text-align: center; }
+.entry-card .head input.invalid { border-color: var(--danger); box-shadow: 0 0 0 2px var(--danger-soft); }
 .decl-month-hint { padding: 6px 14px; background: var(--info-soft); border-bottom: 1px solid var(--border); }
 .decl-month-hint.warn { background: var(--warn-soft); color: var(--warn); }
 .entry-card table input { min-height: 34px; padding: 4px 8px; }
@@ -727,6 +728,7 @@ body.embed .page-head.sticky-head { top: 0; margin: -16px -18px 16px; padding: 1
 .agent-table .aq-acc { font-variant-numeric: tabular-nums; margin-bottom: 4px; }
 .agent-table .aq-lab { font-size: 0.8rem; }
 .agent-note { margin: 6px 0; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--warn-soft); color: var(--warn); font-size: 0.82rem; line-height: 1.35; }
+.entry-card .entry-note { margin: 0; border-radius: 0; padding: 6px 14px; background: var(--info-soft); color: var(--info); border-bottom: 1px solid var(--border); }
 .agent-sugs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
 .agent-sugs .sug { text-align: left; white-space: normal; max-width: 100%; }
 .agent-level { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; cursor: pointer; }
