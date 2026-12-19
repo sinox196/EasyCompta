@@ -37,3 +37,21 @@ test('export Excel : colonnes séparées, montants en nombres, dates en dates, t
 test('nom de fichier Excel sans accents ni caractères spéciaux', () => {
   assert.equal(safeFilename('Balance Société / 2026'), 'Balance-Societe-2026.xlsx');
 });
+
+test('grand livre au format Axeane : à plat, trié par date / compte / Mvt, solde de la ligne', async () => {
+  const { axeaneLedgerRows, axeaneLedgerWorkbook, AXEANE_LEDGER_COLUMNS } = await import('../src/xlsx-export.js');
+  const lines = [
+    { entry_id: 2, entry_date: '2026-01-31', mvt: 17, account: '60100000', label: 'FACT FOURNISSEUR B', journal: 'AC', piece_ref: '1-17', debit: '150.5', credit: '0', lettrage: null },
+    { entry_id: 1, entry_date: '2026-01-01', mvt: 2, account: '40110001', label: 'RAN', journal: 'AN', piece_ref: '2', debit: '0', credit: '1000.125', lettrage: 'A' },
+    { entry_id: 3, entry_date: '2026-01-01', mvt: 1, account: '40110001', label: 'FACT N°12', journal: 'AC', piece_ref: '12', debit: '0', credit: '250.75', lettrage: null },
+  ];
+  const rows = axeaneLedgerRows(lines);
+  assert.deepEqual(rows.map((r) => [r[0], r[1], r[2]]), [['01/01/2026', '1', 40110001], ['01/01/2026', '2', 40110001], ['31/01/2026', '17', 60100000]]);
+  assert.deepEqual(rows[1].slice(3), ['RAN', 'AN', '2', 0, 1000.125, -1000.125, 'A']);
+  const ExcelJS = (await import('exceljs')).default;
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(await axeaneLedgerWorkbook(lines, 'Grand_Livre_2026'));
+  const ws = wb.getWorksheet('Grand_Livre_2026');
+  assert.deepEqual(ws.getRow(1).values.slice(1), AXEANE_LEDGER_COLUMNS);
+  assert.equal(ws.rowCount, 4);
+});

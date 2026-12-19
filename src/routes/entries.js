@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { query, withTransaction } from '../db.js';
 import { requireAuth, loadCompany, accessSql } from '../auth.js';
-import { sendWorkbook } from '../xlsx-export.js';
+import { sendWorkbook, axeaneLedgerWorkbook, safeFilename } from '../xlsx-export.js';
 import { entriesWithLines } from './documents.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { partnerKey } from '../accounting/entries.js';
@@ -147,30 +147,35 @@ async function loadEntry(req, res, next) {
   next();
 }
 
-// Mois de déclaration demandé (AAAA-MM) ; undefined = non fourni. La base ne le garde que s'il
-// suit le mois de la date (sinon NULL : l'écriture est déclarée au mois de sa date).
-const DECL_MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
-const declMonthOf = (body) => (body && 'decl_month' in body ? (DECL_MONTH.test(body.decl_month || '') ? body.decl_month : null) : undefined);
-const DECL_MONTH_SQL = (param, dateSql) => `CASE WHEN ${param}::text IS NULL OR ${param}::text <= to_char(${dateSql}, 'YYYY-MM') THEN NULL ELSE ${param}::text END`;
+// Date réelle (refuse le 31/02, etc.).
+const isDate = (v) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v || '')) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+};
+const SAME_GROUP = `(journal = $2 AND to_char(entry_date, 'YYYY-MM') = to_char(COALESCE($3::date, entry_date), 'YYYY-MM'))`;
 
 entriesRouter.put('/entries/:id', loadEntry, async (req, res) => {
   const plan = await loadPlan(req.entry.company_id);
   const accounts = await syncAccounts(req.entry.company_id, req.body?.lines, plan);
   const { lines, error } = validateLines(req.body?.lines, plan);
   if (error) return res.status(400).json({ error, accounts });
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.entry_date || '') ? req.body.entry_date : null;
+  if (req.body?.entry_date && !isDate(req.body.entry_date)) return res.status(400).json({ error: 'Date invalide : vérifiez le jour et le mois.' });
+  const date = isDate(req.body?.entry_date) ? req.body.entry_date : null;
   const journal = JOURNALS[req.body?.journal] ? req.body.journal : req.entry.journal;
   const status = req.body?.validate ? 'validated' : req.entry.status;
   const human = Boolean(req.body?.validate);
 
   await withTransaction(async (client) => {
     await client.query(
-      `UPDATE entries SET journal = $2, entry_date = COALESCE($3::date, entry_date), label = $4, piece_ref = $5, status = $6,
+      `UPDATE entries SET journal = $2, entry_date = COALESCE($3::date, entry_date), label = $4, status = $6,
               validated_by = CASE WHEN $7 THEN $8::int ELSE validated_by END, validated_at = CASE WHEN $7 THEN now() ELSE validated_at END,
-              decl_month = ${DECL_MONTH_SQL('$9', 'COALESCE($3::date, entry_date)')}
+              -- Autre journal ou autre mois : nouveau Mvt (et nouvelle référence si c'était celle par défaut).
+              mvt = CASE WHEN ${SAME_GROUP} THEN mvt END,
+              piece_ref = CASE WHEN ${SAME_GROUP} THEN (CASE WHEN $5 = '' AND mvt IS NOT NULL THEN date_part('month', entry_date)::int || '-' || mvt ELSE $5 END)
+                               WHEN $5 = date_part('month', entry_date)::int || '-' || mvt THEN '' ELSE $5 END
         WHERE id = $1`,
-      [req.entry.id, journal, date, String(req.body?.label ?? req.entry.label).slice(0, 250), String(req.body?.piece_ref ?? req.entry.piece_ref).slice(0, 100), status, human, req.user.id,
-        declMonthOf(req.body) === undefined ? req.entry.decl_month : declMonthOf(req.body)]
+      [req.entry.id, journal, date, String(req.body?.label ?? req.entry.label).slice(0, 250), String(req.body?.piece_ref ?? req.entry.piece_ref).trim().slice(0, 100), status, human, req.user.id]
     );
     // Une écriture modifiée doit être re-lettrée : on libère ses codes et ceux de ses partenaires.
     await client.query(
@@ -212,14 +217,14 @@ entriesRouter.post('/companies/:companyId/entries', loadCompany, async (req, res
   const accounts = await syncAccounts(req.company.id, req.body?.lines, plan);
   const { lines, error } = validateLines(req.body?.lines, plan);
   if (error) return res.status(400).json({ error, accounts });
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.entry_date || '') ? req.body.entry_date : new Date().toISOString().slice(0, 10);
+  if (req.body?.entry_date && !isDate(req.body.entry_date)) return res.status(400).json({ error: 'Date invalide : vérifiez le jour et le mois.' });
+  const date = isDate(req.body?.entry_date) ? req.body.entry_date : new Date().toISOString().slice(0, 10);
   const journal = JOURNALS[req.body?.journal] ? req.body.journal : 'OD';
   const id = await withTransaction(async (client) => {
     const { rows } = await client.query(
-      `INSERT INTO entries (company_id, journal, entry_date, piece_ref, label, status, opening, validated_by, validated_at, decl_month)
-       VALUES ($1, $2, $3, $4, $5, 'validated', $6, $7, now(), ${DECL_MONTH_SQL('$8', '$3::date')}) RETURNING id`,
-      [req.company.id, journal, date, String(req.body?.piece_ref || '').slice(0, 100), String(req.body?.label || '').slice(0, 250), journal === 'AN' ? 'manual' : null, req.user.id,
-        journal === 'AN' ? null : declMonthOf(req.body) ?? null]
+      `INSERT INTO entries (company_id, journal, entry_date, piece_ref, label, status, opening, validated_by, validated_at)
+       VALUES ($1, $2, $3, $4, $5, 'validated', $6, $7, now()) RETURNING id`,
+      [req.company.id, journal, date, String(req.body?.piece_ref || '').trim().slice(0, 100), String(req.body?.label || '').slice(0, 250), journal === 'AN' ? 'manual' : null, req.user.id]
     );
     await writeLines(client, rows[0].id, lines);
     return rows[0].id;
@@ -268,21 +273,54 @@ entriesRouter.get('/companies/:companyId/balance', loadCompany, async (req, res)
   res.json({ accounts: rows });
 });
 
-entriesRouter.get('/companies/:companyId/ledger', loadCompany, async (req, res) => {
-  // Sans compte : grand livre de tous les comptes.
+async function ledgerLines(req) {
   const account = String(req.query.account || '');
-  if (account && !/^\d{1,10}$/.test(account)) return res.status(400).json({ error: 'Compte invalide' });
   const params = [req.company.id, `${account}%`];
   const where = periodFilter(req, params, 'e', { opening: true });
   const { rows } = await query(
-    `SELECT e.id AS entry_id, to_char(e.entry_date, 'YYYY-MM-DD') AS entry_date, e.journal, e.piece_ref, e.document_id,
-            l.account, l.account_label, l.label, l.third_party, l.debit, l.credit
+    `SELECT e.id AS entry_id, to_char(e.entry_date, 'YYYY-MM-DD') AS entry_date, e.journal, e.mvt, e.piece_ref, e.document_id,
+            l.line_no, l.account, l.account_label, COALESCE(NULLIF(l.label, ''), e.label) AS label, l.third_party, l.debit, l.credit, l.lettrage
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
       WHERE e.company_id = $1 AND l.account LIKE $2 ${where}
-      ORDER BY l.account, e.entry_date, e.id, l.line_no`,
+      ORDER BY l.account, e.entry_date, e.mvt NULLS LAST, e.id, l.line_no`,
     params
   );
-  res.json({ lines: rows });
+  return rows;
+}
+
+entriesRouter.get('/companies/:companyId/ledger', loadCompany, async (req, res) => {
+  // Sans compte : grand livre de tous les comptes.
+  if (req.query.account && !/^\d{1,10}$/.test(req.query.account)) return res.status(400).json({ error: 'Compte invalide' });
+  res.json({ lines: await ledgerLines(req) });
+});
+
+const MOIS = ['Janvier', 'Fevrier', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Aout', 'Septembre', 'Octobre', 'Novembre', 'Decembre'];
+// Nom de la période comme Axeane : « Janvier_2026 » pour un mois entier, « 2026 » pour une année.
+function periodName(q) {
+  const from = isDate(q.from) ? q.from : '';
+  const to = isDate(q.to) ? q.to : '';
+  if (from && to) {
+    const last = new Date(Date.UTC(Number(to.slice(0, 4)), Number(to.slice(5, 7)), 0)).getUTCDate();
+    if (from.slice(0, 7) === to.slice(0, 7) && from.endsWith('-01') && Number(to.slice(8)) === last) return `${MOIS[Number(from.slice(5, 7)) - 1]}_${from.slice(0, 4)}`;
+    if (from.slice(5) === '01-01' && to.slice(5) === '12-31' && from.slice(0, 4) === to.slice(0, 4)) return from.slice(0, 4);
+    return `${from}_${to}`;
+  }
+  return from ? `depuis_${from}` : to ? `jusqu_${to}` : 'toutes_dates';
+}
+
+// Grand livre en Excel, au format d'export d'Axeane (feuille à plat).
+entriesRouter.get('/companies/:companyId/ledger.xlsx', loadCompany, async (req, res) => {
+  if (req.query.account && !/^\d{1,10}$/.test(req.query.account)) return res.status(400).json({ error: 'Compte invalide' });
+  const q = String(req.query.q || '').toLowerCase();
+  const side = req.query.side;
+  const lines = (await ledgerLines(req)).filter((l) => (!q || [l.label, l.third_party, l.piece_ref, l.account].join(' ').toLowerCase().includes(q))
+    && (!side || (side === 'd' ? Number(l.debit) > 0 : Number(l.credit) > 0)));
+  const year = (isDate(req.query.from) ? req.query.from : isDate(req.query.to) ? req.query.to : new Date().toISOString()).slice(0, 4);
+  const buffer = await axeaneLedgerWorkbook(lines, `Grand_Livre_${year}`);
+  const company = String(req.company.name || '').trim().replace(/\s+/g, '_');
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${safeFilename(`Grand_livre_${company}${req.query.account ? `_${req.query.account}` : ''}_${periodName(req.query)}`)}"`);
+  res.send(Buffer.from(buffer));
 });
 
 // Synthèse TVA mensuelle (aide à la déclaration mensuelle des impôts).

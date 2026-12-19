@@ -229,3 +229,44 @@ export async function sendWorkbook(res, filename, spec) {
   res.setHeader('Content-Disposition', `attachment; filename="${safeFilename(filename)}"`);
   res.send(Buffer.from(buffer));
 }
+
+// Grand livre au format d'export d'Axeane Kompta : une seule feuille à plat, une ligne par
+// mouvement, triée par date puis compte puis Mvt. Colonnes et largeurs identiques à Axeane
+// (y compris l'en-tête « Lettage »), solde de la ligne = débit − crédit.
+export const AXEANE_LEDGER_COLUMNS = ['Date', 'Mvt', 'Compte', 'Libellé', 'Journal', 'Pièce', 'Débit', 'Crédit', 'Solde', 'Lettage'];
+
+export function axeaneLedgerRows(lines) {
+  const r3 = (x) => Math.round(x * 1000) / 1000;
+  return [...lines]
+    .sort((a, b) => a.entry_date.localeCompare(b.entry_date) || a.account.localeCompare(b.account, undefined, { numeric: true })
+      || (Number(a.mvt) || 0) - (Number(b.mvt) || 0) || (a.entry_id - b.entry_id) || ((a.line_no || 0) - (b.line_no || 0)))
+    .map((l) => {
+      const d = r3(Number(l.debit) || 0);
+      const c = r3(Number(l.credit) || 0);
+      return [
+        l.entry_date.split('-').reverse().join('/'),
+        l.mvt === null || l.mvt === undefined ? '' : String(l.mvt),
+        /^\d{1,15}$/.test(l.account) ? Number(l.account) : l.account,
+        l.label || '',
+        l.journal,
+        l.piece_ref || '',
+        d,
+        c,
+        r3(d - c),
+        l.lettrage || null,
+      ];
+    });
+}
+
+export async function axeaneLedgerWorkbook(lines, sheetName) {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet(String(sheetName).slice(0, 31));
+  const widths = [10.6, 8, 9, 44.6, 7.1, 19.8, 10.9, 10.9, 11.6, 7.2];
+  ws.columns = AXEANE_LEDGER_COLUMNS.map((header, i) => ({ header, width: widths[i] }));
+  ws.getRow(1).font = { bold: true };
+  for (const row of axeaneLedgerRows(lines)) ws.addRow(row);
+  ws.getColumn(3).numFmt = '0';
+  for (const c of [7, 8, 9]) ws.getColumn(c).numFmt = '#,##0.000';
+  ws.getRow(1).eachCell((cell) => { cell.numFmt = 'General'; });
+  return wb.xlsx.writeBuffer();
+}

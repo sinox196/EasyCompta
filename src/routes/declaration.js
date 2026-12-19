@@ -32,9 +32,9 @@ const SETTLEMENT = `(EXISTS (SELECT 1 FROM entry_lines y WHERE y.entry_id = e.id
                     OR NOT EXISTS (SELECT 1 FROM entry_lines x WHERE x.entry_id = e.id
                      AND NOT (x.account LIKE '43%' OR x.account LIKE '4468%' OR x.account LIKE '5%')))`;
 const TAX_LINE = `(l.account LIKE '43%' OR l.account LIKE '4468%' OR l.account LIKE '5%')`;
-// Mois de déclaration d'une écriture : celui choisi à la saisie, sinon le mois de sa date.
-export const declMonthSql = (alias = 'e') => `COALESCE(${alias}.decl_month, to_char(${alias}.entry_date, 'YYYY-MM'))`;
-const DM = declMonthSql('e');
+// Mois d'une écriture : celui de sa date comptable (mois de saisie).
+const monthSql = (alias = 'e') => `to_char(${alias}.entry_date, 'YYYY-MM')`;
+const DM = monthSql('e');
 
 async function monthBalances(companyId, month) {
   const start = month;
@@ -57,7 +57,7 @@ async function monthBalances(companyId, month) {
     ),
     query(
       `SELECT count(*)::int AS n FROM entries
-        WHERE company_id = $1 AND status = 'draft' AND ${declMonthSql('entries')} = $2`,
+        WHERE company_id = $1 AND status = 'draft' AND ${monthSql('entries')} = $2`,
       [companyId, start]
     ),
   ]);
