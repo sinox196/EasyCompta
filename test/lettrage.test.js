@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { matchLines } from '../src/accounting/lettrage.js';
+const sum = ({ total, paid, remaining }) => ({ total, paid, remaining });
 
 const L = (id, account, third_party, debit, credit, date, withholding = 0) => ({ id, account, third_party, debit, credit, date, withholding });
 
@@ -45,10 +46,10 @@ test('échéancier : un règlement partiel diminue le reste, les plus anciennes 
     l(5, '41110001', '41110001', 500000, 0, '2026-11-04'), // client
     l(6, '41110001', '41110001', 0, 200000, '2026-11-10'), // encaissement caisse
   ]);
-  assert.deepEqual(open.get(1), { total: 1190000, paid: 1190000, remaining: 0 });
-  assert.deepEqual(open.get(2), { total: 300000, paid: 110000, remaining: 190000 });
-  assert.deepEqual(open.get(4), { total: 100000, paid: 0, remaining: 100000 });
-  assert.deepEqual(open.get(5), { total: 500000, paid: 200000, remaining: 300000 });
+  assert.deepEqual(sum(open.get(1)), { total: 1190000, paid: 1190000, remaining: 0 });
+  assert.deepEqual(sum(open.get(2)), { total: 300000, paid: 110000, remaining: 190000 });
+  assert.deepEqual(sum(open.get(4)), { total: 100000, paid: 0, remaining: 100000 });
+  assert.deepEqual(sum(open.get(5)), { total: 500000, paid: 200000, remaining: 300000 });
   assert.equal(open.has(3), false);
 });
 
@@ -58,7 +59,7 @@ test('échéancier : lettrage partiel (retenue à la source) — reste la diffé
     { id: 1, account: '40110001', tiers: '40110001', debit: 0, credit: 1190000, date: '2026-11-02', lettrage: 'L2P' },
     { id: 2, account: '40110001', tiers: '40110001', debit: 1178100, credit: 0, date: '2026-11-20', lettrage: 'L2P' },
   ]);
-  assert.deepEqual(open.get(1), { total: 1190000, paid: 1178100, remaining: 11900 });
+  assert.deepEqual(sum(open.get(1)), { total: 1190000, paid: 1178100, remaining: 11900 });
 });
 
 test('comptes auxiliaires sans nom de tiers : lettrage par compte', () => {
@@ -71,4 +72,15 @@ test('comptes auxiliaires sans nom de tiers : lettrage par compte', () => {
     l(5, '40110001', 800000, 0, '2026-01-25'),
   ]);
   assert.deepEqual(m.map((x) => x.lineIds.sort()), [[2, 3], [1, 4, 5]]);
+});
+
+test('lettrage partiel : facture 930, règlement 500 → même groupe', async () => {
+  const { partialGroups } = await import('../src/accounting/lettrage.js');
+  const l = (id, account, debit, credit, date) => ({ id, account, tiers: account, debit, credit, date });
+  const g = partialGroups([
+    l(1, '40110001', 0, 930000, '2026-03-02'),
+    l(2, '40110001', 500000, 0, '2026-04-10'),
+    l(3, '40110002', 0, 200000, '2026-03-05'),
+  ]);
+  assert.deepEqual(g, [[1, 2]]);
 });

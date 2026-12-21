@@ -99,7 +99,7 @@ export function openItems(lines) {
   const sorted = [...lines].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   const invoices = sorted.filter((l) => invoiceAmount(l) > 0);
   const payments = sorted.filter((l) => invoiceAmount(l) < 0);
-  const out = new Map(invoices.map((l) => [l.id, { total: invoiceAmount(l), paid: 0, remaining: invoiceAmount(l) }]));
+  const out = new Map(invoices.map((l) => [l.id, { total: invoiceAmount(l), paid: 0, remaining: invoiceAmount(l), payments: [] }]));
 
   // Lettrages partiels : la facture est diminuée des règlements de son groupe.
   const free = [];
@@ -123,6 +123,7 @@ export function openItems(lines) {
       if (o.remaining <= 0) continue;
       const take = Math.min(o.remaining, left);
       o.paid += take; o.remaining -= take; left -= take;
+      o.payments.push(pay.id);
     }
   }
   return out;
@@ -134,4 +135,27 @@ export function letterOf(n) {
   let s = '';
   for (let k = n; k > 0; k = Math.floor((k - 1) / 26)) s = String.fromCharCode(65 + ((k - 1) % 26)) + s;
   return s;
+}
+
+/**
+ * Lettrage partiel : chaque règlement non lettré est imputé sur les factures les plus
+ * anciennes de son tiers (comme dans l'échéancier) ; une facture et les règlements imputés
+ * dessus forment un groupe (relié aux autres factures que ces règlements touchent aussi).
+ * @returns {number[][]} groupes d'ids de lignes (au moins une facture et un règlement)
+ */
+export function partialGroups(lines) {
+  const open = openItems(lines.map((l) => ({ ...l, lettrage: null })));
+  const parent = new Map();
+  const find = (x) => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; };
+  const join = (a, b) => {
+    for (const x of [a, b]) if (!parent.has(x)) parent.set(x, x);
+    parent.set(find(a), find(b));
+  };
+  for (const [inv, o] of open) for (const pay of o.payments) join(inv, pay);
+  const groups = new Map();
+  for (const x of parent.keys()) {
+    const r = find(x);
+    (groups.get(r) || groups.set(r, []).get(r)).push(x);
+  }
+  return [...groups.values()].filter((g) => g.length > 1).map((g) => g.sort((a, b) => a - b));
 }
