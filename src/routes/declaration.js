@@ -9,7 +9,7 @@ import { localCurrencySql } from '../accounting/entries.js';
 import { loadPlan } from '../accounting/plan.js';
 import { accountLabel } from '../accounting/plan-comptable.js';
 import { deadline } from '../accounting/declaration.js';
-import { computeForm, needsCheck, SECTIONS, RUBRIQUES, RUBRIQUE_IDS, cleanSpec } from '../accounting/declaration-form.js';
+import { computeForm, needsCheck, SECTIONS, RUBRIQUES, RUBRIQUE_IDS, cleanSpec, cleanWeights, CALCS } from '../accounting/declaration-form.js';
 import { declarationPdf } from '../accounting/declaration-pdf.js';
 
 export const declarationRouter = Router();
@@ -281,7 +281,10 @@ declarationRouter.get('/companies/:companyId/declaration/:month/pdf', loadCompan
 // Paramétrage : comptes repris par une rubrique (pour cette société, tous les mois).
 function mappingConfig(body) {
   const config = { amount: cleanSpec(body?.amount), base: cleanSpec(body?.base) };
-  if (body?.calc === 'taux' || body?.calc === 'comptes') config.calc = body.calc;
+  if (CALCS.has(body?.calc)) config.calc = body.calc;
+  if (config.calc === 'perso') {
+    config.weights = { amount: cleanWeights(body?.weights?.amount, config.amount), base: cleanWeights(body?.weights?.base, config.base) };
+  }
   const rate = Number(body?.rate);
   if (body?.rate !== undefined && body?.rate !== null && body?.rate !== '' && Number.isFinite(rate) && rate >= 0 && rate <= 100) config.rate = rate;
   return config;
@@ -324,6 +327,7 @@ declarationRouter.get('/companies/:companyId/declaration-config', loadCompany, r
       return {
         id: d.id, section: d.section, n: d.n, fr: d.fr, ar: d.ar,
         amount: c?.amount ?? d.amount, base: c?.base ?? d.base, calc: c?.calc ?? d.calc, rate: c?.rate ?? d.rate,
+        weights: c?.calc === 'perso' ? { amount: c.weights?.amount || {}, base: c.weights?.base || {} } : null,
         custom: Boolean(c), default: { amount: d.amount, base: d.base, calc: d.calc, rate: d.rate },
       };
     }),
