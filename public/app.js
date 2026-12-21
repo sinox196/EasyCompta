@@ -3440,17 +3440,32 @@ async function viewControles() {
 // --- Échéancier & lettrage ---------------------------------------------------------
 
 // --- Configuration DM : comptes repris par chaque rubrique, pour ce client (tous les mois) ---
+// Intitulés des comptes saisis dans la configuration DM (préfixes, « -compte » = exclu).
+function cfgAccountNames(value) {
+  const all = state.accountList || [];
+  return value.split(/[\s,;]+/).filter(Boolean).map((tok) => {
+    const ex = tok.startsWith('-');
+    const code = tok.replace(/^-/, '');
+    const under = all.filter((a) => a.code.startsWith(code));
+    const exact = all.find((a) => a.code === code);
+    const name = exact ? exact.label : accountLabelOf(code);
+    const more = !exact && under.length ? ` (${under.length} compte${under.length > 1 ? 's' : ''})` : '';
+    const missing = !/^\d+$/.test(code) || (!exact && !under.length);
+    return `<span class="cfg-acc${ex ? ' ex' : ''}${missing ? ' missing' : ''}" title="${esc(under.slice(0, 15).map((a) => `${a.code} ${a.label}`).join('\n'))}"><b class="mono">${ex ? '−' : ''}${esc(code)}</b> ${missing ? '⚠ absent du plan comptable' : esc(name) + more}${ex ? ' <i>exclu</i>' : ''}</span>`;
+  }).join('');
+}
+
 async function viewDeclarationConfig() {
   const c = company();
-  const cfg = await api(`/companies/${c.id}/declaration-config`);
+  const [cfg] = await Promise.all([api(`/companies/${c.id}/declaration-config`), loadPlan()]);
   const others = state.companies.filter((x) => x.id !== c.id && x.role !== 'client');
   const list = (v) => v.split(/[\s,;]+/).map((t) => t.trim()).filter(Boolean);
   const used = (x) => x.custom || x.amount.length || x.base.length;
   const row = (x) => `<tr data-id="${x.id}" class="${used(x) ? '' : 'cfg-empty'}">
       <td class="muted">${esc(x.n)}</td>
       <td>${esc(x.fr)}<div class="small muted" dir="rtl" lang="ar">${esc(x.ar)}</div></td>
-      <td><input class="mono c-amount" value="${esc(x.amount.join(', '))}" placeholder="aucun compte" aria-label="Comptes du montant"></td>
-      <td><input class="mono c-base" value="${esc(x.base.join(', '))}" placeholder="—" aria-label="Comptes de la base"></td>
+      <td><input class="mono c-amount c-accs" value="${esc(x.amount.join(', '))}" placeholder="aucun compte" aria-label="Comptes du montant"><div class="cfg-names">${cfgAccountNames(x.amount.join(','))}</div></td>
+      <td><input class="mono c-base c-accs" value="${esc(x.base.join(', '))}" placeholder="—" aria-label="Comptes de la base"><div class="cfg-names">${cfgAccountNames(x.base.join(','))}</div></td>
       <td><select class="c-calc" aria-label="Calcul"><option value="comptes"${x.calc === 'comptes' ? ' selected' : ''}>Lu sur les comptes</option><option value="taux"${x.calc === 'taux' ? ' selected' : ''}>Base × taux</option></select></td>
       <td><input class="c-rate" type="number" step="0.01" min="0" max="100" value="${x.rate ?? ''}" aria-label="Taux %"></td>
       <td class="c-state">${x.custom ? '<span class="badge review">modifiée</span> <button class="ghost small c-reset" title="Revenir aux comptes par défaut">↺ Défaut</button>' : '<span class="small muted">par défaut</span>'}</td>
@@ -3479,7 +3494,7 @@ async function viewDeclarationConfig() {
       <h2 style="margin:0 0 4px">${esc(c.name)}</h2>
       <p class="small muted" style="margin:0">Chaque rubrique de la déclaration mensuelle reprend ces comptes. La configuration est <b>enregistrée pour ce client</b> et sert à toutes ses déclarations, tous les mois, tant que vous ne la changez pas.
         ${nCustom ? `${nCustom} rubrique(s) modifiée(s)` : 'Configuration par défaut'}${cfg.saved_at ? ` · enregistrée le ${new Date(cfg.saved_at).toLocaleString('fr-FR')}` : ''}.</p>
-      <p class="small muted" style="margin:6px 0 0">Préfixes de comptes séparés par des virgules (ex. <span class="mono">4321, 4323</span>) ; « <span class="mono">-436712</span> » exclut un compte. « Base × taux » calcule le montant à partir de la base.</p>
+      <p class="small muted" style="margin:6px 0 0">Préfixes de comptes séparés par des virgules (ex. <span class="mono">4321, 4323</span>) ; « <span class="mono">-436712</span> » exclut un compte. Dès le premier chiffre ou la première lettre, les comptes du plan comptable sont proposés ; leur intitulé s'affiche sous la saisie. « Base × taux » calcule le montant à partir de la base.</p>
       <label class="small decl-all"><input type="checkbox" id="cfg-all" ${declAll ? 'checked' : ''}> Afficher aussi les rubriques sans compte</label>
     </div>
     <div class="cfg-wrap${declAll ? ' show-all' : ''}">${sections}</div>`;
@@ -3488,12 +3503,19 @@ async function viewDeclarationConfig() {
   let dirty = false;
   const markDirty = () => { dirty = true; q('.cfg-dirty').hidden = false; };
   main().querySelectorAll('.cfg-table input, .cfg-table select').forEach((el) => el.addEventListener('input', markDirty));
+  // Comptes : intitulé du plan comptable sous la saisie, suggestions dès le 1er caractère.
+  const showNames = (inp) => { inp.nextElementSibling.innerHTML = cfgAccountNames(inp.value); };
+  main().querySelectorAll('.c-accs').forEach((inp) => {
+    inp.addEventListener('input', () => showNames(inp));
+    inp.addEventListener('focus', () => autocomplete(inp, { source: () => accountItems(false), minChars: 1, multi: true }), { once: true });
+  });
   q('#cfg-all').addEventListener('change', (e) => { declAll = e.target.checked; q('.cfg-wrap').classList.toggle('show-all', declAll); });
   main().querySelectorAll('.c-reset').forEach((b) => b.addEventListener('click', () => {
     const tr = b.closest('tr');
     const def = cfg.rubriques.find((x) => x.id === tr.dataset.id).default;
     tr.querySelector('.c-amount').value = def.amount.join(', ');
     tr.querySelector('.c-base').value = def.base.join(', ');
+    tr.querySelectorAll('.c-accs').forEach(showNames);
     tr.querySelector('.c-calc').value = def.calc;
     tr.querySelector('.c-rate').value = def.rate ?? '';
     tr.querySelector('.c-state').innerHTML = '<span class="small muted">par défaut (à enregistrer)</span>';
