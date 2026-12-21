@@ -3826,16 +3826,16 @@ async function viewOuverture() {
     ? `<div class="alert info"><b>Balance d'ouverture saisie</b> par le cabinet pour ${state.year} (${d.lines.length} comptes). Elle n'est jamais modifiée automatiquement.
         <div class="row" style="margin-top:8px"><button class="small danger" id="an-delete">Supprimer et revenir au calcul automatique</button></div></div>`
     : d.kind === 'auto'
-      ? `<div class="alert info"><b>À-nouveaux calculés automatiquement</b> : soldes au 31/12/${state.year - 1} des comptes de bilan, et résultat ${state.year - 1} repris en 13. Ils se mettent à jour tout seuls quand une écriture de ${state.year - 1} ou d'avant change.</div>`
+      ? `<div class="alert info"><b>À-nouveaux passés à la clôture de ${state.year - 1}</b> : soldes au 31/12/${state.year - 1} des comptes de bilan, et résultat ${state.year - 1} repris en 13. Ils ne changent plus tant que l'exercice ${state.year - 1} reste clôturé.</div>`
       : d.previous_entries
-        ? `<div class="alert warn">Pas encore d'à-nouveaux pour ${state.year}. Voici ce qui sera repris (soldes au 31/12/${state.year - 1}).
-            <div class="row" style="margin-top:8px"><button class="primary small" id="an-generate">Passer les à-nouveaux ${state.year}</button></div></div>`
-        : `<div class="alert warn"><b>Première année suivie dans EasyCompta ?</b> Importez ci-dessous la balance de clôture de chaque exercice de l'ancien logiciel, le plus ancien d'abord : l'ouverture de l'exercice suivant se fait toute seule.</div>`;
+        ? `<div class="alert warn">Pas encore d'à-nouveaux pour ${state.year} : ils seront passés à la <b>clôture de l'exercice ${state.year - 1}</b>. Voici ce qui sera repris (soldes au 31/12/${state.year - 1}).
+            <div class="row" style="margin-top:8px"><button class="primary small" id="an-prev">Aller à la clôture ${state.year - 1}</button></div></div>`
+        : `<div class="alert warn"><b>Première année suivie dans EasyCompta ?</b> Importez ci-dessous la balance de clôture de chaque exercice de l'ancien logiciel, le plus ancien d'abord, puis clôturez-le : ses soldes passent alors en à-nouveaux de l'exercice suivant.</div>`;
   main().innerHTML = `
     <div class="page-head"><h1>Ouverture et clôture d'exercice</h1>
       <select id="an-year" style="width:auto">${years.map((y) => `<option ${y === state.year ? 'selected' : ''}>${y}</option>`).join('')}</select>
       <span class="spacer"></span>${d.lines.length && !d.preview ? '<button id="an-export">⬇ Exporter (Excel)</button>' : ''}</div>
-    <p class="muted">Au 1er janvier, les soldes des comptes de bilan (banque, caisse, clients, fournisseurs, TVA, capital, immobilisations…) de l'année précédente sont repris : ce sont les <b>à-nouveaux</b> (journal AN). Les charges et produits repartent de zéro ; le résultat de l'année passe en capitaux propres.</p>
+    <p class="muted">À la <b>clôture</b> d'un exercice, les soldes des comptes de bilan (banque, caisse, clients, fournisseurs, TVA, capital, immobilisations…) sont repris au 1er janvier suivant : ce sont les <b>à-nouveaux</b> (journal AN). Les charges et produits repartent de zéro ; le résultat de l'année passe en capitaux propres.</p>
     ${status}
     ${cl ? `<div class="card closure-card ${closedHere ? 'is-closed' : ''}" style="margin-bottom:16px">
       <h2>${closedHere ? `🔒 Exercice ${state.year} clôturé` : `Clôture de l'exercice ${state.year}`}</h2>
@@ -3849,7 +3849,7 @@ async function viewOuverture() {
     </div>` : ''}
     <div class="card" style="margin-bottom:16px">
       <h2>Balance de l'exercice ${state.year} (ancien logiciel)</h2>
-      <p class="small muted">Importez la balance de <b>clôture ${state.year}</b> (au 31/12/${state.year}) de l'ancien logiciel : fichier .xlsx ou CSV avec <b>Compte</b>, <b>Intitulé</b> (facultatif), <b>Débit</b> et <b>Crédit</b> (ou <b>Solde</b>), ou le modèle au format écriture. EasyCompta passe une écriture <b>OD du 31/12/${state.year}</b> égale à « balance du fichier − soldes déjà dans EasyCompta » : bilan et résultat ${state.year} identiques au fichier, et <b>flux de trésorerie</b>, variations des capitaux propres, des immobilisations et des emprunts calculés. L'ouverture ${state.year + 1} se fait toute seule.</p>
+      <p class="small muted">Importez la balance de <b>clôture ${state.year}</b> (au 31/12/${state.year}) de l'ancien logiciel : fichier .xlsx ou CSV avec <b>Compte</b>, <b>Intitulé</b> (facultatif), <b>Débit</b> et <b>Crédit</b> (ou <b>Solde</b>), ou le modèle au format écriture. EasyCompta passe une écriture <b>OD du 31/12/${state.year}</b> égale à « balance du fichier − soldes déjà dans EasyCompta » : bilan et résultat ${state.year} identiques au fichier, et <b>flux de trésorerie</b>, variations des capitaux propres, des immobilisations et des emprunts calculés. L'ouverture ${state.year + 1} se fait à la clôture de ${state.year}.</p>
       <p class="small muted"><b>Importez chaque exercice de l'ancien logiciel</b> (ex. 2023 et 2024, dans n'importe quel ordre) : le plus ancien part de zéro, ses flux de trésorerie ne sont donc pas significatifs ; ceux des exercices suivants sont exacts.</p>
       ${d.exercice ? `<div class="alert info"><b>Balance ${state.year} importée</b> : écriture BAL-${state.year} du 31/12/${state.year}, ${d.exercice.lines} comptes, ${money(d.exercice.total)} DT de mouvements. Un nouvel import la remplace.
         <div class="row" style="margin-top:8px"><a class="btn small ghost" href="#/journal">Voir dans le journal</a><button class="small danger" id="ex-delete">Supprimer</button></div></div>` : ''}
@@ -3903,11 +3903,7 @@ async function viewOuverture() {
       viewOuverture();
     } catch (err) { toast(err.message, 'error'); }
   });
-  main().querySelector('#an-generate')?.addEventListener('click', async () => {
-    await api(`/companies/${c.id}/openings/${state.year}/generate`, { method: 'POST' });
-    toast(`À-nouveaux ${state.year} passés`);
-    viewOuverture();
-  });
+  main().querySelector('#an-prev')?.addEventListener('click', () => { setYear(state.year - 1, false); viewOuverture(); });
   main().querySelector('#an-delete')?.addEventListener('click', async () => {
     if (!confirm(`Supprimer la balance d'ouverture ${state.year} saisie ?`)) return;
     await api(`/companies/${c.id}/openings/${state.year}/manual`, { method: 'DELETE' });

@@ -473,6 +473,10 @@ END $$ LANGUAGE plpgsql`);
 MIGRATIONS.push(`DROP TRIGGER IF EXISTS entry_lines_closed_year ON entry_lines`);
 MIGRATIONS.push(`CREATE TRIGGER entry_lines_closed_year BEFORE INSERT OR DELETE OR UPDATE OF account, debit, credit, entry_id
   ON entry_lines FOR EACH ROW EXECUTE FUNCTION ec_guard_line()`);
+// À-nouveaux automatiques seulement après la clôture de l'exercice précédent.
+MIGRATIONS.push(`DELETE FROM entries e WHERE e.journal = 'AN' AND e.opening = 'auto'
+  AND NOT EXISTS (SELECT 1 FROM closed_years cy WHERE cy.company_id = e.company_id
+                   AND cy.year IN (date_part('year', e.entry_date)::int, date_part('year', e.entry_date)::int - 1))`);
 MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS license_ai_usage (
    id            SERIAL PRIMARY KEY,
    license_id    TEXT NOT NULL REFERENCES licenses(id) ON DELETE CASCADE,

@@ -5,7 +5,7 @@ import { query, withTransaction } from '../db.js';
 import { requireAuth, loadCompany, requireCabinet } from '../auth.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { loadPlan } from '../accounting/plan.js';
-import { generateOpening, closedYears, openingStatus, previewOpening, saveManualOpening, deleteOpening, prepareOpeningImport, OpeningImportError, importYearBalance, deleteYearBalance, yearBalanceStatus } from '../accounting/opening.js';
+import { generateOpening, syncOpenings, closedYears, openingStatus, previewOpening, saveManualOpening, deleteOpening, prepareOpeningImport, OpeningImportError, importYearBalance, deleteYearBalance, yearBalanceStatus } from '../accounting/opening.js';
 
 // Ouverture d'exercice : à-nouveaux automatiques et balance d'ouverture importée.
 export const openingsRouter = Router();
@@ -97,11 +97,16 @@ openingsRouter.delete('/companies/:companyId/closures/:year', async (req, res) =
   const closed = await closedYears(req.company.id);
   if (closed.has(year + 1)) return res.status(409).json({ error: `Rouvrez d'abord l'exercice ${year + 1}, clôturé après ${year}.` });
   await query('DELETE FROM closed_years WHERE company_id = $1 AND year = $2', [req.company.id, year]);
+  await syncOpenings(req.company.id); // les à-nouveaux ${year + 1} automatiques sont retirés
   res.json({ ok: true });
 });
 
 openingsRouter.post('/companies/:companyId/openings/:year/generate', async (req, res) => {
   const year = yearParam(req.params.year);
+  // Les à-nouveaux ne se passent qu'à la clôture de l'exercice précédent.
+  if (!(await closedYears(req.company.id)).has(year - 1)) {
+    return res.status(409).json({ error: `Clôturez d'abord l'exercice ${year - 1} : ses soldes passeront alors en à-nouveaux ${year}.` });
+  }
   const r = await generateOpening(req.company.id, year);
   if (r.skipped === 'manual') return res.status(409).json({ error: 'Une balance d\'ouverture a été saisie pour cette année : supprimez-la d\'abord pour revenir au calcul automatique.' });
   res.json(r);
@@ -110,7 +115,7 @@ openingsRouter.post('/companies/:companyId/openings/:year/generate', async (req,
 openingsRouter.delete('/companies/:companyId/openings/:year/manual', async (req, res) => {
   const year = yearParam(req.params.year);
   await deleteOpening(req.company.id, year, 'manual');
-  await generateOpening(req.company.id, year);
+  await syncOpenings(req.company.id); // à-nouveaux automatiques seulement si ${year - 1} est clôturé
   res.json({ ok: true });
 });
 

@@ -148,29 +148,32 @@ export async function generateOpening(companyId, year) {
   return { id, lines: lines.length, result: fromMillimes(resultPrev) };
 }
 
-// Après chaque changement d'écritures : à-nouveaux de chaque exercice qui suit une année
-// d'activité, jusqu'à l'exercice en cours.
+// À-nouveaux automatiques : seulement pour un exercice dont le précédent est clôturé
+// (passés à la clôture, puis figés). Sans clôture, pas d'à-nouveaux automatiques.
 export async function syncOpenings(companyId) {
-  const { rows } = await query(
-    `SELECT min(date_part('year', entry_date))::int AS first, max(date_part('year', entry_date))::int AS last
-       FROM entries WHERE company_id = $1 AND journal <> 'AN'`,
-    [companyId]
-  );
-  const { first, last } = rows[0];
-  if (!first) {
-    await query(`DELETE FROM entries WHERE company_id = $1 AND journal = 'AN' AND opening = 'auto'`, [companyId]);
-    return;
-  }
-  const until = Math.max(last, new Date().getFullYear());
-  // Un exercice clôturé garde ses à-nouveaux tels qu'ils étaient à la clôture.
   const closed = await closedYears(companyId);
-  for (let y = first + 1; y <= until; y++) if (!closed.has(y)) await generateOpening(companyId, y);
-  // Pas d'à-nouveaux automatiques avant le premier exercice suivi.
   await query(
-    `DELETE FROM entries WHERE company_id = $1 AND journal = 'AN' AND opening = 'auto' AND date_part('year', entry_date) <= $2
-        AND NOT EXISTS (SELECT 1 FROM closed_years cy WHERE cy.company_id = $1 AND cy.year = date_part('year', entry_date)::int)`,
-    [companyId, first]
+    `DELETE FROM entries WHERE company_id = $1 AND journal = 'AN' AND opening = 'auto'
+        AND NOT (date_part('year', entry_date)::int = ANY($2::int[]) OR date_part('year', entry_date)::int - 1 = ANY($2::int[]))`,
+    [companyId, [...closed]]
   );
+  // Exercice précédent clôturé mais à-nouveaux absents (ex. balance saisie supprimée) : les repasser.
+  for (const y of closed) {
+    if (!closed.has(y + 1) && !(await openingStatus(companyId, y + 1)).length) await generateOpening(companyId, y + 1);
+  }
+}
+
+// À-nouveaux que l'exercice recevra à la clôture du précédent, tant qu'ils ne sont pas passés.
+async function expectedOpening(companyId, year) {
+  if ((await openingStatus(companyId, year)).length) return [];
+  const { bilan, resultPrev, resultOlder } = await closingData(companyId, year);
+  const lines = openingLines(bilan, resultPrev, resultOlder);
+  if (!lines.length) return [];
+  // Mêmes comptes que les à-nouveaux passés (121 / 131 / 135 → compte de détail du plan).
+  const plan = await loadPlan(companyId);
+  const out = [];
+  for (const l of lines) out.push({ ...l, account: (await accountFor(companyId, plan, l.account, '', { labelHint: '' })).code });
+  return out;
 }
 
 export class OpeningImportError extends Error {}
@@ -272,7 +275,13 @@ async function yearSoldes(companyId, year, exclude = ['exercice', 'reprise']) {
       GROUP BY l.account`,
     [companyId, `${year}-01-01`, `${year}-12-31`, exclude]
   );
-  return new Map(rows.map((r) => [r.account, toMillimes(r.debit) - toMillimes(r.credit)]).filter(([, s]) => s));
+  const soldes = new Map(rows.map((r) => [r.account, toMillimes(r.debit) - toMillimes(r.credit)]));
+  // Balance importée : calculée comme si les à-nouveaux étaient passés, pour qu'elle reste
+  // juste quand l'exercice précédent sera clôturé.
+  for (const l of await expectedOpening(companyId, year)) {
+    soldes.set(l.account, (soldes.get(l.account) || 0) + l.debit - l.credit); // millimes
+  }
+  return new Map([...soldes].filter(([, v]) => v));
 }
 
 async function writeEntry(client, companyId, { journal, date, piece, label, opening, lines }) {
@@ -356,12 +365,15 @@ export async function importYearBalance(companyId, year, rows) {
         AND COALESCE(e.opening, '') <> 'reprise'`,
     [companyId, year]
   );
-  if (!an.length) notes.push(`Pas de balance d'ouverture ${year} : tous les soldes du fichier sont traités comme des mouvements de ${year}. Pour des flux de trésorerie ${year} justes, importez aussi la balance de clôture ${year - 1} (exercice ${year - 1}).`);
-  const anLines = an.map((l) => ({ account: l.account, debit: toMillimes(l.debit), credit: toMillimes(l.credit) }));
+  // Pas encore d'à-nouveaux : ceux que passera la clôture de l'exercice précédent.
+  const expected = an.length ? [] : await expectedOpening(companyId, year);
+  if (!an.length && !expected.length) notes.push(`Pas de balance d'ouverture ${year} : tous les soldes du fichier sont traités comme des mouvements de ${year}. Pour des flux de trésorerie ${year} justes, importez aussi la balance de clôture ${year - 1} (exercice ${year - 1}).`);
+  if (expected.length && !(await closedYears(companyId)).has(year - 1)) notes.push(`Les à-nouveaux ${year} (soldes au 31/12/${year - 1}) seront passés à la clôture de l'exercice ${year - 1} : la balance ${year} sera alors identique au fichier.`);
+  const anLines = an.length ? an.map((l) => ({ account: l.account, debit: toMillimes(l.debit), credit: toMillimes(l.credit) })) : expected;
   // Fichier identique à l'ouverture : c'est la même balance, pas celle de l'exercice.
   const anSoldes = new Map();
   for (const l of anLines) anSoldes.set(l.account, (anSoldes.get(l.account) || 0) + l.debit - l.credit);
-  const same = an.length && [...new Set([...anSoldes.keys(), ...fileSoldes.keys()])]
+  const same = anLines.length && [...new Set([...anSoldes.keys(), ...fileSoldes.keys()])]
     .filter((a) => /^[1-5]/.test(a)).every((a) => (anSoldes.get(a) || 0) === (fileSoldes.get(a) || 0));
   if (same) throw new OpeningImportError(`Cette balance est identique à la balance d'ouverture ${year} : il faut ici la balance de clôture ${year} (31/12/${year}), et en ouverture ${year} la balance de clôture ${year - 1}.`);
 
