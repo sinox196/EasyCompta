@@ -2579,6 +2579,28 @@ async function viewLedger(account = '') {
   await loadPlan();
   const c = company();
   const { lines } = await api(`/companies/${c.id}/ledger?account=${encodeURIComponent(account)}&from=${period.from}&to=${period.to}`);
+  // Lettrage manuel : lignes de tiers cochées (même compte, débit = crédit).
+  const canLetter = !isClient();
+  const tiersLine = (l) => /^4[01]/.test(l.account);
+  const picked = new Map();
+  const letCell = (l) => {
+    if (l.lettrage) return canLetter
+      ? `<button type="button" class="lettre-btn mono" data-unlet="${esc(l.lettrage)}" data-letter="${esc(l.lettre || '')}" title="Défaire ce lettrage">${esc(l.lettre || l.lettrage)}</button>`
+      : `<b class="lettre mono">${esc(l.lettre || '')}</b>`;
+    return canLetter && tiersLine(l) ? `<input type="checkbox" class="let-pick" data-line="${l.line_id}" aria-label="Choisir pour le lettrage"${picked.has(l.line_id) ? ' checked' : ''}>` : '';
+  };
+  const letBar = () => {
+    const bar = main().querySelector('#let-bar');
+    const ls = [...picked.values()];
+    bar.hidden = !ls.length;
+    if (!ls.length) return;
+    const d = ls.reduce((t, l) => t + Math.round(Number(l.debit) * 1000), 0);
+    const cr = ls.reduce((t, l) => t + Math.round(Number(l.credit) * 1000), 0);
+    const accs = new Set(ls.map((l) => l.account));
+    const why = accs.size > 1 ? 'Lignes de comptes différents' : ls.length < 2 ? 'Choisissez au moins deux lignes' : d !== cr ? `Écart ${money((d - cr) / 1000)}` : '';
+    bar.querySelector('.let-info').innerHTML = `<b>${ls.length}</b> ligne(s) · Débit <b class="mono">${money(d / 1000)}</b> · Crédit <b class="mono">${money(cr / 1000)}</b> ${why ? `<span class="let-warn">${esc(why)}</span>` : '<span class="let-ok">✓ équilibré</span>'}`;
+    bar.querySelector('#let-go').disabled = Boolean(why);
+  };
   const render = () => {
     const q = ledgerFilter.q.toLowerCase();
     const list = lines.filter((l) => (!q || [l.label, l.third_party, l.piece_ref, l.account].join(' ').toLowerCase().includes(q))
@@ -2592,7 +2614,7 @@ async function viewLedger(account = '') {
       const rows = ls.map((l) => {
         const d = Number(l.debit), cr = Number(l.credit);
         solde += d - cr; gd += d; gc += cr;
-        return `<tr class="clickable" data-entry="${l.entry_id}" title="Ouvrir l'écriture"><td>${fmtDate(l.entry_date)}</td><td>${l.journal}</td><td class="small mono">${l.mvt ?? ''}</td><td class="small">${esc(l.piece_ref)}</td><td>${esc(l.label)}${l.third_party ? `<div class="small muted">${esc(l.third_party)}</div>` : ''}</td><td class="num">${d ? money(d) : ''}</td><td class="num">${cr ? money(cr) : ''}</td><td class="num">${money(solde)}</td><td class="mono"><b class="lettre" title="${esc(l.lettrage || '')}">${esc(l.lettre || '')}</b></td><td>${l.document_id ? `<a href="#/documents/${l.document_id}" class="small">pièce</a>` : ''}</td></tr>`;
+        return `<tr class="clickable" data-entry="${l.entry_id}" title="Ouvrir l'écriture"><td>${fmtDate(l.entry_date)}</td><td>${l.journal}</td><td class="small mono">${l.mvt ?? ''}</td><td class="small">${esc(l.piece_ref)}</td><td>${esc(l.label)}${l.third_party ? `<div class="small muted">${esc(l.third_party)}</div>` : ''}</td><td class="num">${d ? money(d) : ''}</td><td class="num">${cr ? money(cr) : ''}</td><td class="num">${money(solde)}</td><td class="let-cell">${letCell(l)}</td><td>${l.document_id ? `<a href="#/documents/${l.document_id}" class="small">pièce</a>` : ''}</td></tr>`;
       }).join('');
       td += gd; tc += gc;
       return `<tr class="entry-head"><td colspan="10"><a href="#/ledger/${esc(acc)}" class="mono">${esc(acc)}</a> — ${esc(accountLabelOf(acc) || ls[0].account_label)}</td></tr>${rows}
@@ -2602,8 +2624,21 @@ async function viewLedger(account = '') {
     main().querySelector('#gl-foot').innerHTML = `<tr><td colspan="5">Total général (${list.length} lignes)</td><td class="num">${money(td)}</td><td class="num">${money(tc)}</td><td class="num">${money(td - tc)}</td><td></td><td></td></tr>`;
     main().querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('active', b.dataset.side === ledgerFilter.side));
     // Clic sur une ligne : ouvre l'écriture complète (modifiable), puis rafraîchit le grand livre.
+    main().querySelectorAll('#gl-body .let-pick').forEach((cb) => cb.addEventListener('change', () => {
+      const l = lines.find((x) => x.line_id === Number(cb.dataset.line));
+      if (cb.checked) picked.set(l.line_id, l); else picked.delete(l.line_id);
+      letBar();
+    }));
+    main().querySelectorAll('#gl-body [data-unlet]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm(`Défaire le lettrage ${b.dataset.letter || b.dataset.unlet} ? Ses lignes redeviendront non lettrées.`)) return;
+      try {
+        await api(`/companies/${c.id}/lettrage/${encodeURIComponent(b.dataset.unlet)}`, { method: 'DELETE' });
+        toast('Lettrage défait');
+        viewLedger(account);
+      } catch (err) { toast(err.message, 'error'); }
+    }));
     main().querySelectorAll('#gl-body tr[data-entry]').forEach((tr) => tr.addEventListener('click', async (ev) => {
-      if (ev.target.closest('a')) return;
+      if (ev.target.closest('a, input, button')) return;
       try {
         const { entry } = await api(`/entries/${tr.dataset.entry}`);
         openEntryModal(entry, () => viewLedger(account));
@@ -2615,7 +2650,8 @@ async function viewLedger(account = '') {
   };
   const title = account ? `${account} ${accountLabelOf(account)}` : 'tous les comptes';
   main().innerHTML = `
-    <div class="page-head"><a class="btn" href="#/balance">← Balance</a><h1>Grand livre — ${esc(title)}</h1><span class="spacer"></span><button id="gl-export">⬇ Exporter (Excel)</button></div>
+    <div class="page-head"><a class="btn" href="#/balance">← Balance</a><h1>Grand livre — ${esc(title)}</h1><span class="spacer"></span>${canLetter ? '<button id="gl-autolet" title="Rapproche automatiquement factures et règlements des comptes de tiers">↻ Lettrage automatique</button>' : ''}<button id="gl-export">⬇ Exporter (Excel)</button></div>
+    ${canLetter ? '<p class="small muted" style="margin:-6px 0 12px">Lettrage manuel : cochez des lignes d\'un même compte de tiers dont le débit égale le crédit, puis « Lettrer ». Cliquez sur une lettre pour défaire son lettrage.</p>' : ''}
     <div class="card" style="margin-bottom:14px">
       <div class="filters">${periodForm(false)}
         <div><label for="gl-acc">Compte (ou début de compte)</label><input id="gl-acc" class="mono" placeholder="ex. 401, 6…" value="${esc(account)}"></div>
@@ -2626,9 +2662,27 @@ async function viewLedger(account = '') {
     <div class="card"><div class="table-wrap table-scroll"><table>
       <thead><tr><th>Date</th><th>Jnl</th><th>Mvt</th><th>Réf.</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th><th title="Lettrage : les lignes rapprochées portent la même lettre">Let.</th><th></th></tr></thead>
       <tbody id="gl-body"></tbody><tfoot id="gl-foot"></tfoot>
-    </table></div></div>`;
+    </table></div></div>
+    <div class="let-bar" id="let-bar" hidden><span class="let-info"></span><span class="spacer"></span><button class="ghost small" id="let-clear">Annuler</button><button class="primary small" id="let-go">Lettrer</button></div>`;
   bindPeriod(() => viewLedger(account));
   render();
+  main().querySelector('#let-clear').addEventListener('click', () => { picked.clear(); render(); letBar(); });
+  main().querySelector('#let-go').addEventListener('click', async (ev) => {
+    ev.currentTarget.disabled = true;
+    try {
+      await api(`/companies/${c.id}/lettrage`, { method: 'POST', body: { line_ids: [...picked.keys()] } });
+      toast(`${picked.size} lignes lettrées`);
+      viewLedger(account);
+    } catch (err) { toast(err.message, 'error'); letBar(); }
+  });
+  main().querySelector('#gl-autolet')?.addEventListener('click', async (ev) => {
+    ev.currentTarget.disabled = true;
+    try {
+      const { matched } = await api(`/companies/${c.id}/lettrage/auto`, { method: 'POST' });
+      toast(matched ? `${matched} rapprochement(s) trouvé(s)` : 'Aucun nouveau rapprochement automatique');
+      viewLedger(account);
+    } catch (err) { toast(err.message, 'error'); }
+  });
   const acc = main().querySelector('#gl-acc');
   autocomplete(acc, { source: () => accountItems(false) });
   await loadTiers();

@@ -23,18 +23,20 @@ function key(name) {
 // ("STEG" et "STEG DISTRICT TUNIS", "ALPHA SARL" et "Alpha").
 function samePartner(a, b) {
   if (!a || !b) return false;
+  if (a.startsWith('#') || b.startsWith('#')) return a === b;
   return a === b || (a.length >= 3 && b.includes(a)) || (b.length >= 3 && a.includes(b));
 }
 
 /**
- * @param {{id:number, account:string, third_party:string, debit:number, credit:number, date:string, withholding?:number}[]} lines
+ * @param {{id:number, account:string, third_party:string, auxiliary?:boolean, debit:number, credit:number, date:string, withholding?:number}[]} lines
  *   lignes non lettrées des comptes 401/404/411 (montants en millimes)
  * @returns {{code:string, lineIds:number[], partial:boolean}[]}
  */
 export function matchLines(lines) {
   const matches = [];
   for (const { prefix, invoiceSide } of SIDES) {
-    const pool = lines.filter((l) => l.account.startsWith(prefix)).map((l) => ({ ...l, k: key(l.third_party) }));
+    // Tiers : le compte auxiliaire (40110001…) s'il y en a un, sinon le nom du tiers.
+    const pool = lines.filter((l) => l.account.startsWith(prefix)).map((l) => ({ ...l, k: l.auxiliary ? `#${l.account}` : key(l.third_party) }));
     const amountOf = (l, side) => (side === 'debit' ? l.debit : l.credit);
     const paySide = invoiceSide === 'debit' ? 'credit' : 'debit';
     const invoices = pool.filter((l) => amountOf(l, invoiceSide) > 0).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);

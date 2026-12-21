@@ -12,7 +12,7 @@ import { cabinetRouter } from './routes/cabinet.js';
 import { agentRouter } from './routes/agent.js';
 import { openingsRouter } from './routes/openings.js';
 import { ledgerImportRouter } from './routes/ledger-import.js';
-import { startWorker, fixForeignWithholding } from './worker.js';
+import { startWorker, fixForeignWithholding, relettrerTout } from './worker.js';
 import { aiConfigured, aiDescription, checkAI } from './ai/extract.js';
 import { authRouter } from './routes/auth.js';
 import { documentsRouter } from './routes/documents.js';
@@ -123,6 +123,7 @@ async function main() {
   startBackups();
   checkAI();
   fixForeignWithholding().catch((err) => console.error('[fx] retenues :', err.message));
+  relettrerTout().catch((err) => console.error('[lettrage] :', err.message));
 }
 
 // Base intégrée : fermeture propre avant de quitter (aucune écriture perdue).

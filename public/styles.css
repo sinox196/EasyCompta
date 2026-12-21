@@ -847,3 +847,11 @@ b.lettre { color: var(--primary); letter-spacing: .03em; }
 .cfg-acc.ex i { text-decoration: none; display: inline-block; font-style: normal; color: var(--accent); }
 .cfg-acc.missing { color: var(--danger); }
 .cfg-table input.c-accs { min-width: 200px; width: 100%; }
+.let-cell { text-align: center; white-space: nowrap; }
+.let-cell .let-pick { width: 16px; height: 16px; cursor: pointer; }
+.lettre-btn { font-weight: 700; color: var(--primary); background: transparent; border: 1px solid transparent; padding: 1px 6px; min-height: 0; border-radius: 6px; cursor: pointer; }
+.lettre-btn:hover { border-color: var(--danger); color: var(--danger); text-decoration: line-through; }
+.let-bar { position: sticky; bottom: 12px; padding-right: 84px !important; z-index: 5; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; padding: 10px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--primary); box-shadow: 0 8px 24px rgba(0,0,0,.12); }
+.let-bar[hidden] { display: none; }
+.let-warn { color: var(--danger); margin-left: 8px; }
+.let-ok { color: var(--primary); margin-left: 8px; font-weight: 600; }

@@ -7,7 +7,7 @@ import {
   bilanTN, resultatTN, sigTN, fluxTN, fluxDirectTN, treasury, openingBalances, immobilisationsNote, capitauxNote, netResult, detailNotes,
 } from '../accounting/etats-tn.js';
 import {
-  runLettrage, clearLettrage, lettrageLetters, echeancier, immobilisationsWithSchedule, generateDotations, runControls, syncImmobilisations,
+  runLettrage, clearLettrage, manualLettrage, lettrageLetters, echeancier, immobilisationsWithSchedule, generateDotations, runControls, syncImmobilisations,
 } from '../accounting/automation.js';
 import { aiConfigured } from '../ai/extract.js';
 import { openingFilter } from '../accounting/opening.js';
@@ -25,6 +25,12 @@ const mapMoney = (obj) => Object.fromEntries(Object.entries(obj).map(([k, v]) =>
 
 analyseRouter.post('/companies/:companyId/lettrage/auto', async (req, res) => {
   res.json({ matched: await runLettrage(req.company.id) });
+});
+
+analyseRouter.post('/companies/:companyId/lettrage', async (req, res) => {
+  const r = await manualLettrage(req.company.id, req.body?.line_ids);
+  if (r.error) return res.status(400).json({ error: r.error });
+  res.json(r);
 });
 
 analyseRouter.delete('/companies/:companyId/lettrage/:code', async (req, res) => {

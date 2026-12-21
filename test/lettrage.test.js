@@ -60,3 +60,15 @@ test('échéancier : lettrage partiel (retenue à la source) — reste la diffé
   ]);
   assert.deepEqual(open.get(1), { total: 1190000, paid: 1178100, remaining: 11900 });
 });
+
+test('comptes auxiliaires sans nom de tiers : lettrage par compte', () => {
+  const l = (id, account, debit, credit, date) => ({ id, account, third_party: '', auxiliary: true, debit, credit, date });
+  const m = matchLines([
+    l(1, '40110001', 0, 500000, '2026-01-05'),
+    l(2, '40110002', 0, 500000, '2026-01-06'),
+    l(3, '40110002', 500000, 0, '2026-01-20'),
+    l(4, '40110001', 0, 300000, '2026-01-07'),
+    l(5, '40110001', 800000, 0, '2026-01-25'),
+  ]);
+  assert.deepEqual(m.map((x) => x.lineIds.sort()), [[2, 3], [1, 4, 5]]);
+});
