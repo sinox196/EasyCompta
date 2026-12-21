@@ -286,7 +286,7 @@ async function ledgerLines(req) {
   const where = periodFilter(req, params, 'e', { opening: true });
   const { rows } = await query(
     `SELECT e.id AS entry_id, to_char(e.entry_date, 'YYYY-MM-DD') AS entry_date, e.journal, e.mvt, e.piece_ref, e.document_id,
-            l.line_no, l.account, l.account_label, COALESCE(NULLIF(l.label, ''), e.label) AS label, l.third_party, l.debit, l.credit, l.lettrage
+            l.id AS line_id, l.line_no, l.account, l.account_label, COALESCE(NULLIF(l.label, ''), e.label) AS label, l.third_party, l.debit, l.credit, l.lettrage
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
       WHERE e.company_id = $1 AND l.account LIKE $2 ${where}
       ORDER BY l.account, e.entry_date, e.mvt NULLS LAST, e.id, l.line_no`,

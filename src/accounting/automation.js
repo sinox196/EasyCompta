@@ -29,28 +29,34 @@ export async function runLettrage(companyId) {
         AND (l.account LIKE '401%' OR l.account LIKE '404%' OR l.account LIKE '411%')`,
     [companyId]
   );
+  const { rows: aux } = await query('SELECT code FROM accounts WHERE company_id = $1 AND auxiliary', [companyId]);
+  const auxSet = new Set(aux.map((a) => a.code));
+  const isAux = (account) => auxSet.has(account) || isAuxiliary(account);
   const matches = matchLines(
-    rows.map((r) => ({ ...r, debit: toMillimes(r.debit), credit: toMillimes(r.credit), withholding: toMillimes(r.withholding) }))
+    rows.map((r) => ({ ...r, auxiliary: isAux(r.account), debit: toMillimes(r.debit), credit: toMillimes(r.credit), withholding: toMillimes(r.withholding) }))
   );
   for (const m of matches) {
     await query(`UPDATE entry_lines SET lettrage = $1 WHERE id = ANY($2::int[])`, [m.partial ? `${m.code}P` : m.code, m.lineIds]);
   }
-  // Tiers soldé (plusieurs règlements pour une facture, acomptes…) : ses lignes restantes
-  // sont lettrées ensemble.
+  // Plusieurs règlements pour plusieurs factures (acomptes, paiements groupés…) : chez un
+  // même tiers, les lignes restantes depuis la plus ancienne jusqu'au dernier moment où
+  // son solde revient à zéro sont lettrées ensemble.
   const done = new Set(matches.flatMap((m) => m.lineIds));
-  const { rows: aux } = await query('SELECT code FROM accounts WHERE company_id = $1 AND auxiliary', [companyId]);
-  const auxSet = new Set(aux.map((a) => a.code));
   const byTiers = new Map();
   for (const r of rows) {
-    if (done.has(r.id)) continue;
-    const k = tiersKey(r.account, r.third_party, auxSet.has(r.account) || isAuxiliary(r.account));
+    if (done.has(r.id) || (!Number(r.debit) && !Number(r.credit))) continue;
+    const k = tiersKey(r.account, r.third_party, isAux(r.account));
     if (k.endsWith('|')) continue; // compte collectif sans nom de tiers : on ne devine pas
     (byTiers.get(k) || byTiers.set(k, []).get(k)).push(r);
   }
   let settled = 0;
   for (const ls of byTiers.values()) {
-    if (ls.length < 2 || ls.reduce((t, l) => t + toMillimes(l.debit) - toMillimes(l.credit), 0) !== 0) continue;
-    const ids = ls.map((l) => l.id);
+    ls.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+    let sum = 0;
+    let end = -1;
+    ls.forEach((l, i) => { sum += toMillimes(l.debit) - toMillimes(l.credit); if (sum === 0 && i > 0) end = i; });
+    if (end < 1) continue;
+    const ids = ls.slice(0, end + 1).map((l) => l.id);
     await query(`UPDATE entry_lines SET lettrage = $1 WHERE id = ANY($2::int[])`, [`T${Math.min(...ids)}`, ids]);
     settled++;
   }
@@ -70,6 +76,27 @@ export async function lettrageLetters(companyId) {
     [companyId]
   );
   return new Map(rows.map((r) => [r.lettrage, letterOf(r.n)]));
+}
+
+// Lettrage manuel : des lignes de tiers non lettrées, d'un même compte, dont le total
+// débit = total crédit, reçoivent un même code « M<plus petit id> ».
+export async function manualLettrage(companyId, lineIds) {
+  const ids = [...new Set((lineIds || []).map(Number).filter(Number.isInteger))];
+  if (ids.length < 2) return { error: 'Choisissez au moins deux lignes.' };
+  const { rows } = await query(
+    `SELECT l.id, l.account, l.debit, l.credit, l.lettrage FROM entry_lines l JOIN entries e ON e.id = l.entry_id
+      WHERE e.company_id = $1 AND l.id = ANY($2::int[])`,
+    [companyId, ids]
+  );
+  if (rows.length !== ids.length) return { error: 'Lignes introuvables.' };
+  if (rows.some((r) => r.lettrage)) return { error: 'Une des lignes est déjà lettrée : défaites d\'abord son lettrage.' };
+  if (new Set(rows.map((r) => r.account)).size > 1) return { error: 'Les lignes doivent être sur le même compte.' };
+  if (!/^(40|41)/.test(rows[0].account)) return { error: 'Le lettrage concerne les comptes de tiers (40…, 41…).' };
+  const gap = rows.reduce((t, r) => t + toMillimes(r.debit) - toMillimes(r.credit), 0);
+  if (gap !== 0) return { error: `Le débit et le crédit ne sont pas égaux (écart ${fromMillimes(Math.abs(gap))} DT).` };
+  const code = `M${Math.min(...ids)}`;
+  await query('UPDATE entry_lines SET lettrage = $1 WHERE id = ANY($2::int[])', [code, ids]);
+  return { code };
 }
 
 export async function clearLettrage(companyId, code) {

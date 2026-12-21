@@ -322,3 +322,17 @@ export function kickWorker() {
 export function stopWorker() {
   if (timer) clearInterval(timer);
 }
+
+// Une fois : le lettrage automatique compare désormais les comptes auxiliaires (40110001…)
+// même sans nom de tiers ; on le relance sur tous les dossiers.
+export async function relettrerTout() {
+  const { rows: done } = await query(`SELECT 1 FROM app_flags WHERE name = 'lettrage_aux'`);
+  if (done.length) return;
+  const { rows } = await query('SELECT id FROM companies ORDER BY id');
+  let n = 0;
+  for (const { id } of rows) {
+    try { n += await runLettrage(id); } catch (err) { console.error(`[lettrage] dossier ${id} :`, err.message); }
+  }
+  await query(`INSERT INTO app_flags (name) VALUES ('lettrage_aux') ON CONFLICT DO NOTHING`);
+  if (n) console.log(`[lettrage] ${n} rapprochement(s) ajouté(s).`);
+}
