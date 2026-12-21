@@ -827,3 +827,15 @@ body.embed .decl-sticky { top: 0; margin: -16px -18px 16px; padding: 10px 18px; 
 .decl-config-btn { font-size: 1rem; font-weight: 700; padding: 10px 26px; border-radius: 999px; border: 1px solid var(--primary); color: var(--primary); background: var(--surface); }
 .decl-config-btn:hover, .decl-config-btn.open { background: var(--primary); color: #fff; }
 #decl-config-panel .decl-nav { margin: 0 0 12px; }
+.decl-config-row a.decl-config-btn { text-decoration: none; display: inline-block; }
+.cfg-wrap .cfg-empty { display: none; }
+.cfg-wrap.show-all .cfg-empty { display: table-row; }
+.cfg-table input.c-amount, .cfg-table input.c-base { width: 100%; min-width: 130px; }
+.cfg-table input.c-rate { width: 76px; }
+.cfg-table td { vertical-align: middle; }
+.cfg-dirty { color: var(--warn); font-weight: 600; }
+.cp-list { max-height: 50vh; overflow: auto; border: 1px solid var(--border); border-radius: 10px; padding: 6px; }
+.cp-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+.cp-item:hover { background: var(--surface-2); }
+.cp-item[hidden] { display: none; }
+.cfg-table select.c-calc { min-width: 150px; }

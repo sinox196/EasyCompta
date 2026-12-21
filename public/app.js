@@ -671,7 +671,8 @@ function renderSidebar() {
     ? `<div class="client-avatar sm" aria-hidden="true">${esc(c.name.trim().slice(0, 2).toUpperCase())}</div><div class="cc-text"><b>${esc(c.name)}</b>${c.matricule_fiscal ? `<span>${esc(c.matricule_fiscal)}</span>` : ''}</div>`
     : '<span class="small">Aucun dossier</span>';
   root.querySelector('#company-search').classList.toggle('hidden', state.companies.length < 2);
-  const current = (location.hash.replace(/^#\/?/, '').split('/')[0]) || 'dashboard';
+  const page = (location.hash.replace(/^#\/?/, '').split('/')[0]) || 'dashboard';
+  const current = page === 'declaration-config' ? 'declaration' : page;
   const toReview = company()?.to_review || 0;
   root.querySelector('#nav').innerHTML = navItems().map(
     ([id, label], i) =>
@@ -700,7 +701,7 @@ async function route() {
   if (page === 'cabinet' && !isCabinetAdmin()) { location.hash = '#/dashboard'; return; }
   const loader = root.querySelector('#top-loader');
   loader?.classList.add('on');
-  const views = { dashboard: viewDashboard, documents: arg ? () => viewDocument(Number(arg)) : viewDocuments, journal: viewJournal, balance: viewBalance, ledger: () => viewLedger(arg), tva: viewTva, declaration: viewDeclaration, assistant: () => { openAssistant(); return viewDashboard(); }, echeancier: viewEcheancier, etats: viewEtats, immobilisations: viewImmobilisations, controles: viewControles, plan: viewPlanComptable, ouverture: viewOuverture, telephone: viewPhone, clients: viewClients, dossiers: viewClients, cabinet: viewCabinet, agent: viewAgent, aide: viewHelp, licence: viewLicence, sauvegardes: viewBackups };
+  const views = { dashboard: viewDashboard, documents: arg ? () => viewDocument(Number(arg)) : viewDocuments, journal: viewJournal, balance: viewBalance, ledger: () => viewLedger(arg), tva: viewTva, declaration: viewDeclaration, 'declaration-config': viewDeclarationConfig, assistant: () => { openAssistant(); return viewDashboard(); }, echeancier: viewEcheancier, etats: viewEtats, immobilisations: viewImmobilisations, controles: viewControles, plan: viewPlanComptable, ouverture: viewOuverture, telephone: viewPhone, clients: viewClients, dossiers: viewClients, cabinet: viewCabinet, agent: viewAgent, aide: viewHelp, licence: viewLicence, sauvegardes: viewBackups };
   try {
     await (views[page] || viewDashboard)();
     licenseBanner(page);
@@ -2732,16 +2733,7 @@ async function viewDeclaration() {
       ${!x.detail.amount.length && !x.detail.base.length ? '<p class="small muted">Aucun mouvement ce mois sur les comptes de cette rubrique.</p>' : ''}
       ${booked}
       ${d.can_edit ? `<div class="decl-edit">
-        <div class="small" style="font-weight:600;margin-top:8px">Comptes repris par cette rubrique (pour cette société, tous les mois)</div>
-        <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
-          <label class="small">Comptes du montant<input class="m-amount mono" value="${esc(x.accounts.amount.join(', '))}" placeholder="ex. 4321, -43219" style="width:200px"></label>
-          <label class="small">Comptes de la base<input class="m-base mono" value="${esc(x.accounts.base.join(', '))}" placeholder="ex. 640, 642" style="width:200px"></label>
-          <label class="small">Calcul<select class="m-calc"><option value="comptes"${x.calc === 'comptes' ? ' selected' : ''}>Montant lu sur les comptes</option><option value="taux"${x.calc === 'taux' ? ' selected' : ''}>Base × taux</option></select></label>
-          <label class="small">Taux %<input class="m-rate" type="number" step="0.01" min="0" max="100" value="${x.rate ?? ''}" style="width:80px"></label>
-          <button class="small m-save" data-id="${x.id}">Enregistrer</button>
-          ${x.custom ? `<button class="small ghost m-reset" data-id="${x.id}">Rétablir par défaut</button>` : ''}
-        </div>
-        <p class="small muted" style="margin:4px 0 0">Préfixes séparés par des virgules ; « -436712 » exclut ce compte.</p>
+        <p class="small" style="margin:8px 0 0">Comptes repris par cette rubrique : <a href="#/declaration-config">modifier dans ⚙ Configuration DM</a> (pour ce client, tous les mois).</p>
         ${editable ? `<div class="small" style="font-weight:600;margin-top:10px">Montant saisi pour ${esc(monthLabel)} (remplace le calcul)</div>
         <div class="row" style="gap:8px;align-items:flex-end">
           <label class="small">Base<input class="o-base" type="number" step="0.001" value="${x.manual?.base ? x.base : ''}" style="width:140px"></label>
@@ -2788,10 +2780,6 @@ async function viewDeclaration() {
   };
 
   const pdfUrl = `/api/companies/${c.id}/declaration/${d.month}/pdf`;
-  const navItems = [
-    ...d.sections.filter((s) => sectionCard(s)).map((s) => ({ id: `decl-sec-${s.id}`, label: DECL_NAV[s.id] || s.fr, amount: d.summary.find((y) => y.section === s.id)?.amount })),
-    { id: 'decl-recap', label: 'Récapitulatif', amount: d.total },
-  ];
   main().innerHTML = `
     <div class="decl-sticky no-print">
       <div class="page-head"><h1>Déclaration mensuelle</h1>
@@ -2818,21 +2806,21 @@ async function viewDeclaration() {
             <div style="font-weight:700;font-size:1.3rem">${money(d.total)} DT</div>
           </div>
         </div>
-        <p class="small muted" style="margin:10px 0 0">Chaque rubrique du formulaire officiel reprend des comptes. Dans « Configuration DM », ouvrez le détail pour voir les comptes et leurs mouvements du mois, corrigez les comptes ou le montant si besoin, puis cochez la rubrique. Quand toutes les rubriques sont cochées, validez : la déclaration est figée et prête à imprimer.</p>
+        <p class="small muted" style="margin:10px 0 0">Chaque rubrique du formulaire officiel reprend des comptes. Les comptes repris par chaque rubrique se règlent une fois pour ce client dans « Configuration DM ». Chaque mois, ouvrez « Vérifier les rubriques du mois », regardez le détail, corrigez le montant si besoin, puis cochez la rubrique. Quand toutes les rubriques sont cochées, validez : la déclaration est figée et prête à imprimer.</p>
       </div>
       ${validated ? '<div class="alert ok">Déclaration validée : les montants sont figés. Les écritures saisies depuis ne la modifient plus. Rouvrez-la pour la recalculer.</div>' : ''}
       ${!validated && d.drafts ? `<div class="alert warn">${d.drafts} écriture(s) de ce mois sont encore « À vérifier » : elles sont comptées, mais validez-les avant de déclarer. <a href="#/documents">Voir les documents</a></div>` : ''}
-      ${!validated && d.unmapped.length ? `<div class="alert warn"><b>Comptes fiscaux non affectés</b> : ces comptes ont bougé ce mois mais aucune rubrique ne les reprend. Ajoutez-les à la bonne rubrique (Configuration DM → Détail → Comptes repris).
+      ${!validated && d.unmapped.length ? `<div class="alert warn"><b>Comptes fiscaux non affectés</b> : ces comptes ont bougé ce mois mais aucune rubrique ne les reprend. Ajoutez-les à la bonne rubrique dans <a href="#/declaration-config">⚙ Configuration DM</a>.
         <div class="table-wrap" style="margin-top:6px"><table class="mini"><thead><tr><th>Compte</th><th>Intitulé</th><th class="num">Débit</th><th class="num">Crédit</th></tr></thead>
         <tbody>${d.unmapped.map((u) => `<tr><td class="mono">${esc(u.account)}</td><td>${esc(u.label)}</td><td class="num">${money(u.debit)}</td><td class="num">${money(u.credit)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
       ${!validated && hint.length ? `<div class="alert info">Les factures de vente lues ce mois contiennent de la TVA à ${hint.map((v) => `<b>${v.rate} %</b> (base ${money(v.base)}, TVA ${money(v.vat)})`).join(' et ')}, mais la rubrique correspondante est vide : toute la TVA collectée est sur la ligne 19 %. Utilisez un sous-compte par taux, ou saisissez le montant de la rubrique.</div>` : ''}
       ${d.settlements_excluded ? `<p class="small muted">${d.settlements_excluded} écriture(s) de paiement ou de liquidation d'impôts (uniquement des comptes 43…, 4468 et de trésorerie) sont écartées du calcul.</p>` : ''}
       <div class="decl-config-row">
-        <button id="decl-config" class="decl-config-btn${declConfig ? ' open' : ''}" aria-expanded="${declConfig}" aria-controls="decl-config-panel">⚙ Configuration DM <span aria-hidden="true">${declConfig ? '▴' : '▾'}</span></button>
-        <div class="small muted">Rubriques, comptes repris et vérification · <span class="decl-progress${nDone === nCheck ? ' done' : ''}">✓ ${nDone}/${nCheck} vérifiées</span></div>
+        <a class="btn decl-config-btn" href="#/declaration-config">⚙ Configuration DM</a>
+        <div class="small muted">Comptes repris par chaque rubrique, enregistrés pour ce client · copiables vers d'autres clients</div>
+        <button id="decl-config" class="small ghost" aria-expanded="${declConfig}" aria-controls="decl-config-panel">${declConfig ? '▴' : '▾'} Vérifier les rubriques du mois <span class="decl-progress${nDone === nCheck ? ' done' : ''}">✓ ${nDone}/${nCheck}</span></button>
       </div>
       <div id="decl-config-panel" ${declConfig ? '' : 'hidden'}>
-        <nav class="tabs etat-tabs decl-nav" aria-label="Rubriques de la déclaration">${navItems.map((n, i) => `<button data-go="${n.id}" class="${i === 0 ? 'active' : ''}">${esc(n.label)}${n.amount !== undefined ? ` <span class="decl-nav-amt">${money(n.amount)}</span>` : ''}</button>`).join('')}</nav>
         <label class="small decl-all"><input type="checkbox" id="decl-all" ${declAll ? 'checked' : ''}> Afficher toutes les rubriques du formulaire (pour affecter des comptes)</label>
         ${d.sections.map(sectionCard).join('')}
       </div>
@@ -2895,9 +2883,8 @@ async function viewDeclaration() {
   q('#decl-config').addEventListener('click', (e) => {
     declConfig = !declConfig;
     const b = e.currentTarget;
-    b.classList.toggle('open', declConfig);
     b.setAttribute('aria-expanded', String(declConfig));
-    b.querySelector('span').textContent = declConfig ? '▴' : '▾';
+    b.firstChild.textContent = `${declConfig ? '▴' : '▾'} Vérifier les rubriques du mois `;
     q('#decl-config-panel').hidden = !declConfig;
     if (declConfig) q('#decl-config-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
@@ -2932,7 +2919,7 @@ async function viewDeclaration() {
     act(() => saveDraft({ overrides: o }));
   });
   q('#decl-validate')?.addEventListener('click', () => act(async () => {
-    if (nDone < nCheck) { if (!declConfig) q('#decl-config').click(); throw new Error(`Cochez d'abord les ${nCheck - nDone} rubrique(s) restante(s) dans « Configuration DM ».`); }
+    if (nDone < nCheck) { if (!declConfig) q('#decl-config').click(); throw new Error(`Cochez d'abord les ${nCheck - nDone} rubrique(s) restante(s) dans « Vérifier les rubriques du mois ».`); }
     if (d.drafts && !confirm(`${d.drafts} écriture(s) du mois sont encore « À vérifier ». Valider quand même la déclaration ?`)) return;
     await api(`/companies/${c.id}/declaration/${d.month}/validate`, { method: 'POST' });
     toast('Déclaration validée : le formulaire officiel est prêt en bas de page');
@@ -3450,6 +3437,121 @@ async function viewControles() {
 }
 
 // --- Échéancier & lettrage ---------------------------------------------------------
+
+// --- Configuration DM : comptes repris par chaque rubrique, pour ce client (tous les mois) ---
+async function viewDeclarationConfig() {
+  const c = company();
+  const cfg = await api(`/companies/${c.id}/declaration-config`);
+  const others = state.companies.filter((x) => x.id !== c.id && x.role !== 'client');
+  const list = (v) => v.split(/[\s,;]+/).map((t) => t.trim()).filter(Boolean);
+  const used = (x) => x.custom || x.amount.length || x.base.length;
+  const row = (x) => `<tr data-id="${x.id}" class="${used(x) ? '' : 'cfg-empty'}">
+      <td class="muted">${esc(x.n)}</td>
+      <td>${esc(x.fr)}<div class="small muted" dir="rtl" lang="ar">${esc(x.ar)}</div></td>
+      <td><input class="mono c-amount" value="${esc(x.amount.join(', '))}" placeholder="aucun compte" aria-label="Comptes du montant"></td>
+      <td><input class="mono c-base" value="${esc(x.base.join(', '))}" placeholder="—" aria-label="Comptes de la base"></td>
+      <td><select class="c-calc" aria-label="Calcul"><option value="comptes"${x.calc === 'comptes' ? ' selected' : ''}>Lu sur les comptes</option><option value="taux"${x.calc === 'taux' ? ' selected' : ''}>Base × taux</option></select></td>
+      <td><input class="c-rate" type="number" step="0.01" min="0" max="100" value="${x.rate ?? ''}" aria-label="Taux %"></td>
+      <td class="c-state">${x.custom ? '<span class="badge review">modifiée</span> <button class="ghost small c-reset" title="Revenir aux comptes par défaut">↺ Défaut</button>' : '<span class="small muted">par défaut</span>'}</td>
+    </tr>`;
+  const sections = cfg.sections.map((sec) => {
+    const rows = cfg.rubriques.filter((x) => x.section === sec.id);
+    if (!rows.length) return '';
+    return `<div class="card decl-anchor" id="cfg-sec-${sec.id}">
+      <div class="row"><h3 style="margin:0">${esc(sec.fr)}</h3><span class="small muted" dir="rtl" lang="ar">${esc(sec.ar)}</span></div>
+      <div class="table-wrap"><table class="decl-table cfg-table">
+        <thead><tr><th>N°</th><th>Rubrique</th><th>Comptes du montant</th><th>Comptes de la base</th><th>Calcul</th><th>Taux %</th><th></th></tr></thead>
+        <tbody>${rows.map(row).join('')}</tbody></table></div></div>`;
+  }).join('');
+  const nCustom = cfg.rubriques.filter((x) => x.custom).length;
+  main().innerHTML = `
+    <div class="decl-sticky no-print">
+      <div class="page-head"><a class="btn small" href="#/declaration">← Déclaration</a><h1>⚙ Configuration DM</h1>
+        <span class="cfg-dirty small" hidden>● Modifications non enregistrées</span>
+        <span class="spacer"></span>
+        ${others.length ? '<button class="small" id="cfg-copy">📋 Dupliquer vers d\'autres clients</button>' : ''}
+        <button class="small primary" id="cfg-save">💾 Enregistrer la configuration</button>
+      </div>
+      <nav class="tabs etat-tabs decl-nav" aria-label="Sections">${cfg.sections.filter((sec) => cfg.rubriques.some((x) => x.section === sec.id)).map((sec, i) => `<button data-go="cfg-sec-${sec.id}" class="${i === 0 ? 'active' : ''}">${esc(DECL_NAV[sec.id] || sec.fr)}</button>`).join('')}</nav>
+    </div>
+    <div class="card">
+      <h2 style="margin:0 0 4px">${esc(c.name)}</h2>
+      <p class="small muted" style="margin:0">Chaque rubrique de la déclaration mensuelle reprend ces comptes. La configuration est <b>enregistrée pour ce client</b> et sert à toutes ses déclarations, tous les mois, tant que vous ne la changez pas.
+        ${nCustom ? `${nCustom} rubrique(s) modifiée(s)` : 'Configuration par défaut'}${cfg.saved_at ? ` · enregistrée le ${new Date(cfg.saved_at).toLocaleString('fr-FR')}` : ''}.</p>
+      <p class="small muted" style="margin:6px 0 0">Préfixes de comptes séparés par des virgules (ex. <span class="mono">4321, 4323</span>) ; « <span class="mono">-436712</span> » exclut un compte. « Base × taux » calcule le montant à partir de la base.</p>
+      <label class="small decl-all"><input type="checkbox" id="cfg-all" ${declAll ? 'checked' : ''}> Afficher aussi les rubriques sans compte</label>
+    </div>
+    <div class="cfg-wrap${declAll ? ' show-all' : ''}">${sections}</div>`;
+
+  const q = (sel) => main().querySelector(sel);
+  let dirty = false;
+  const markDirty = () => { dirty = true; q('.cfg-dirty').hidden = false; };
+  main().querySelectorAll('.cfg-table input, .cfg-table select').forEach((el) => el.addEventListener('input', markDirty));
+  q('#cfg-all').addEventListener('change', (e) => { declAll = e.target.checked; q('.cfg-wrap').classList.toggle('show-all', declAll); });
+  main().querySelectorAll('.c-reset').forEach((b) => b.addEventListener('click', () => {
+    const tr = b.closest('tr');
+    const def = cfg.rubriques.find((x) => x.id === tr.dataset.id).default;
+    tr.querySelector('.c-amount').value = def.amount.join(', ');
+    tr.querySelector('.c-base').value = def.base.join(', ');
+    tr.querySelector('.c-calc').value = def.calc;
+    tr.querySelector('.c-rate').value = def.rate ?? '';
+    tr.querySelector('.c-state').innerHTML = '<span class="small muted">par défaut (à enregistrer)</span>';
+    markDirty();
+  }));
+  const navBtns = [...main().querySelectorAll('[data-go]')];
+  main().style.setProperty('--decl-bar', `${q('.decl-sticky').offsetHeight}px`);
+  navBtns.forEach((b) => b.addEventListener('click', () => {
+    navBtns.forEach((x) => x.classList.toggle('active', x === b));
+    q(`#${b.dataset.go}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
+  const save = async () => {
+    const rubriques = {};
+    main().querySelectorAll('.cfg-table tr[data-id]').forEach((tr) => {
+      rubriques[tr.dataset.id] = {
+        amount: list(tr.querySelector('.c-amount').value), base: list(tr.querySelector('.c-base').value),
+        calc: tr.querySelector('.c-calc').value, rate: tr.querySelector('.c-rate').value,
+      };
+    });
+    await api(`/companies/${c.id}/declaration-config`, { method: 'PUT', body: { rubriques } });
+  };
+  q('#cfg-save').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    try { await save(); toast(`Configuration DM enregistrée pour ${c.name}`); viewDeclarationConfig(); } catch (e) { toast(e.message, 'error'); btn.disabled = false; }
+  });
+  q('#cfg-copy')?.addEventListener('click', () => {
+    const m = openModal('Dupliquer la configuration DM', `
+      <p class="small muted" style="margin-top:0">La configuration de <b>${esc(c.name)}</b> remplace celle des clients cochés.${dirty ? ' Vos modifications en cours seront d\'abord enregistrées.' : ''}</p>
+      <div class="row" style="gap:8px;margin-bottom:8px"><input type="search" id="cp-q" placeholder="Rechercher un client…" style="flex:1"><button class="small ghost" id="cp-all">Tout cocher</button></div>
+      <div class="cp-list">${others.map((o) => `<label class="cp-item"><input type="checkbox" value="${o.id}"> <span>${esc(o.name)}</span>${o.matricule_fiscal ? ` <span class="small muted">${esc(o.matricule_fiscal)}</span>` : ''}</label>`).join('')}</div>
+      <div class="row" style="margin-top:14px"><span class="small muted" id="cp-n">0 client coché</span><span class="spacer"></span><button class="ghost" data-close>Annuler</button><button class="primary" id="cp-go" disabled>Copier la configuration</button></div>`, { width: 560 });
+    const el = m.el;
+    const boxes = [...el.querySelectorAll('.cp-item input')];
+    const count = () => {
+      const n = boxes.filter((b) => b.checked).length;
+      el.querySelector('#cp-n').textContent = `${n} client${n > 1 ? 's' : ''} coché${n > 1 ? 's' : ''}`;
+      el.querySelector('#cp-go').disabled = !n;
+    };
+    boxes.forEach((b) => b.addEventListener('change', count));
+    el.querySelector('#cp-q').addEventListener('input', (e) => {
+      const t = e.target.value.trim().toLowerCase();
+      el.querySelectorAll('.cp-item').forEach((it) => { it.hidden = Boolean(t) && !it.textContent.toLowerCase().includes(t); });
+    });
+    el.querySelector('#cp-all').addEventListener('click', () => { const vis = boxes.filter((b) => !b.closest('.cp-item').hidden); const all = vis.every((b) => b.checked); vis.forEach((b) => { b.checked = !all; }); count(); });
+    el.querySelector('#cp-go').addEventListener('click', async (ev) => {
+      const to = boxes.filter((b) => b.checked).map((b) => Number(b.value));
+      if (!confirm(`Remplacer la configuration DM de ${to.length} client(s) par celle de ${c.name} ?`)) return;
+      ev.currentTarget.disabled = true;
+      try {
+        if (dirty) await save();
+        const r = await api(`/companies/${c.id}/declaration-config/copy`, { method: 'POST', body: { to } });
+        m.close();
+        toast(`Configuration copiée vers ${r.companies} client(s)`);
+        if (dirty) viewDeclarationConfig();
+      } catch (e) { toast(e.message, 'error'); ev.currentTarget.disabled = false; }
+    });
+  });
+}
 
 async function viewEcheancier() {
   const c = company();

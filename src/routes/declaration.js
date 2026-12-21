@@ -2,14 +2,14 @@
 // comptes, paramétrage des comptes par société, validation des rubriques puis de la déclaration.
 
 import { Router } from 'express';
-import { query } from '../db.js';
-import { requireAuth, loadCompany, requireCabinet } from '../auth.js';
+import { query, withTransaction } from '../db.js';
+import { requireAuth, loadCompany, requireCabinet, companyRole } from '../auth.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { localCurrencySql } from '../accounting/entries.js';
 import { loadPlan } from '../accounting/plan.js';
 import { accountLabel } from '../accounting/plan-comptable.js';
 import { deadline } from '../accounting/declaration.js';
-import { computeForm, needsCheck, SECTIONS, RUBRIQUE_IDS, cleanSpec } from '../accounting/declaration-form.js';
+import { computeForm, needsCheck, SECTIONS, RUBRIQUES, RUBRIQUE_IDS, cleanSpec } from '../accounting/declaration-form.js';
 import { declarationPdf } from '../accounting/declaration-pdf.js';
 
 export const declarationRouter = Router();
@@ -279,13 +279,26 @@ declarationRouter.get('/companies/:companyId/declaration/:month/pdf', loadCompan
 });
 
 // Paramétrage : comptes repris par une rubrique (pour cette société, tous les mois).
+function mappingConfig(body) {
+  const config = { amount: cleanSpec(body?.amount), base: cleanSpec(body?.base) };
+  if (body?.calc === 'taux' || body?.calc === 'comptes') config.calc = body.calc;
+  const rate = Number(body?.rate);
+  if (body?.rate !== undefined && body?.rate !== null && body?.rate !== '' && Number.isFinite(rate) && rate >= 0 && rate <= 100) config.rate = rate;
+  return config;
+}
+
+// Une configuration identique au défaut du formulaire n'est pas enregistrée (la rubrique
+// suivra les améliorations du défaut).
+function isDefault(def, config) {
+  const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  return same(config.amount, def.amount) && same(config.base, def.base)
+    && (config.calc ?? def.calc) === def.calc && (config.rate ?? def.rate ?? null) === (def.rate ?? null);
+}
+
 declarationRouter.put('/companies/:companyId/declaration-mapping/:rubrique', loadCompany, requireCabinet, async (req, res) => {
   const id = req.params.rubrique;
   if (!RUBRIQUE_IDS.has(id)) return res.status(404).json({ error: 'Rubrique inconnue' });
-  const config = { amount: cleanSpec(req.body?.amount), base: cleanSpec(req.body?.base) };
-  if (req.body?.calc === 'taux' || req.body?.calc === 'comptes') config.calc = req.body.calc;
-  const rate = Number(req.body?.rate);
-  if (req.body?.rate !== undefined && req.body?.rate !== null && req.body?.rate !== '' && Number.isFinite(rate) && rate >= 0 && rate <= 100) config.rate = rate;
+  const config = mappingConfig(req.body);
   await query(
     `INSERT INTO declaration_mappings (company_id, rubrique, config) VALUES ($1, $2, $3)
      ON CONFLICT (company_id, rubrique) DO UPDATE SET config = EXCLUDED.config, updated_at = now()`,
@@ -297,6 +310,66 @@ declarationRouter.put('/companies/:companyId/declaration-mapping/:rubrique', loa
 declarationRouter.delete('/companies/:companyId/declaration-mapping/:rubrique', loadCompany, requireCabinet, async (req, res) => {
   await query('DELETE FROM declaration_mappings WHERE company_id = $1 AND rubrique = $2', [req.company.id, req.params.rubrique]);
   res.json({ ok: true });
+});
+
+// Configuration DM complète, enregistrée en une fois pour la société (tous les mois).
+declarationRouter.get('/companies/:companyId/declaration-config', loadCompany, requireCabinet, async (req, res) => {
+  const custom = await customMappings(req.company.id);
+  const { rows } = await query('SELECT max(updated_at) AS at FROM declaration_mappings WHERE company_id = $1', [req.company.id]);
+  res.json({
+    sections: SECTIONS,
+    saved_at: rows[0].at,
+    rubriques: RUBRIQUES.map((d) => {
+      const c = custom[d.id];
+      return {
+        id: d.id, section: d.section, n: d.n, fr: d.fr, ar: d.ar,
+        amount: c?.amount ?? d.amount, base: c?.base ?? d.base, calc: c?.calc ?? d.calc, rate: c?.rate ?? d.rate,
+        custom: Boolean(c), default: { amount: d.amount, base: d.base, calc: d.calc, rate: d.rate },
+      };
+    }),
+  });
+});
+
+declarationRouter.put('/companies/:companyId/declaration-config', loadCompany, requireCabinet, async (req, res) => {
+  const input = req.body?.rubriques && typeof req.body.rubriques === 'object' ? req.body.rubriques : {};
+  let saved = 0;
+  await withTransaction(async (client) => {
+    for (const d of RUBRIQUES) {
+      if (!input[d.id]) continue;
+      const config = mappingConfig(input[d.id]);
+      if (isDefault(d, config)) {
+        await client.query('DELETE FROM declaration_mappings WHERE company_id = $1 AND rubrique = $2', [req.company.id, d.id]);
+      } else {
+        await client.query(
+          `INSERT INTO declaration_mappings (company_id, rubrique, config) VALUES ($1, $2, $3)
+           ON CONFLICT (company_id, rubrique) DO UPDATE SET config = EXCLUDED.config, updated_at = now()`,
+          [req.company.id, d.id, JSON.stringify(config)]
+        );
+        saved++;
+      }
+    }
+  });
+  res.json({ ok: true, custom: saved });
+});
+
+// Copie la configuration DM de cette société vers d'autres sociétés du cabinet (remplace la leur).
+declarationRouter.post('/companies/:companyId/declaration-config/copy', loadCompany, requireCabinet, async (req, res) => {
+  const ids = [...new Set((Array.isArray(req.body?.to) ? req.body.to : []).map(Number).filter((n) => Number.isInteger(n) && n > 0 && n !== req.company.id))].slice(0, 500);
+  if (!ids.length) return res.status(400).json({ error: 'Choisissez au moins un client.' });
+  for (const id of ids) {
+    const role = await companyRole(req.user.id, id);
+    if (!role || role.role === 'client') return res.status(403).json({ error: `Société ${id} : accès refusé.` });
+  }
+  const { rows: source } = await query('SELECT rubrique, config FROM declaration_mappings WHERE company_id = $1', [req.company.id]);
+  await withTransaction(async (client) => {
+    for (const id of ids) {
+      await client.query('DELETE FROM declaration_mappings WHERE company_id = $1', [id]);
+      for (const r of source) {
+        await client.query('INSERT INTO declaration_mappings (company_id, rubrique, config) VALUES ($1, $2, $3)', [id, r.rubrique, JSON.stringify(r.config)]);
+      }
+    }
+  });
+  res.json({ ok: true, companies: ids.length, rubriques: source.length });
 });
 
 async function assertDraft(companyId, month, res) {
