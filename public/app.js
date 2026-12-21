@@ -1194,7 +1194,10 @@ async function viewDocument(id) {
     </div>
     ${bankTable ? `<div class="bank-section">${entriesBlock}</div>` : ''}`;
 
-  main().querySelectorAll('.entry-card').forEach((card) => bindEntryEditor(card, entries.find((x) => x.id === Number(card.dataset.entry))));
+  main().querySelectorAll('.entry-card').forEach((card) => bindEntryEditor(card, entries.find((x) => x.id === Number(card.dataset.entry)), {
+    // Une écriture de ce document a aussi reçu le changement : on recharge la page.
+    onApplied: (ids) => { if (ids.some((x) => entries.some((e) => e.id === x))) viewDocument(id); },
+  }));
   if (bankTable) bindBankTable(doc, entries, () => viewDocument(id));
   main().querySelector('#bank-view-toggle')?.addEventListener('click', () => {
     bankView = bankView === 'table' ? 'detail' : 'table';
@@ -2130,7 +2133,7 @@ function entryEditor(e) {
   </div>`;
 }
 
-function bindEntryEditor(card, entry = {}) {
+function bindEntryEditor(card, entry = {}, opts = {}) {
   const id = card.dataset.entry;
   const recompute = () => {
     let d = 0, c = 0;
@@ -2208,6 +2211,9 @@ function bindEntryEditor(card, entry = {}) {
       setLocked(true);
       await afterAccountsSync(r);
       refreshCompanyCounts();
+      const before = entry.lines || [];
+      if (r.entry) Object.assign(entry, r.entry);
+      proposeSimilarChanges({ before, entry: { ...entry, id: Number(id), lines: r.entry?.lines || lines }, onApplied: opts.onApplied });
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -2367,6 +2373,141 @@ function bindJournalBulk(c, entries, shown) {
   refresh();
 }
 
+// --- Même changement sur les écritures semblables --------------------------------
+// Après la correction d'une écriture (compte remplacé, ligne ajoutée comme le droit de
+// timbre), on propose de faire la même chose sur les autres écritures concernées :
+// celles du même tiers sont cochées d'office, les autres sont listées à part.
+
+const millimes = (v) => Math.round((Number(String(v ?? '').replace(',', '.')) || 0) * 1000);
+
+// Changements entre deux versions des lignes : remplacements de compte et lignes ajoutées.
+function entryChanges(before = [], after = []) {
+  const acc = (l) => String(l.account || '').trim();
+  const sums = (lines) => {
+    const m = new Map();
+    for (const l of lines) {
+      const a = acc(l);
+      if (!a) continue;
+      const t = m.get(a) || { d: 0, c: 0, label: '' };
+      t.d += millimes(l.debit); t.c += millimes(l.credit); t.label ||= l.account_label || '';
+      m.set(a, t);
+    }
+    return m;
+  };
+  const b = sums(before), a = sums(after);
+  const gone = [...b.keys()].filter((k) => !a.has(k));
+  const added = [...a.keys()].filter((k) => !b.has(k));
+  const out = [];
+  // Remplacement : un compte disparu et un compte apparu avec les mêmes montants.
+  for (const from of gone) {
+    const to = added.find((k) => a.get(k).d === b.get(from).d && a.get(k).c === b.get(from).c && !out.some((o) => o.account === k));
+    if (to) out.push({ action: 'replace_account', from, account: to, account_label: a.get(to).label });
+  }
+  // Ligne ajoutée : son montant est compensé par la hausse d'un compte déjà présent, côté opposé.
+  for (const k of added) {
+    if (out.some((o) => o.account === k)) continue;
+    const t = a.get(k);
+    if (!!t.d === !!t.c) continue;
+    const side = t.d ? 'D' : 'C';
+    const amount = t.d || t.c;
+    const bal = [...a.keys()].find((x) => b.has(x) && (side === 'D' ? a.get(x).c - b.get(x).c : a.get(x).d - b.get(x).d) === amount);
+    if (!bal) continue;
+    const prefix = /^[45]/.test(bal) ? bal.slice(0, 2) : bal;
+    out.push({ action: 'add_line', account: k, account_label: t.label, amount: amount / 1000, side, balance_prefix: prefix, balance_account: bal });
+  }
+  return out;
+}
+
+const tiersAccountOf = (lines = []) => (lines.find((l) => /^4[01]/.test(String(l.account || ''))) || {}).account || '';
+
+async function proposeSimilarChanges({ before, entry, onApplied }) {
+  if (isClient() || !state.companyId) return;
+  const changes = entryChanges(before, entry.lines || []);
+  if (!changes.length) return;
+  let all;
+  try {
+    ({ entries: all } = await api(`/companies/${state.companyId}/entries?from=&to=`));
+  } catch { return; }
+  for (const ch of changes) {
+    const others = all.filter((e) => e.id !== entry.id && (ch.action === 'replace_account'
+      ? e.lines.some((l) => l.account === ch.from)
+      : !e.lines.some((l) => l.account === ch.account)
+        && e.journal === entry.journal
+        && e.lines.some((l) => String(l.account).startsWith(ch.balance_prefix) && (ch.side === 'D' ? Number(l.credit) > 0 : Number(l.debit) > 0))));
+    if (!others.length) continue;
+    // Une proposition à la fois : la suivante s'ouvre quand celle-ci est fermée.
+    const done = await similarChangeModal(ch, entry, others);
+    if (done?.length) onApplied?.(done);
+  }
+}
+
+function similarChangeModal(ch, entry, others) {
+  return new Promise((resolve) => {
+    const tiers = tiersAccountOf(entry.lines);
+    const sig = bankSig(entry.label);
+    const same = (e) => (tiers ? e.lines.some((l) => l.account === tiers) : Boolean(sig) && bankSig(e.label) === sig);
+    const near = others.filter(same);
+    const rest = others.filter((e) => !same(e)).slice(0, 300);
+    const accTxt = (a, l) => `<b class="mono">${esc(a)}</b> ${esc(l || accountLabelOf(a))}`;
+    const what = ch.action === 'replace_account'
+      ? `Vous avez remplacé ${accTxt(ch.from)} par ${accTxt(ch.account, ch.account_label)}.`
+      : `Vous avez ajouté la ligne ${accTxt(ch.account, ch.account_label)} de <b>${money(ch.amount)}</b> au ${ch.side === 'D' ? 'débit' : 'crédit'}, équilibrée sur ${accTxt(ch.balance_account)}.`;
+    const amountOf = (e) => money(e.lines.reduce((s, l) => s + Number(l.debit || 0), 0));
+    const tiersOf = (e) => { const t = e.lines.find((l) => /^4[01]/.test(l.account)); return t ? `${t.account} ${t.account_label || ''}` : (e.partner || ''); };
+    const row = (e, on) => `<tr><td><input type="checkbox" class="sim-pick" value="${e.id}"${on ? ' checked' : ''} aria-label="Appliquer à cette écriture"></td>
+      <td class="nowrap">${fmtDate(e.entry_date)}</td><td>${e.journal}</td>
+      <td>${esc(e.label)}${e.piece_ref ? ` <span class="small muted">· ${esc(e.piece_ref)}</span>` : ''}${e.document_id ? ` <a class="small" href="#/documents/${e.document_id}" target="_blank">pièce</a>` : ''}</td>
+      <td class="small">${esc(tiersOf(e))}</td><td class="num">${amountOf(e)}</td><td class="nowrap">${entryBadge(e)}</td></tr>`;
+    const table = (list, on) => `<div class="table-wrap" style="max-height:260px;overflow:auto"><table class="sim-table">
+      <thead><tr><th></th><th>Date</th><th>Jnl</th><th>Libellé</th><th>Tiers</th><th class="num">Montant</th><th></th></tr></thead>
+      <tbody>${list.map((e) => row(e, on)).join('')}</tbody></table></div>`;
+    const m = openModal('Même changement sur d\'autres écritures ?', `<div class="modal-pad">
+      <p style="margin-top:0">${what}</p>
+      <p class="small muted">Cochez les écritures qui doivent recevoir le même changement.</p>
+      ${near.length ? `<h3 style="margin:10px 0 6px">${tiers ? `Même tiers · ${esc(tiers)} ${esc(accountLabelOf(tiers))}` : 'Écritures semblables'} (${near.length})</h3>${table(near, true)}` : ''}
+      ${rest.length ? `<details ${near.length ? '' : 'open'} style="margin-top:10px"><summary><b>Autres écritures concernées (${rest.length}${others.length - near.length > rest.length ? ` sur ${others.length - near.length}` : ''})</b></summary>
+        <label class="small" style="display:block;margin:6px 0"><input type="checkbox" id="sim-rest-all"> Tout cocher</label>${table(rest, false)}</details>` : ''}
+      <div class="row" style="margin-top:14px"><span class="small muted" id="sim-count"></span><span class="spacer"></span>
+        <button class="ghost" data-close>Ne rien changer</button><button class="primary" id="sim-go">Appliquer</button></div></div>`, { width: 860 });
+    const el = m.el;
+    let result = null;
+    const picks = () => [...el.querySelectorAll('.sim-pick:checked')].map((x) => Number(x.value));
+    const go = el.querySelector('#sim-go');
+    const refresh = () => {
+      const n = picks().length;
+      el.querySelector('#sim-count').textContent = `${n} écriture${n > 1 ? 's' : ''} cochée${n > 1 ? 's' : ''}`;
+      go.textContent = n ? `Appliquer à ${n} écriture${n > 1 ? 's' : ''}` : 'Appliquer';
+      go.disabled = !n;
+    };
+    el.querySelectorAll('.sim-pick').forEach((x) => x.addEventListener('change', refresh));
+    el.querySelector('#sim-rest-all')?.addEventListener('change', (ev) => {
+      el.querySelectorAll('details .sim-pick').forEach((x) => { x.checked = ev.target.checked; });
+      refresh();
+    });
+    // Fermeture (bouton, Échap, clic à côté) : on rend la main à la proposition suivante.
+    new MutationObserver((_, obs) => { if (!el.isConnected) { obs.disconnect(); resolve(result); } }).observe(document.body, { childList: true });
+    go.addEventListener('click', async () => {
+      const ids = picks();
+      if (!ids.length) return;
+      go.disabled = true;
+      try {
+        const body = { entry_ids: ids, action: ch.action, account: ch.account, account_label: ch.account_label || '' };
+        if (ch.action === 'replace_account') body.from = ch.from;
+        else Object.assign(body, { amount: ch.amount, side: ch.side, balance_prefix: ch.balance_prefix, skip_if_present: true, label: accountLabelOf(ch.account) });
+        const r = await api(`/companies/${state.companyId}/entries/bulk`, { method: 'POST', body });
+        toast(`${r.changed} écriture${r.changed > 1 ? 's' : ''} modifiée${r.changed > 1 ? 's' : ''}${r.skipped.length ? `, ${r.skipped.length} ignorée${r.skipped.length > 1 ? 's' : ''}` : ''}`);
+        result = ids.filter((x) => !r.skipped.some((k) => k.id === x));
+        refreshCompanyCounts();
+        m.close();
+      } catch (err) {
+        toast(err.message, 'error');
+        go.disabled = false;
+      }
+    });
+    refresh();
+  });
+}
+
 function openBulkModal(c, action, list) {
   const ids = list.map((e) => e.id);
   // Comptes présents dans les écritures choisies (le plus fréquent d'abord).
@@ -2392,9 +2533,9 @@ function openBulkModal(c, action, list) {
         <input id="bk-bal-other" class="mono" placeholder="Début du compte, ex. 4011" style="margin-top:6px" hidden>
         <div class="small muted">Cette ligne augmente du même montant, du côté opposé, pour garder l'écriture équilibrée.</div></div>
       <label class="small"><input type="checkbox" id="bk-skip" checked> Ignorer les écritures qui ont déjà ce compte</label>`;
-  const m = openModal(action === 'replace_account' ? '⇄ Remplacer un compte' : '＋ Ajouter une ligne', `${body}
+  const m = openModal(action === 'replace_account' ? '⇄ Remplacer un compte' : '＋ Ajouter une ligne', `<div class="modal-pad">${body}
     <div class="alert info small" id="bk-preview" hidden></div>
-    <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="ghost" data-close>Annuler</button><button class="primary" id="bk-go">Vérifier</button></div>`, { width: 600 });
+    <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="ghost" data-close>Annuler</button><button class="primary" id="bk-go">Vérifier</button></div></div>`, { width: 600 });
   const el = m.el;
   const acc = el.querySelector('#bk-acc');
   const accLabel = el.querySelector('#bk-acc-label');
@@ -2655,6 +2796,7 @@ function openEntryModal(entry, onSaved, defaults = {}) {
       await afterAccountsSync(r);
       close();
       onSaved?.();
+      if (!isNew) proposeSimilarChanges({ before: e.lines || [], entry: { ...e, ...(r.entry || {}), id: e.id, lines: r.entry?.lines || lines }, onApplied: () => onSaved?.() });
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -3748,11 +3890,11 @@ async function viewDeclarationConfig() {
     try { await save(); toast(`Configuration DM enregistrée pour ${c.name}`); viewDeclarationConfig(); } catch (e) { toast(e.message, 'error'); btn.disabled = false; }
   });
   q('#cfg-copy')?.addEventListener('click', () => {
-    const m = openModal('Dupliquer la configuration DM', `
+    const m = openModal('Dupliquer la configuration DM', `<div class="modal-pad">
       <p class="small muted" style="margin-top:0">La configuration de <b>${esc(c.name)}</b> remplace celle des clients cochés.${dirty ? ' Vos modifications en cours seront d\'abord enregistrées.' : ''}</p>
       <div class="row" style="gap:8px;margin-bottom:8px"><input type="search" id="cp-q" placeholder="Rechercher un client…" style="flex:1"><button class="small ghost" id="cp-all">Tout cocher</button></div>
       <div class="cp-list">${others.map((o) => `<label class="cp-item"><input type="checkbox" value="${o.id}"> <span>${esc(o.name)}</span>${o.matricule_fiscal ? ` <span class="small muted">${esc(o.matricule_fiscal)}</span>` : ''}</label>`).join('')}</div>
-      <div class="row" style="margin-top:14px"><span class="small muted" id="cp-n">0 client coché</span><span class="spacer"></span><button class="ghost" data-close>Annuler</button><button class="primary" id="cp-go" disabled>Copier la configuration</button></div>`, { width: 560 });
+      <div class="row" style="margin-top:14px"><span class="small muted" id="cp-n">0 client coché</span><span class="spacer"></span><button class="ghost" data-close>Annuler</button><button class="primary" id="cp-go" disabled>Copier la configuration</button></div></div>`, { width: 560 });
     const el = m.el;
     const boxes = [...el.querySelectorAll('.cp-item input')];
     const count = () => {
