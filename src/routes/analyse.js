@@ -7,7 +7,7 @@ import {
   bilanTN, resultatTN, sigTN, fluxTN, fluxDirectTN, treasury, openingBalances, immobilisationsNote, capitauxNote, netResult, detailNotes,
 } from '../accounting/etats-tn.js';
 import {
-  runLettrage, clearLettrage, echeancier, immobilisationsWithSchedule, generateDotations, runControls, syncImmobilisations,
+  runLettrage, clearLettrage, lettrageLetters, echeancier, immobilisationsWithSchedule, generateDotations, runControls, syncImmobilisations,
 } from '../accounting/automation.js';
 import { aiConfigured } from '../ai/extract.js';
 import { openingFilter } from '../accounting/opening.js';
@@ -34,13 +34,15 @@ analyseRouter.delete('/companies/:companyId/lettrage/:code', async (req, res) =>
 
 analyseRouter.get('/companies/:companyId/lettrage', async (req, res) => {
   const { rows } = await query(
-    `SELECT l.id, l.account, l.third_party, l.label, l.debit, l.credit, l.lettrage, e.journal, e.document_id,
+    `SELECT l.id, l.account, l.third_party, l.label, l.debit, l.credit, l.lettrage, e.journal, e.document_id, e.piece_ref,
             to_char(e.entry_date, 'YYYY-MM-DD') AS date
        FROM entry_lines l JOIN entries e ON e.id = l.entry_id
       WHERE e.company_id = $1 AND COALESCE(e.opening, '') NOT IN ('auto', 'exercice', 'reprise') AND (l.account LIKE '401%' OR l.account LIKE '404%' OR l.account LIKE '411%')
       ORDER BY l.lettrage NULLS FIRST, e.entry_date, l.id`,
     [req.company.id]
   );
+  const letters = await lettrageLetters(req.company.id);
+  for (const r of rows) r.lettre = r.lettrage ? letters.get(r.lettrage) || r.lettrage : '';
   res.json({ lines: rows });
 });
 

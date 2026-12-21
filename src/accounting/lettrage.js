@@ -125,3 +125,11 @@ export function openItems(lines) {
   }
   return out;
 }
+
+// Lettre affichée d'un groupe de lettrage : A, B… Z, AA, AB… numérotées par compte, dans
+// l'ordre où les groupes ont été créés.
+export function letterOf(n) {
+  let s = '';
+  for (let k = n; k > 0; k = Math.floor((k - 1) / 26)) s = String.fromCharCode(65 + ((k - 1) % 26)) + s;
+  return s;
+}

@@ -9,6 +9,7 @@ import { afterChange } from '../worker.js';
 import { loadPlan } from '../accounting/plan.js';
 import { isAuxiliary, isBankAccountCode } from '../accounting/plan-resolve.js';
 import { openingFilter } from '../accounting/opening.js';
+import { lettrageLetters } from '../accounting/automation.js';
 import { ACCOUNTS, JOURNALS, DOC_TYPES, EXPENSE_CATEGORIES, BANK_CATEGORIES, accountLabel } from '../accounting/plan-comptable.js';
 
 export const entriesRouter = Router();
@@ -291,6 +292,11 @@ async function ledgerLines(req) {
       ORDER BY l.account, e.entry_date, e.mvt NULLS LAST, e.id, l.line_no`,
     params
   );
+  // Lettre du lettrage (A, B…) : la même sur toutes les lignes rapprochées ensemble.
+  if (rows.some((r) => r.lettrage)) {
+    const letters = await lettrageLetters(req.company.id);
+    for (const r of rows) r.lettre = r.lettrage ? letters.get(r.lettrage) || r.lettrage : '';
+  }
   return rows;
 }
 

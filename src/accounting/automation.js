@@ -3,7 +3,7 @@
 
 import { query, withTransaction } from '../db.js';
 import { toMillimes, fromMillimes } from './money.js';
-import { matchLines, openItems, tiersKey } from './lettrage.js';
+import { matchLines, openItems, tiersKey, letterOf } from './lettrage.js';
 import { isAuxiliary } from './plan-resolve.js';
 import { depreciationFor, dotationAccountFor } from './plan-comptable.js';
 import { loadPlan, accountFor } from './plan.js';
@@ -55,6 +55,21 @@ export async function runLettrage(companyId) {
     settled++;
   }
   return matches.length + settled;
+}
+
+// Lettres affichées (grand livre, exports, échéancier) : code de lettrage → « A », « B »…
+// Toutes les lignes d'un même lettrage portent la même lettre.
+export async function lettrageLetters(companyId) {
+  const { rows } = await query(
+    `WITH g AS (
+       SELECT l.lettrage, min(l.account) AS account, min(l.id) AS first
+         FROM entry_lines l JOIN entries e ON e.id = l.entry_id
+        WHERE e.company_id = $1 AND l.lettrage IS NOT NULL
+        GROUP BY l.lettrage)
+     SELECT lettrage, row_number() OVER (PARTITION BY account ORDER BY first)::int AS n FROM g`,
+    [companyId]
+  );
+  return new Map(rows.map((r) => [r.lettrage, letterOf(r.n)]));
 }
 
 export async function clearLettrage(companyId, code) {
