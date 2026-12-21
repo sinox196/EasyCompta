@@ -8,6 +8,7 @@
 // Avec une colonne Mvt, une écriture = journal + mois + Mvt ; sinon journal + date + pièce
 // (ou libellé sans pièce). Chaque écriture doit être équilibrée, sinon rien n'est importé.
 
+import { importedCodes } from '../accounting/lettrage.js';
 import { Router } from 'express';
 import multer from 'multer';
 import { query, withTransaction } from '../db.js';
@@ -234,6 +235,9 @@ ledgerImportRouter.post('/companies/:companyId/ledger/import', loadCompany, requ
           if (!l.third_party && (a.auxiliary ?? isAuxiliary(l.account))) l.third_party = a.label;
         }
         const ids = [];
+        // Lettres du fichier : propres à chaque compte, gardées seulement si le groupe est soldé.
+        const all = entries.flat();
+        importedCodes(all).forEach((code, i) => { all[i].lettrage = code; });
         for (const ls of entries) {
           const head = ls[0];
           // Le numéro de mouvement du fichier est gardé, sauf si le journal du mois a déjà

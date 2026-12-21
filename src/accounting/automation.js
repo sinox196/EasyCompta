@@ -3,7 +3,7 @@
 
 import { query, withTransaction } from '../db.js';
 import { toMillimes, fromMillimes } from './money.js';
-import { matchLines, openItems, partialGroups, tiersKey, letterOf } from './lettrage.js';
+import { matchLines, openItems, partialGroups, tiersKey, letterOf, TIERS_SQL, LETTRABLE_SQL, isClientAccount } from './lettrage.js';
 import { isAuxiliary } from './plan-resolve.js';
 import { depreciationFor, dotationAccountFor } from './plan-comptable.js';
 import { loadPlan, accountFor } from './plan.js';
@@ -32,8 +32,7 @@ export async function runLettrage(companyId) {
        FROM entry_lines l
        JOIN entries e ON e.id = l.entry_id
        LEFT JOIN documents d ON d.id = e.document_id
-      WHERE e.company_id = $1 AND l.lettrage IS NULL AND COALESCE(e.opening, '') NOT IN ('auto', 'exercice', 'reprise')
-        AND (l.account LIKE '401%' OR l.account LIKE '404%' OR l.account LIKE '411%')`,
+      WHERE e.company_id = $1 AND l.lettrage IS NULL AND ${LETTRABLE_SQL} AND ${TIERS_SQL}`,
     [companyId]
   );
   const { rows: aux } = await query('SELECT code FROM accounts WHERE company_id = $1 AND auxiliary', [companyId]);
@@ -53,7 +52,6 @@ export async function runLettrage(companyId) {
   for (const r of rows) {
     if (done.has(r.id) || (!Number(r.debit) && !Number(r.credit))) continue;
     const k = tiersKey(r.account, r.third_party, isAux(r.account));
-    if (k.endsWith('|')) continue; // compte collectif sans nom de tiers : on ne devine pas
     (byTiers.get(k) || byTiers.set(k, []).get(k)).push(r);
   }
   let settled = 0;
@@ -206,14 +204,14 @@ export async function generateDotations(companyId, year) {
 // Échéancier : factures non lettrées (donc non réglées), avec leur date d'échéance.
 export async function echeancier(companyId) {
   const { rows } = await query(
-    `SELECT l.id, l.account, l.third_party, l.debit, l.credit, l.lettrage, e.document_id, e.piece_ref,
+    `SELECT l.id, l.account, l.third_party, l.account_label AS line_label, l.debit, l.credit, l.lettrage, e.document_id, e.piece_ref,
             to_char(e.entry_date, 'YYYY-MM-DD') AS date, a.label AS account_label, COALESCE(a.auxiliary, false) AS auxiliary,
             NULLIF(d.extracted->'invoice'->>'due_date', '') AS due_date
        FROM entry_lines l JOIN entries e ON e.id = l.entry_id
        LEFT JOIN documents d ON d.id = e.document_id
        LEFT JOIN accounts a ON a.company_id = e.company_id AND a.code = l.account
-      WHERE e.company_id = $1 AND (l.lettrage IS NULL OR l.lettrage LIKE '%P' OR l.lettrage LIKE 'F%') AND COALESCE(e.opening, '') NOT IN ('auto', 'exercice', 'reprise')
-        AND (l.account LIKE '40%' OR l.account LIKE '411%')
+      WHERE e.company_id = $1 AND (l.lettrage IS NULL OR l.lettrage LIKE '%P' OR l.lettrage LIKE 'F%') AND ${LETTRABLE_SQL}
+        AND ${TIERS_SQL}
       ORDER BY e.entry_date, l.id`,
     [companyId]
   );
@@ -233,11 +231,11 @@ export async function echeancier(companyId) {
       d.setUTCDate(d.getUTCDate() + 30); // échéance par défaut : 30 jours
       due = d.toISOString().slice(0, 10);
     }
-    const isClient = r.account.startsWith('411');
+    const isClient = isClientAccount(r.account);
     items.push({
       line_id: r.id,
       type: isClient ? 'a_encaisser' : 'a_payer',
-      partner: r.third_party || r.account_label || r.account,
+      partner: r.third_party || r.account_label || r.line_label || r.account,
       account: r.account,
       amount: fromMillimes(o.remaining),
       total: fromMillimes(o.total),

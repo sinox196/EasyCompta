@@ -4,15 +4,20 @@
 
 import { partnerKey } from './entries.js';
 
-// Côté "facture" de chaque compte de tiers : 401/404 au crédit, 411 au débit.
-const SIDES = [
-  { prefix: '401', invoiceSide: 'credit' },
-  { prefix: '404', invoiceSide: 'credit' },
-  { prefix: '411', invoiceSide: 'debit' },
-];
+// Comptes lettrables : tous les comptes de tiers fournisseurs (40…) et clients (41…).
+// Côté "facture" : au crédit pour un fournisseur, au débit pour un client.
+export const TIERS_SQL = `(l.account LIKE '40%' OR l.account LIKE '41%')`;
+// Écritures prises en compte : toutes sauf les à-nouveaux recalculés à partir des années
+// déjà dans EasyCompta (« auto » : leurs lignes d'origine sont déjà lettrées) et la reprise
+// des charges et produits. L'OD de balance importée (« exercice ») compte : c'est souvent
+// la seule trace du solde des tiers en début d'exercice.
+export const LETTRABLE_SQL = `COALESCE(e.opening, '') NOT IN ('auto', 'reprise')`;
+
+export const isClientAccount = (account) => String(account).startsWith('41');
 
 export function sideFor(account) {
-  return SIDES.find((s) => account.startsWith(s.prefix)) || null;
+  if (!/^4[01]/.test(account)) return null;
+  return { prefix: account.slice(0, 3), invoiceSide: isClientAccount(account) ? 'debit' : 'credit' };
 }
 
 function key(name) {
@@ -34,7 +39,9 @@ function samePartner(a, b) {
  */
 export function matchLines(lines) {
   const matches = [];
-  for (const { prefix, invoiceSide } of SIDES) {
+  const prefixes = [...new Set(lines.map((l) => sideFor(l.account)?.prefix).filter(Boolean))].sort();
+  for (const prefix of prefixes) {
+    const { invoiceSide } = sideFor(prefix);
     // Tiers : le compte auxiliaire (40110001…) s'il y en a un, sinon le nom du tiers.
     const pool = lines.filter((l) => l.account.startsWith(prefix)).map((l) => ({ ...l, k: l.auxiliary ? `#${l.account}` : key(l.third_party) }));
     const amountOf = (l, side) => (side === 'debit' ? l.debit : l.credit);
@@ -45,8 +52,8 @@ export function matchLines(lines) {
 
     for (const pay of payments) {
       const amount = amountOf(pay, paySide);
-      // Factures du même tiers (ou toutes si le paiement n'a pas de nom de tiers).
-      const candidates = invoices.filter((inv) => !used.has(inv.id) && (pay.k ? samePartner(inv.k, pay.k) : true));
+      // Factures du même tiers (sans nom de tiers : celles du même compte).
+      const candidates = invoices.filter((inv) => !used.has(inv.id) && (pay.k ? samePartner(inv.k, pay.k) : inv.account === pay.account));
       // 1. Une facture du même montant (ou du montant net de la retenue à la source).
       let hit = candidates.find((inv) => amountOf(inv, invoiceSide) === amount);
       let partial = false;
@@ -82,7 +89,9 @@ export function matchLines(lines) {
 // Compte de tiers d'une ligne : le compte auxiliaire lui-même (40110001…), sinon le compte
 // collectif + le nom du tiers.
 export function tiersKey(account, thirdParty, auxiliary) {
-  return auxiliary ? account : `${account.slice(0, 3)}|${key(thirdParty)}`;
+  const k = key(thirdParty || '');
+  // Compte collectif sans nom de tiers : le compte entier est traité comme un seul tiers.
+  return auxiliary || !k ? account : `${account.slice(0, 3)}|${k}`;
 }
 
 /**
@@ -94,7 +103,7 @@ export function tiersKey(account, thirdParty, auxiliary) {
  * @returns {Map<number, {total:number, paid:number, remaining:number}>} par ligne de facture
  */
 export function openItems(lines) {
-  const client = (l) => l.account.startsWith('411');
+  const client = (l) => isClientAccount(l.account);
   const invoiceAmount = (l) => (client(l) ? l.debit - l.credit : l.credit - l.debit);
   const sorted = [...lines].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   const invoices = sorted.filter((l) => invoiceAmount(l) > 0);
@@ -158,4 +167,22 @@ export function partialGroups(lines) {
     (groups.get(r) || groups.set(r, []).get(r)).push(x);
   }
   return [...groups.values()].filter((g) => g.length > 1).map((g) => g.sort((a, b) => a - b));
+}
+
+// Lettrage repris d'un fichier (grand livre d'un autre logiciel) : la même lettre « A » sert
+// sur plusieurs comptes. Le code est rendu propre à son compte (« I<compte>:A ») et n'est
+// gardé que si le groupe est soldé ; sinon la ligne est laissée au lettrage automatique.
+export const OWN_CODE = /^(L\d+P?|T\d+|M\d+|F\d+|I\d+:.+)$/;
+export function importedCodes(lines) {
+  const sums = new Map();
+  for (const l of lines) {
+    if (!l.lettrage || OWN_CODE.test(l.lettrage)) continue;
+    const g = `I${l.account}:${l.lettrage}`;
+    sums.set(g, (sums.get(g) || 0) + l.debit - l.credit);
+  }
+  return lines.map((l) => {
+    if (!l.lettrage || OWN_CODE.test(l.lettrage)) return l.lettrage || null;
+    const g = `I${l.account}:${l.lettrage}`;
+    return sums.get(g) === 0 ? g : null;
+  });
 }

@@ -858,3 +858,23 @@ b.lettre { color: var(--primary); letter-spacing: .03em; }
 .let-warn { color: var(--danger); margin-left: 8px; }
 .let-ok { color: var(--primary); margin-left: 8px; font-weight: 600; }
 .lettre.partial, .lettre-btn.partial { font-style: italic; text-decoration: underline dotted; text-underline-offset: 3px; }
+
+/* Échéancier & lettrage */
+.ech-filters { margin: 14px 0 0; }
+.ech-tabs { margin: 14px 0 10px; }
+.ech-tabs .count-chip:empty { display: none; }
+.ech-body { padding: 0; overflow: hidden; }
+.ech-table { width: 100%; }
+.ech-table tr.ech-tiers { cursor: pointer; }
+.ech-table tr.ech-tiers:hover td { background: var(--surface-2); }
+.ech-table tr.ech-tiers td { border-top: 1px solid var(--border); }
+.ech-table tr.ech-sub td { background: var(--surface-2); font-size: .88rem; padding-top: 5px; padding-bottom: 5px; }
+.ech-table tr.ech-sub td:first-child { padding-left: 34px; }
+.ech-table tfoot td { font-weight: 700; }
+.ech-caret { display: inline-block; width: 14px; color: var(--muted); }
+.ech-bar { display: inline-block; vertical-align: middle; width: 70px; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; margin-right: 6px; }
+.ech-bar span { display: block; height: 100%; background: var(--ok); }
+@media (max-width: 760px) {
+  .ech-tabs { flex-wrap: wrap; border-radius: 16px; }
+  .ech-tabs button { flex: 1 1 45%; padding-left: 6px; padding-right: 6px; }
+}

@@ -4013,12 +4013,14 @@ async function viewDeclarationConfig() {
 }
 
 const echFilter = { from: '', to: '', piece: '', tiers: '' };
+let echTab = 'encaisser';
+const echOpen = new Set(); // groupes dépliés (tiers, lettrages)
 
 async function viewEcheancier() {
   const c = company();
   await loadPlan();
   const [{ items }, { lines }] = await Promise.all([api(`/companies/${c.id}/echeancier`), api(`/companies/${c.id}/lettrage`)]);
-  const tiersOf = (l) => l.third_party || l.partner || accountLabelOf(l.account) || '';
+  const tiersOf = (l) => l.third_party || l.partner || state.plan?.accounts?.[l.account] || l.account_label || accountLabelOf(l.account) || '';
   // Filtres : période, pièce, tiers (nom ou compte).
   const has = (v, t) => String(v || '').toLowerCase().includes(t);
   const keep = (date, piece, tiers, account) => {
@@ -4029,60 +4031,124 @@ async function viewEcheancier() {
     if (f.tiers) { const t = f.tiers.trim().toLowerCase(); if (!has(tiers, t) && !has(account, t)) return false; }
     return true;
   };
+  const echActive = () => Object.values(echFilter).some(Boolean);
   const shownItems = () => items.filter((i) => keep(i.date, i.piece_ref, i.partner, i.account));
   const groups = {};
   for (const l of lines) if (l.lettrage) (groups[l.lettrage] ||= []).push(l);
   const shownGroups = () => Object.entries(groups).filter(([, ls]) => ls.some((l) => keep(l.date, l.piece_ref, tiersOf(l), l.account)));
+  const sumOf = (list, f) => list.reduce((t, x) => t + Number(x[f] || 0), 0);
+  const caret = (key) => `<span class="ech-caret">${echOpen.has(key) ? '▾' : '▸'}</span>`;
+  const empty = (msg) => `<p class="muted" style="padding:14px 4px;margin:0">${echActive() ? 'Rien pour ces filtres.' : msg}</p>`;
 
-  const section = (list, type, title, help) => {
-    list = list.filter((i) => i.type === type);
-    const total = list.reduce((t, i) => t + Number(i.amount), 0);
-    const late = list.filter((i) => i.late).reduce((t, i) => t + Number(i.amount), 0);
-    return `<div class="card">
-      <div class="row"><h2 style="margin:0">${title}</h2><span class="spacer"></span><b class="mono">${money(total)} DT</b></div>
-      <p class="small muted">${help}${late ? ` Dont <b style="color:var(--danger)">${money(late)} DT en retard</b>.` : ''}</p>
-      ${list.length ? `<div class="table-wrap"><table><thead><tr><th>Tiers</th><th>Pièce</th><th>Date</th><th>Échéance</th><th class="num">Montant</th><th class="num">Réglé</th><th class="num">Reste</th></tr></thead><tbody>
-        ${list.map((i) => `<tr><td>${esc(i.partner || '—')}<div class="small muted mono">${esc(i.account || '')}</div>${i.withholding ? ' <span class="badge review">retenue à la source</span>' : i.partial ? ' <span class="badge review">réglée en partie</span>' : ''}</td>
-          <td>${i.document_id ? `<a href="#/documents/${i.document_id}">${esc(i.piece_ref || 'voir')}</a>` : esc(i.piece_ref)}</td>
-          <td>${fmtDate(i.date)}</td><td>${fmtDate(i.due_date)} ${i.late ? `<span class="badge error">${i.days_late} j de retard</span>` : ''}</td>
-          <td class="num">${money(i.total)}</td><td class="num">${Number(i.paid) ? money(i.paid) : ''}</td><td class="num"><b>${money(i.amount)}</b></td></tr>`).join('')}</tbody></table></div>` : `<p class="muted">${echActive() ? 'Rien pour ces filtres.' : 'Rien en attente.'}</p>`}
-    </div>`;
+  // --- Échéancier (à encaisser / à payer) : une ligne par tiers, ses factures dépliables.
+  const dueTab = (type) => {
+    const list = shownItems().filter((i) => i.type === type);
+    if (!list.length) return empty(type === 'a_encaisser' ? 'Aucune facture client en attente.' : 'Aucune facture fournisseur en attente.');
+    const byTiers = new Map();
+    for (const i of list) { const k = `${type}|${i.account}|${i.partner}`; (byTiers.get(k) || byTiers.set(k, []).get(k)).push(i); }
+    const rows = [...byTiers.entries()].sort((a, b) => sumOf(b[1], 'amount') - sumOf(a[1], 'amount')).map(([k, inv]) => {
+      const late = inv.filter((i) => i.late);
+      const open = echOpen.has(k) || Boolean(echFilter.tiers);
+      return `<tr class="ech-tiers" data-toggle="${esc(k)}"><td>${open ? '<span class="ech-caret">▾</span>' : caret(k)} <b>${esc(inv[0].partner || '—')}</b> <span class="small muted mono">${esc(inv[0].account || '')}</span></td>
+          <td class="num">${inv.length}</td><td class="num">${money(sumOf(inv, 'total'))}</td><td class="num">${sumOf(inv, 'paid') ? money(sumOf(inv, 'paid')) : ''}</td>
+          <td class="num"><b>${money(sumOf(inv, 'amount'))}</b></td><td>${late.length ? `<span class="badge error">${money(sumOf(late, 'amount'))} en retard</span>` : ''}</td></tr>
+        ${open ? inv.map((i) => `<tr class="ech-sub"><td>${i.document_id ? `<a href="#/documents/${i.document_id}">${esc(i.piece_ref || 'pièce')}</a>` : esc(i.piece_ref || '—')} <span class="small muted">· ${fmtDate(i.date)} · échéance ${fmtDate(i.due_date)}</span>${i.withholding ? ' <span class="badge review">retenue à la source</span>' : i.partial ? ' <span class="badge review">réglée en partie</span>' : ''}</td>
+          <td></td><td class="num">${money(i.total)}</td><td class="num">${Number(i.paid) ? money(i.paid) : ''}</td><td class="num">${money(i.amount)}</td><td>${i.late ? `<span class="badge error">${i.days_late} j</span>` : ''}</td></tr>`).join('') : ''}`;
+    }).join('');
+    return `<div class="table-wrap"><table class="ech-table"><thead><tr><th>Tiers <span class="small muted">(cliquez pour voir ses factures)</span></th><th class="num">Factures</th><th class="num">Montant</th><th class="num">Réglé</th><th class="num">Reste dû</th><th>Retard</th></tr></thead>
+      <tbody>${rows}</tbody><tfoot><tr><td>Total</td><td class="num">${list.length}</td><td class="num">${money(sumOf(list, 'total'))}</td><td class="num">${money(sumOf(list, 'paid'))}</td><td class="num">${money(sumOf(list, 'amount'))}</td><td></td></tr></tfoot></table></div>`;
   };
-  const echActive = () => Object.values(echFilter).some(Boolean);
 
+  // --- Par compte de tiers : solde, part lettrée, lignes avec leur lettre.
+  const accountsTab = () => {
+    const byAcc = new Map();
+    for (const l of lines) if (keep(l.date, l.piece_ref, tiersOf(l), l.account)) (byAcc.get(l.account) || byAcc.set(l.account, []).get(l.account)).push(l);
+    if (!byAcc.size) return empty('Aucune ligne sur les comptes de tiers.');
+    const rows = [...byAcc.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([acc, ls]) => {
+      const k = `acc|${acc}`;
+      const d = sumOf(ls, 'debit'), cr = sumOf(ls, 'credit');
+      const done = ls.filter((l) => l.lettrage && !l.lettre_partiel).length;
+      const pct = Math.round((done / ls.length) * 100);
+      const names = [...new Set(ls.map(tiersOf).filter(Boolean))];
+      return `<tr class="ech-tiers" data-toggle="${esc(k)}"><td>${caret(k)} <span class="mono">${esc(acc)}</span></td><td>${esc(names[0] || accountLabelOf(acc))}${names.length > 1 ? ` <span class="small muted">+${names.length - 1}</span>` : ''}</td>
+          <td class="num">${money(d)}</td><td class="num">${money(cr)}</td><td class="num"><b>${money(Math.abs(d - cr))}</b> <span class="small muted">${d > cr ? 'D' : d < cr ? 'C' : ''}</span></td>
+          <td><div class="ech-bar" title="${done} ligne(s) lettrée(s) sur ${ls.length}"><span style="width:${pct}%"></span></div><span class="small muted">${done}/${ls.length}</span></td>
+          <td><a class="small" href="#/ledger/${encodeURIComponent(acc)}" title="Lettrer à la main dans le grand livre">Grand livre →</a></td></tr>
+        ${echOpen.has(k) ? ls.slice().sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id).map((l) => `<tr class="ech-sub"><td>${fmtDate(l.date)}</td><td>${esc(l.label)}${l.piece_ref ? ` <span class="small muted">· ${esc(l.piece_ref)}</span>` : ''}</td>
+          <td class="num">${Number(l.debit) ? money(l.debit) : ''}</td><td class="num">${Number(l.credit) ? money(l.credit) : ''}</td>
+          <td class="num">${l.lettrage ? `<b class="lettre mono${l.lettre_partiel ? ' partial' : ''}" title="${l.lettre_partiel ? 'Lettrage partiel' : 'Lettré'}">${esc(l.lettre)}</b>` : '<span class="small muted">non lettrée</span>'}</td><td colspan="2"></td></tr>`).join('') : ''}`;
+    }).join('');
+    return `<div class="table-wrap"><table class="ech-table"><thead><tr><th>Compte</th><th>Tiers</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th><th>Lettré</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  };
+
+  // --- Rapprochements : une ligne par lettre (compte, tiers, période, montants, statut).
+  const lettersTab = () => {
+    const list = shownGroups().sort((a, b) => a[1][0].account.localeCompare(b[1][0].account) || String(a[1][0].lettre).length - String(b[1][0].lettre).length || String(a[1][0].lettre).localeCompare(String(b[1][0].lettre)));
+    if (!list.length) return empty('Aucun rapprochement pour l\'instant.');
+    const rows = list.map(([code, ls]) => {
+      const k = `let|${code}`;
+      const first = ls[0];
+      const d = sumOf(ls, 'debit'), cr = sumOf(ls, 'credit');
+      const dates = ls.map((l) => l.date).sort();
+      const partial = first.lettre_partiel;
+      return `<tr class="ech-tiers" data-toggle="${esc(k)}"><td>${caret(k)} <b class="lettre mono${partial ? ' partial' : ''}">${esc(first.lettre || code)}</b></td>
+          <td><span class="mono small">${esc(first.account)}</span> ${esc(tiersOf(first))}</td><td class="small">${fmtDate(dates[0])}${dates.length > 1 && dates.at(-1) !== dates[0] ? ` → ${fmtDate(dates.at(-1))}` : ''}</td>
+          <td class="num">${ls.length}</td><td class="num">${money(d)}</td><td class="num">${money(cr)}</td>
+          <td>${partial ? `<span class="badge review">partiel · reste ${money(Math.abs(d - cr))}</span>` : '<span class="badge done">soldé</span>'}</td>
+          <td>${!code.startsWith('F') ? `<button class="ghost small" data-unletter="${esc(code)}" title="Les lignes redeviennent non lettrées">Défaire</button>` : '<span class="small muted" title="Lettrage partiel automatique, recalculé à chaque règlement">auto</span>'}</td></tr>
+        ${echOpen.has(k) ? ls.map((l) => `<tr class="ech-sub"><td></td><td>${esc(l.label)}${l.piece_ref ? ` <span class="small muted">· ${esc(l.piece_ref)}</span>` : ''}</td><td class="small">${fmtDate(l.date)} ${l.journal}</td><td></td>
+          <td class="num">${Number(l.debit) ? money(l.debit) : ''}</td><td class="num">${Number(l.credit) ? money(l.credit) : ''}</td><td colspan="2"></td></tr>`).join('') : ''}`;
+    }).join('');
+    return `<div class="table-wrap"><table class="ech-table"><thead><tr><th>Lettre</th><th>Compte · tiers</th><th>Période</th><th class="num">Lignes</th><th class="num">Débit</th><th class="num">Crédit</th><th>Statut</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  };
+
+  const TABS = [['encaisser', 'À encaisser (clients)'], ['payer', 'À payer (fournisseurs)'], ['comptes', 'Par compte de tiers'], ['lettres', 'Rapprochements']];
   main().innerHTML = `
     <div class="page-head"><h1>Échéancier & lettrage</h1><span class="spacer"></span><button id="ech-export">⬇ Exporter (Excel)</button><button class="primary" id="auto-lettrage">↻ Lettrage automatique</button></div>
-    <p class="muted">Le <b>lettrage</b> relie chaque facture à son paiement : les lignes rapprochées portent la même lettre (A, B…), ici, dans le grand livre et dans son export Excel. Un règlement saisi en banque ou en caisse sur le compte du tiers diminue tout de suite le reste de ses factures, des plus anciennes aux plus récentes.</p>
-    <div class="card" style="margin-bottom:14px"><div class="filters">
+    <div class="kpis" id="ech-kpis"></div>
+    <div class="card ech-filters"><div class="filters">
       <div><label for="ech-from">Du</label><input type="date" id="ech-from" value="${esc(echFilter.from)}"></div>
       <div><label for="ech-to">Au</label><input type="date" id="ech-to" value="${esc(echFilter.to)}"></div>
       <div><label for="ech-piece">Pièce</label><input type="search" id="ech-piece" placeholder="N° de pièce ou réf." value="${esc(echFilter.piece)}"></div>
-      <div><label for="ech-tiers">Tiers</label><input type="search" id="ech-tiers" placeholder="2 lettres pour les suggestions" value="${esc(echFilter.tiers)}"></div>
+      <div><label for="ech-tiers">Tiers</label><input type="search" id="ech-tiers" placeholder="Nom ou compte (2 lettres)" value="${esc(echFilter.tiers)}"></div>
       <div><button class="small ghost" id="ech-clear" ${echActive() ? '' : 'hidden'}>✕ Effacer les filtres</button></div>
     </div></div>
-    <div class="grid-2" id="ech-open"></div>
-    <div class="card" style="margin-top:16px" id="ech-lettered"></div>`;
+    <nav class="tabs ech-tabs" aria-label="Vues">${TABS.map(([k, l]) => `<button data-tab="${k}" class="${echTab === k ? 'active' : ''}">${l} <span class="count-chip" data-n="${k}"></span></button>`).join('')}</nav>
+    <div class="card ech-body" id="ech-body"></div>
+    <p class="small muted">Les lignes rapprochées portent la même lettre (A, B…) ici, dans le grand livre et dans son export Excel. Une lettre <i class="lettre partial">en italique</i> : facture réglée en partie. Pour lettrer à la main, cochez les lignes dans le grand livre du compte.</p>`;
 
   const render = () => {
     const list = shownItems();
-    main().querySelector('#ech-open').innerHTML = `
-      ${section(list, 'a_encaisser', 'À encaisser (clients)', 'Factures de vente pas encore encaissées.')}
-      ${section(list, 'a_payer', 'À payer (fournisseurs)', 'Factures d\'achat pas encore réglées.')}`;
-    const lettered = shownGroups();
-    main().querySelector('#ech-lettered').innerHTML = `
-      <h2>Rapprochements effectués (${lettered.length})</h2>
-      ${lettered.length ? `<div class="table-wrap"><table><thead><tr><th>Lettre</th><th>Date</th><th>Compte</th><th>Tiers</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th></th></tr></thead><tbody>
-        ${lettered.map(([code, ls]) => ls.map((l, i) => `<tr class="${i === 0 ? 'entry-head' : ''}"><td class="mono"><b class="lettre">${i === 0 ? esc(l.lettre || code) : ''}</b>${i === 0 && l.lettre_partiel ? ' <span class="badge review">partiel</span>' : ''}</td><td>${fmtDate(l.date)}</td><td class="mono small">${esc(l.account)}</td><td>${esc(tiersOf(l))}</td><td>${esc(l.label)}</td>
-          <td class="num">${Number(l.debit) ? money(l.debit) : ''}</td><td class="num">${Number(l.credit) ? money(l.credit) : ''}</td>
-          <td>${i === 0 && !code.startsWith('F') ? `<button class="ghost small" data-unletter="${esc(code)}">Défaire</button>` : ''}</td></tr>`).join('')).join('')}
-      </tbody></table></div>` : `<p class="muted">${echActive() ? 'Aucun rapprochement pour ces filtres.' : 'Aucun rapprochement pour l\'instant.'}</p>`}`;
-    main().querySelectorAll('[data-unletter]').forEach((b) => b.addEventListener('click', async () => {
+    const enc = list.filter((i) => i.type === 'a_encaisser'), pay = list.filter((i) => i.type === 'a_payer');
+    const lateOf = (l) => sumOf(l.filter((i) => i.late), 'amount');
+    const grp = shownGroups();
+    const tiersLines = lines.filter((l) => keep(l.date, l.piece_ref, tiersOf(l), l.account));
+    const unlet = tiersLines.filter((l) => !l.lettrage).length;
+    main().querySelector('#ech-kpis').innerHTML = `
+      <div class="card kpi"><div class="label">À encaisser (clients)</div><div class="value">${money(sumOf(enc, 'amount'))}</div><div class="small muted">${enc.length} facture${enc.length > 1 ? 's' : ''}${lateOf(enc) ? ` · <b style="color:var(--danger)">${money(lateOf(enc))} en retard</b>` : ''}</div></div>
+      <div class="card kpi"><div class="label">À payer (fournisseurs)</div><div class="value">${money(sumOf(pay, 'amount'))}</div><div class="small muted">${pay.length} facture${pay.length > 1 ? 's' : ''}${lateOf(pay) ? ` · <b style="color:var(--danger)">${money(lateOf(pay))} en retard</b>` : ''}</div></div>
+      <div class="card kpi"><div class="label">Rapprochements</div><div class="value">${grp.length}</div><div class="small muted">dont ${grp.filter(([, ls]) => ls[0].lettre_partiel).length} partiel(s)</div></div>
+      <div class="card kpi"><div class="label">Lignes de tiers non lettrées</div><div class="value">${unlet}</div><div class="small muted">sur ${tiersLines.length} ligne${tiersLines.length > 1 ? 's' : ''}</div></div>`;
+    const n = { encaisser: enc.length, payer: pay.length, comptes: new Set(tiersLines.map((l) => l.account)).size, lettres: grp.length };
+    main().querySelectorAll('[data-n]').forEach((x) => { x.textContent = n[x.dataset.n]; });
+    main().querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === echTab));
+    const body = main().querySelector('#ech-body');
+    body.innerHTML = echTab === 'encaisser' ? dueTab('a_encaisser') : echTab === 'payer' ? dueTab('a_payer') : echTab === 'comptes' ? accountsTab() : lettersTab();
+    body.querySelectorAll('[data-toggle]').forEach((tr) => tr.addEventListener('click', (e) => {
+      if (e.target.closest('a, button')) return;
+      const k = tr.dataset.toggle;
+      if (echOpen.has(k)) echOpen.delete(k); else echOpen.add(k);
+      render();
+    }));
+    body.querySelectorAll('[data-unletter]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Défaire ce lettrage ? Ses lignes redeviendront non lettrées.')) return;
       await api(`/companies/${c.id}/lettrage/${encodeURIComponent(b.dataset.unletter)}`, { method: 'DELETE' });
       viewEcheancier();
     }));
     main().querySelector('#ech-clear').hidden = !echActive();
   };
   render();
+  main().querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { echTab = b.dataset.tab; render(); }));
 
   const bind = (id, key, ev = 'input') => main().querySelector(id).addEventListener(ev, (e) => { echFilter[key] = e.target.value; render(); });
   bind('#ech-from', 'from', 'change');
