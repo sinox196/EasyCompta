@@ -32,6 +32,11 @@ const SETTLEMENT = `(EXISTS (SELECT 1 FROM entry_lines y WHERE y.entry_id = e.id
                     OR NOT EXISTS (SELECT 1 FROM entry_lines x WHERE x.entry_id = e.id
                      AND NOT (x.account LIKE '43%' OR x.account LIKE '4468%' OR x.account LIKE '5%')))`;
 const TAX_LINE = `(l.account LIKE '43%' OR l.account LIKE '4468%' OR l.account LIKE '5%')`;
+// Écritures déclarables : ni à-nouveaux (journal AN), ni écritures d'ouverture ou de reprise.
+// La balance d'un exercice importée de l'ancien logiciel est une OD au 31/12 (opening =
+// 'exercice') qui porte les mouvements de toute l'année : elle fausserait la déclaration de
+// décembre et le crédit de TVA reporté sur les mois suivants.
+const DECLARABLE = `e.journal <> 'AN' AND e.opening IS NULL`;
 // Mois d'une écriture : celui de sa date comptable (mois de saisie).
 const monthSql = (alias = 'e') => `to_char(${alias}.entry_date, 'YYYY-MM')`;
 const DM = monthSql('e');
@@ -43,7 +48,7 @@ async function monthBalances(companyId, month) {
       `SELECT l.account, max(l.account_label) AS label,
               COALESCE(sum(l.debit), 0) AS debit, COALESCE(sum(l.credit), 0) AS credit
          FROM entries e JOIN entry_lines l ON l.entry_id = e.id
-        WHERE e.company_id = $1 AND e.journal <> 'AN'
+        WHERE e.company_id = $1 AND ${DECLARABLE}
           AND ${DM} = $2
           AND NOT (${TAX_LINE} AND ${SETTLEMENT})
         GROUP BY l.account ORDER BY l.account`,
@@ -51,7 +56,7 @@ async function monthBalances(companyId, month) {
     ),
     query(
       `SELECT count(*)::int AS n FROM entries e
-        WHERE e.company_id = $1 AND e.journal <> 'AN'
+        WHERE e.company_id = $1 AND ${DECLARABLE}
           AND ${DM} = $2 AND ${SETTLEMENT}`,
       [companyId, start]
     ),
@@ -106,18 +111,25 @@ async function vatCredit(companyId, month, custom) {
     `SELECT ${DM} AS month, l.account,
             COALESCE(sum(l.debit), 0) AS debit, COALESCE(sum(l.credit), 0) AS credit
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
-      WHERE e.company_id = $1 AND e.journal <> 'AN' AND ${DM} < $2 ${after}
+      WHERE e.company_id = $1 AND ${DECLARABLE} AND ${DM} < $2 ${after}
         AND l.account LIKE '4%' AND NOT (${TAX_LINE} AND ${SETTLEMENT})
       GROUP BY 1, 2 ORDER BY 1`,
     params
   );
+  // Montants saisis à la main sur les mois rejoués (TVA corrigée, crédit saisi…).
+  const { rows: saved } = await query(
+    `SELECT month, overrides FROM declarations WHERE company_id = $1 AND month < $2 ${from ? 'AND month > $3' : ''}`,
+    from ? [companyId, month, from] : [companyId, month]
+  );
+  const overridesOf = Object.fromEntries(saved.map((r) => [r.month, r.overrides || {}]));
   const months = new Map();
   for (const row of rows) {
     if (!months.has(row.month)) months.set(row.month, []);
     months.get(row.month).push({ account: row.account, label: '', debit: toMillimes(row.debit), credit: toMillimes(row.credit) });
   }
-  for (const [, balances] of [...months].sort(([a], [b]) => a.localeCompare(b))) {
-    const f = computeForm({ balances, custom, creditReporte: credit });
+  for (const m of Object.keys(overridesOf)) if (!months.has(m)) months.set(m, []);
+  for (const [m, balances] of [...months].sort(([a], [b]) => a.localeCompare(b))) {
+    const f = computeForm({ balances, custom, overrides: overridesOf[m] || {}, creditReporte: credit });
     credit = f.tva.creditAReporter;
   }
   return credit;

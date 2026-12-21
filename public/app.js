@@ -3249,6 +3249,7 @@ async function viewDeclaration() {
     return `<tr class="decl-detail" data-for="${x.id}"><td></td><td colspan="6">
       ${list(x.detail.amount, `Comptes du montant (${x.sense === 'D' ? 'débit − crédit' : 'crédit − débit'})`)}
       ${list(x.detail.base, 'Comptes de la base')}
+      ${x.baseNegative ? `<div class="alert warn small" style="margin:6px 0">Base négative (${money(x.base)}) : le montant calculé est donc à zéro. Vérifiez les comptes de la base dans ⚙ Configuration DM (un compte de dettes ou de trésorerie se lit dans le sens de la rubrique) ou saisissez le montant.</div>` : ''}
       ${!x.detail.amount.length && !x.detail.base.length ? '<p class="small muted">Aucun mouvement ce mois sur les comptes de cette rubrique.</p>' : ''}
       ${booked}
       ${d.can_edit ? `<div class="decl-edit">
@@ -3274,7 +3275,7 @@ async function viewDeclaration() {
       <td>${chips(x.accounts.amount)}${x.accounts.base.length ? `<div class="small muted" style="margin-top:2px">base : ${chips(x.accounts.base)}</div>` : ''}</td>
       <td class="num">${amt(x.base)}${x.manual?.base ? ' ✎' : ''}</td>
       <td class="num">${rateTxt(x)}</td>
-      <td class="num"><b>${amt(x.amount)}</b>${x.manual?.amount ? ' ✎' : ''}${x.negative ? ' <span title="Montant négatif : vérifiez les écritures">⚠</span>' : ''}</td>
+      <td class="num"><b>${amt(x.amount)}</b>${x.manual?.amount ? ' ✎' : ''}${x.negative ? ' <span title="Montant négatif : vérifiez les écritures">⚠</span>' : ''}${x.baseNegative ? ' <span title="Base négative : montant à zéro, vérifiez les comptes de la base">⚠</span>' : ''}</td>
       <td><button class="small r-open${open ? ' open' : ''}" data-id="${x.id}" aria-expanded="${open}">${open ? '▾' : '▸'} Détail</button></td>
     </tr>${open ? detailRows(x) : ''}`;
   };

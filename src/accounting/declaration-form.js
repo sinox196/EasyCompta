@@ -218,6 +218,8 @@ export function computeForm({ balances, custom = {}, overrides = {}, creditRepor
       base, amount, booked, manual,
       detail: { amount: amt.detail, base: bas.detail },
       negative: amount < 0,
+      // Base négative en « base × taux » : le montant tombe à zéro (souvent un compte lu dans le mauvais sens).
+      baseNegative: d.calc === 'taux' && base !== null && base < 0,
       active: Boolean(used || manual.amount || manual.base),
     };
   });
