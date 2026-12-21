@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { EXPENSE_CATEGORIES, BANK_CATEGORIES } from '../accounting/plan-comptable.js';
-import { extractWithGemini, askGemini, GeminiError, GEMINI_MODEL } from './gemini.js';
+import { extractWithGemini, GeminiError, GEMINI_MODEL } from './gemini.js';
 import { isSheet, sheetToText } from './sheet.js';
 import { LOCAL, CLOUD_URL, licenseToken, licenseAllows } from '../local.js';
 import { machineId } from '../machine.js';
@@ -331,56 +331,6 @@ function mockOne(typeHint) {
     },
     bank: emptyBank,
   };
-}
-
-/**
- * Assistant : répond à une question à partir du contexte comptable fourni.
- * @param {string} system
- * @param {{role:'user'|'assistant', content:string}[]} messages
- */
-export async function askAI(system, messages) {
-  if (process.env.AI_MOCK === '1') {
-    return 'Mode démo : l\'assistant répondra ici à partir des chiffres de votre comptabilité.';
-  }
-  if (PROVIDER === 'gemini') return askGemini(system, messages);
-  try {
-    return await askClaude(system, messages);
-  } catch (err) {
-    if (!geminiBackup(err)) throw err;
-    console.warn(`[ia] Claude en échec (${err.status || err.name}) : réponse de l'assistant par Gemini.`);
-    return askGemini(system, messages);
-  }
-}
-
-async function askClaude(system, messages) {
-  const message = await getClient().messages.create({
-    model: MODEL,
-    max_tokens: 4096,
-    thinking: { type: 'adaptive' },
-    output_config: { effort: 'low' },
-    system,
-    messages,
-  });
-  if (message.stop_reason === 'refusal') throw new PermanentError('L\'assistant a refusé de répondre.');
-  return message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-}
-
-// --- Agent du chat : un tour de la boucle d'outils ---------------------------------
-// Claude uniquement (Gemini répond sans outils, voir chat-agent.js).
-export const agentToolsAvailable = () => process.env.AI_MOCK !== '1' && PROVIDER === 'claude';
-export const agentFallbackToText = (err) => geminiBackup(err);
-
-export async function agentStep({ system, messages, tools }) {
-  return getClient().messages.create({
-    model: MODEL,
-    max_tokens: 4096,
-    thinking: { type: 'adaptive' },
-    output_config: { effort: 'low' },
-    cache_control: { type: 'ephemeral' },
-    system,
-    tools,
-    messages,
-  });
 }
 
 // --- Agent : compte proposé pour les mouvements bancaires inconnus ----------------

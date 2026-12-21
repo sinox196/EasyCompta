@@ -219,6 +219,83 @@ entriesRouter.put('/entries/:id', loadEntry, async (req, res) => {
   res.json({ entry, accounts });
 });
 
+// Modification en masse des écritures choisies : remplacer un compte, ou ajouter une ligne
+// (ex. droit de timbre 1 DT) équilibrée sur une ligne existante (tiers, banque…).
+// preview = true : rien n'est enregistré, on renvoie ce qui serait fait.
+entriesRouter.post('/companies/:companyId/entries/bulk', loadCompany, async (req, res) => {
+  const companyId = req.company.id;
+  const b = req.body || {};
+  const ids = [...new Set((Array.isArray(b.entry_ids) ? b.entry_ids : []).map(Number).filter(Number.isInteger))];
+  if (!ids.length) return res.status(400).json({ error: 'Choisissez au moins une écriture.' });
+  if (ids.length > 5000) return res.status(400).json({ error: 'Trop d\'écritures à la fois (5 000 au plus).' });
+  if (!['replace_account', 'add_line'].includes(b.action)) return res.status(400).json({ error: 'Action inconnue.' });
+
+  const plan = await loadPlan(companyId);
+  const target = String(b.account || '').trim();
+  if (!b.preview) await syncAccounts(companyId, [{ account: target, account_label: b.account_label }], plan);
+  const acc = plan.get(target);
+  if (!acc && !(b.preview && /^[1-7]\d{3,9}$/.test(target) && String(b.account_label || '').trim())) {
+    return res.status(400).json({ error: `Le compte ${target || '?'} n'existe pas dans le plan comptable : saisissez son intitulé pour le créer.` });
+  }
+  if (acc?.nature === 'R') return res.status(400).json({ error: `Le compte ${target} est un compte de regroupement : choisissez un compte de détail.` });
+  const targetLabel = acc?.label || String(b.account_label || '').trim();
+
+  let from = '', amount = 0, side = 'D', prefix = '';
+  if (b.action === 'replace_account') {
+    from = String(b.from || '').trim();
+    if (!/^\d{2,10}$/.test(from)) return res.status(400).json({ error: 'Compte à remplacer invalide.' });
+    if (from === target) return res.status(400).json({ error: 'Le nouveau compte est le même que l\'ancien.' });
+  } else {
+    amount = toMillimes(b.amount);
+    if (!(amount > 0)) return res.status(400).json({ error: 'Montant invalide.' });
+    side = b.side === 'C' ? 'C' : 'D';
+    prefix = String(b.balance_prefix || '').trim();
+    if (!/^\d{1,10}$/.test(prefix)) return res.status(400).json({ error: 'Compte d\'équilibre invalide.' });
+  }
+
+  const entries = await entriesWithLines('e.company_id = $1 AND e.id = ANY($2::int[])', [companyId, ids]);
+  const changes = [];
+  const skipped = [];
+  for (const e of entries) {
+    const lines = e.lines.map((l) => ({ account: l.account, account_label: l.account_label, label: l.label, third_party: l.third_party, debit: toMillimes(l.debit), credit: toMillimes(l.credit) }));
+    if (b.action === 'replace_account') {
+      const hit = lines.filter((l) => l.account === from);
+      if (!hit.length) { skipped.push({ id: e.id, reason: `pas de compte ${from}` }); continue; }
+      hit.forEach((l) => { l.account = target; l.account_label = targetLabel; });
+    } else {
+      if (b.skip_if_present && lines.some((l) => l.account === target)) { skipped.push({ id: e.id, reason: `compte ${target} déjà présent` }); continue; }
+      // Ligne d'équilibre : même préfixe, du côté opposé à la nouvelle ligne.
+      const bal = lines.find((l) => l.account.startsWith(prefix) && (side === 'D' ? l.credit > 0 : l.debit > 0));
+      if (!bal) { skipped.push({ id: e.id, reason: `pas de ligne ${prefix}… au ${side === 'D' ? 'crédit' : 'débit'}` }); continue; }
+      if (side === 'D') bal.credit += amount; else bal.debit += amount;
+      const line = { account: target, account_label: targetLabel, label: String(b.label || targetLabel).slice(0, 250), third_party: '', debit: side === 'D' ? amount : 0, credit: side === 'C' ? amount : 0 };
+      // Rangée avec les autres lignes du même côté.
+      let at = -1;
+      lines.forEach((l, i) => { if (side === 'D' ? l.debit > 0 : l.credit > 0) at = i; });
+      lines.splice(at + 1, 0, line);
+    }
+    changes.push({ id: e.id, lines });
+  }
+
+  if (!b.preview && changes.length) {
+    await withTransaction(async (client) => {
+      for (const ch of changes) {
+        const { lines, error } = validateLines(ch.lines.map((l) => ({ ...l, debit: fromMillimes(l.debit), credit: fromMillimes(l.credit) })), plan);
+        if (error) throw Object.assign(new Error(`Écriture ${ch.id} : ${error}`), { status: 400 });
+        await client.query(
+          `UPDATE entry_lines SET lettrage = NULL WHERE lettrage IN
+             (SELECT lettrage FROM entry_lines WHERE entry_id = $1 AND lettrage IS NOT NULL)`,
+          [ch.id]
+        );
+        await writeLines(client, ch.id, lines);
+      }
+    }).catch((err) => { if (err.status === 400) { res.status(400).json({ error: err.message }); return 'sent'; } throw err; });
+    if (res.headersSent) return;
+    await afterChange(companyId);
+  }
+  res.json({ changed: changes.length, skipped, preview: Boolean(b.preview) });
+});
+
 entriesRouter.post('/companies/:companyId/entries', loadCompany, async (req, res) => {
   const plan = await loadPlan(req.company.id);
   const accounts = await syncAccounts(req.company.id, req.body?.lines, plan);
@@ -227,13 +304,28 @@ entriesRouter.post('/companies/:companyId/entries', loadCompany, async (req, res
   if (req.body?.entry_date && !isDate(req.body.entry_date)) return res.status(400).json({ error: 'Date invalide : vérifiez le jour et le mois.' });
   const date = isDate(req.body?.entry_date) ? req.body.entry_date : new Date().toISOString().slice(0, 10);
   const journal = JOURNALS[req.body?.journal] ? req.body.journal : 'OD';
+  // Saisie à la main depuis la page d'un document (l'IA n'a pas su le lire ou le
+  // comprendre) : l'écriture est rattachée au document, qui passe en « traité ».
+  let docId = null;
+  if (req.body?.document_id != null) {
+    const { rows: [doc] } = await query('SELECT id, status FROM documents WHERE id = $1 AND company_id = $2', [Number(req.body.document_id) || 0, req.company.id]);
+    if (!doc) return res.status(400).json({ error: 'Document introuvable dans ce dossier.' });
+    if (doc.status === 'processing') return res.status(409).json({ error: 'L\'IA lit encore ce document : attendez la fin de la lecture.' });
+    docId = doc.id;
+  }
   const id = await withTransaction(async (client) => {
     const { rows } = await client.query(
-      `INSERT INTO entries (company_id, journal, entry_date, piece_ref, label, status, opening, validated_by, validated_at)
-       VALUES ($1, $2, $3, $4, $5, 'validated', $6, $7, now()) RETURNING id`,
-      [req.company.id, journal, date, String(req.body?.piece_ref || '').trim().slice(0, 100), String(req.body?.label || '').slice(0, 250), journal === 'AN' ? 'manual' : null, req.user.id]
+      `INSERT INTO entries (company_id, journal, entry_date, piece_ref, label, status, opening, validated_by, validated_at, document_id)
+       VALUES ($1, $2, $3, $4, $5, 'validated', $6, $7, now(), $8) RETURNING id`,
+      [req.company.id, journal, date, String(req.body?.piece_ref || '').trim().slice(0, 100), String(req.body?.label || '').slice(0, 250), journal === 'AN' ? 'manual' : null, req.user.id, docId]
     );
     await writeLines(client, rows[0].id, lines);
+    if (docId) {
+      await client.query(
+        `UPDATE documents SET status = 'done', error = NULL, retry_after = NULL WHERE id = $1 AND status IN ('error', 'pending')`,
+        [docId]
+      );
+    }
     return rows[0].id;
   });
   await afterChange(req.company.id);

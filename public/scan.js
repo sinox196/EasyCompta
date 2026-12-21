@@ -1,4 +1,5 @@
 import { api, esc, badge, toast, compressImage, uploadWithProgress, fmtDateTime, logo, autocomplete } from './common.js';
+import { autoCrop, detectQuad } from './docscan.js';
 
 const root = document.getElementById('root');
 // /relais : téléphone d'un cabinet qui a installé EasyCompta chez lui. Les scans passent
@@ -52,7 +53,19 @@ let pollTimer = null;
 // Envoi direct : chaque photo part tout de suite comme un document (sinon : pages d'un même document).
 state.direct = store('ec_scan_direct') !== '0';
 // Caméra intégrée à la page (pas d'écran « Utiliser la photo » du téléphone).
-const cam = { el: null, stream: null, sent: 0, busy: 0 };
+const cam = { el: null, stream: null, sent: 0, busy: 0, timer: null };
+// Recadrage automatique : seule la feuille est envoyée, redressée (l'IA lit mieux et le fond
+// inutile ne coûte rien).
+state.crop = store('ec_scan_crop') !== '0';
+async function cropped(file) {
+  if (!state.crop || !file.type.startsWith('image/')) return file;
+  try {
+    const blob = await autoCrop(file);
+    return blob ? new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }) : file;
+  } catch {
+    return file;
+  }
+}
 const liveCamera = () => Boolean(navigator.mediaDevices?.getUserMedia) && window.isSecureContext && !state.noLiveCam;
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -305,7 +318,7 @@ async function addFiles(fileList, fromGallery = false) {
   const prepared = [];
   for (const f of [...fileList]) {
     try {
-      const file = await compressImage(f);
+      const file = await compressImage(fromGallery ? f : await cropped(f));
       prepared.push({ file, url: file.type.startsWith('image/') ? URL.createObjectURL(file) : null });
     } catch (err) {
       toast(`${f.name} : ${err.message}`, 'error');
@@ -399,7 +412,7 @@ async function shotsToDocs(files) {
   if (bankAccountOrNull() === null) return;
   for (const f of [...files]) {
     try {
-      const file = await compressImage(f);
+      const file = await compressImage(await cropped(f));
       state.docs.push([{ file, url: URL.createObjectURL(file) }]);
     } catch (err) {
       toast(`${f.name} : ${err.message}`, 'error');
@@ -434,11 +447,14 @@ async function openCamera() {
   el.className = 'cam';
   el.innerHTML = `
     <video playsinline muted autoplay></video>
+    <canvas class="cam-guide" aria-hidden="true"></canvas>
     <div class="cam-flash"></div>
+    <div class="cam-hint" aria-live="polite"></div>
     <div class="cam-top">
       <button type="button" class="cam-x" aria-label="Fermer la caméra">✕</button>
       <div class="cam-info"><b>${esc(company)}</b><span>${esc(TYPES.find(([k]) => k === state.type)?.[1] || '')}</span></div>
       <span class="cam-count" aria-live="polite"></span>
+      <button type="button" class="cam-crop" aria-pressed="false" title="Recadrer et redresser la feuille automatiquement">✂ Recadrage</button>
     </div>
     <div class="cam-bottom">
       <div class="cam-modes" role="radiogroup" aria-label="Mode de scan">
@@ -466,10 +482,51 @@ async function openCamera() {
     updateCam();
   }));
   el.querySelector('.cam-send').addEventListener('click', finishCamDocument);
+  el.querySelector('.cam-crop').addEventListener('click', () => {
+    state.crop = !state.crop;
+    store('ec_scan_crop', state.crop ? '1' : '0');
+    updateCam();
+  });
+  cam.timer = setInterval(drawGuide, 350);
   updateCam();
 }
 
+// Cadre de la feuille détectée, dessiné sur la vidéo (affichée en « cover »).
+function drawGuide() {
+  const el = cam.el;
+  const video = el?.querySelector('video');
+  const canvas = el?.querySelector('.cam-guide');
+  if (!video?.videoWidth || !canvas) return;
+  const cw = canvas.clientWidth, ch = canvas.clientHeight;
+  if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, cw, ch);
+  const hint = el.querySelector('.cam-hint');
+  if (!state.crop) { hint.textContent = ''; return; }
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const det = detectQuad(video, vw, vh);
+  if (!det || det.full) {
+    hint.textContent = det?.full ? 'Feuille en plein cadre' : 'Posez la feuille sur un fond plus sombre, bien à plat';
+    hint.classList.remove('ok');
+    return;
+  }
+  const sc = Math.max(cw / vw, ch / vh);
+  const ox = (cw - vw * sc) / 2, oy = (ch - vh * sc) / 2;
+  ctx.beginPath();
+  det.quad.forEach((p, i) => (i ? ctx.lineTo : ctx.moveTo).call(ctx, ox + p.x * sc, oy + p.y * sc));
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(2,160,145,.18)';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#2ee6d0';
+  ctx.stroke();
+  hint.textContent = '📄 Feuille détectée : elle sera recadrée et redressée';
+  hint.classList.add('ok');
+}
+
 function closeCamera() {
+  clearInterval(cam.timer);
+  cam.timer = null;
   cam.stream?.getTracks().forEach((t) => t.stop());
   cam.stream = null;
   cam.el?.remove();
@@ -514,7 +571,7 @@ async function shoot() {
   updateCam();
   try {
     const blob = await grab(video);
-    const file = await compressImage(new File([blob], `scan-${Date.now()}.jpg`, { type: 'image/jpeg' }));
+    const file = await compressImage(await cropped(new File([blob], `scan-${Date.now()}.jpg`, { type: 'image/jpeg' })));
     const page = { file, url: URL.createObjectURL(file) };
     if (state.direct) state.docs.push([page]);
     else state.pages.push(page);
@@ -532,6 +589,9 @@ function updateCam() {
   const el = cam.el;
   if (!el) return;
   el.querySelectorAll('[data-cmode]').forEach((b) => b.classList.toggle('active', (b.dataset.cmode === '1') === state.direct));
+  const crop = el.querySelector('.cam-crop');
+  crop.classList.toggle('active', state.crop);
+  crop.setAttribute('aria-pressed', String(state.crop));
   const waiting = state.docs.filter((d) => !d.failed).length + cam.busy;
   const failed = state.docs.filter((d) => d.failed).length;
   el.querySelector('.cam-count').textContent = [

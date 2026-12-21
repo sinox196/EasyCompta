@@ -586,17 +586,10 @@ function renderShell() {
     </aside>
     <main class="main" id="main"></main>
   </div>
-  <button class="ai-fab hidden" id="ai-fab" aria-label="Assistant IA" title="Assistant IA"><span class="ai-fab-icon">✨</span></button>
-  <section class="ai-panel hidden" id="ai-panel" role="dialog" aria-label="Assistant IA"></section>
   <aside class="peek hidden" id="peek" aria-label="Autre dossier affiché à côté"></aside>
   <button class="peek-handle hidden" id="peek-handle"></button>`;
   loadPeekState();
   bindPeekShell();
-  root.querySelector('#ai-fab').addEventListener('click', () => {
-    root.querySelector('#ai-fab').classList.remove('unread');
-    if (isAssistantOpen()) closeAssistant(); else openAssistant();
-  });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isAssistantOpen() && !document.querySelector('.modal-backdrop')) closeAssistant(); });
   setTimeout(() => root.querySelector('#sidebar')?.classList.remove('intro'), 1200);
   root.querySelector('#menu-btn').addEventListener('click', () => root.querySelector('#sidebar').classList.toggle('open'));
   root.querySelector('#side-password')?.addEventListener('click', openPasswordModal);
@@ -660,7 +653,6 @@ function switchCompany(id) {
 function renderSidebar() {
   const cur = root.querySelector('#company-current');
   if (!cur) return;
-  updateAiFab();
   syncPeek();
   const c = company();
   const ys = root.querySelector('#year-select');
@@ -702,7 +694,7 @@ async function route() {
   if (page === 'cabinet' && !isCabinetAdmin()) { location.hash = '#/dashboard'; return; }
   const loader = root.querySelector('#top-loader');
   loader?.classList.add('on');
-  const views = { dashboard: viewDashboard, documents: arg ? () => viewDocument(Number(arg)) : viewDocuments, journal: viewJournal, balance: viewBalance, ledger: () => viewLedger(arg), tva: viewTva, declaration: viewDeclaration, 'declaration-config': viewDeclarationConfig, assistant: () => { openAssistant(); return viewDashboard(); }, echeancier: viewEcheancier, etats: viewEtats, immobilisations: viewImmobilisations, controles: viewControles, plan: viewPlanComptable, ouverture: viewOuverture, telephone: viewPhone, clients: viewClients, dossiers: viewClients, cabinet: viewCabinet, agent: viewAgent, aide: viewHelp, licence: viewLicence, sauvegardes: viewBackups };
+  const views = { dashboard: viewDashboard, documents: arg ? () => viewDocument(Number(arg)) : viewDocuments, journal: viewJournal, balance: viewBalance, ledger: () => viewLedger(arg), tva: viewTva, declaration: viewDeclaration, 'declaration-config': viewDeclarationConfig, echeancier: viewEcheancier, etats: viewEtats, immobilisations: viewImmobilisations, controles: viewControles, plan: viewPlanComptable, ouverture: viewOuverture, telephone: viewPhone, clients: viewClients, dossiers: viewClients, cabinet: viewCabinet, agent: viewAgent, aide: viewHelp, licence: viewLicence, sauvegardes: viewBackups };
   try {
     await (views[page] || viewDashboard)();
     licenseBanner(page);
@@ -1159,6 +1151,18 @@ async function viewDocument(id) {
         ${!bankTable && entries.some((e) => !isHumanValidated(e)) ? '<div class="row validate-all-row"><span class="spacer"></span><button class="primary" id="validate-all">✓ Tout valider</button></div>' : ''}
 `;
 
+  // Saisie à la main : quand l'IA n'a pas su lire le document (erreur, aucune écriture)
+  // un encadré bien visible ; sinon un simple bouton pour ajouter une écriture.
+  const reading = doc.status === 'pending' || doc.status === 'processing';
+  const aiFailed = !reading && doc.status !== 'duplicate' && (doc.status === 'error' || entries.length === 0);
+  const manualCard = reading || doc.status === 'duplicate' ? '' : aiFailed
+    ? `<div class="card manual-card" style="margin-bottom:14px">
+        <h2>✍ Saisie manuelle</h2>
+        <p class="muted" style="margin-top:0">L'IA n'a pas pu lire ou comprendre ce document. Saisissez son écriture à la main en regardant l'image : elle sera rattachée à ce document.</p>
+        <button class="primary" id="doc-manual">✍ Saisir l'écriture à la main</button>
+      </div>`
+    : `<div class="row" style="margin-bottom:10px"><span class="spacer"></span><button class="small" id="doc-manual" title="Ajouter une écriture saisie à la main, rattachée à ce document">✍ Ajouter une écriture à la main</button></div>`;
+
   main().innerHTML = `
     <div class="page-head sticky-head">
       <a href="#/documents" class="btn">← Documents</a>
@@ -1183,6 +1187,7 @@ async function viewDocument(id) {
           <h2>Ce que l'IA a lu</h2>
           ${extractedDetails(doc.extracted)}
         </div>` : ''}
+        ${manualCard}
         ${bankTable ? '' : entriesBlock}
         <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="danger" id="delete-doc">Supprimer le document</button></div>
       </div>
@@ -1206,6 +1211,7 @@ async function viewDocument(id) {
     } catch (err) { toast(err.message, 'error'); }
   });
   main().querySelector('#compare-side')?.addEventListener('click', () => openPeek());
+  main().querySelector('#doc-manual')?.addEventListener('click', () => openEntryModal(null, () => { refreshCompanyCounts(); viewDocument(id); }, manualDefaults(doc)));
   main().querySelector('#validate-all')?.addEventListener('click', async () => {
     await api(`/documents/${doc.id}/validate`, { method: 'POST' });
     toast('Écritures validées');
@@ -1249,6 +1255,24 @@ async function viewDocument(id) {
       if (r.document.status !== 'pending' && r.document.status !== 'processing') { clearInterval(pollTimer); viewDocument(id); refreshCompanyCounts(); }
     }, 3000);
   }
+}
+
+// Valeurs proposées pour une écriture saisie à la main depuis un document :
+// journal selon le type, date, n° de pièce et libellé tirés de ce que l'IA a pu lire.
+function manualDefaults(doc) {
+  const x = doc.extracted || {};
+  const inv = x.invoice || {};
+  const type = x.doc_type || doc.doc_type || doc.type_hint || '';
+  const journal = /achat/.test(type) ? 'ACH' : /vente/.test(type) ? 'VTE' : type === 'releve_bancaire' ? 'BQ' : type === 'ticket_caisse' ? 'CAI' : 'OD';
+  const partner = /vente/.test(type) ? inv.customer_name : inv.supplier_name;
+  const d = {
+    journal,
+    piece_ref: String(inv.number || '').slice(0, 100),
+    label: String(doc.summary || [partner, inv.number].filter(Boolean).join(' ') || '').slice(0, 250),
+    document_id: doc.id,
+  };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(inv.date || ''))) d.entry_date = inv.date;
+  return d;
 }
 
 // --- Relevé bancaire : tableau des mouvements ------------------------------------
@@ -1718,7 +1742,7 @@ const PEEK_PAGES = [
   ['dashboard', 'Tableau de bord'], ['echeancier', 'Échéancier'], ['etats', 'États financiers'], ['tva', 'TVA'],
   ['declaration', 'Déclaration'], ['immobilisations', 'Immobilisations'], ['controles', 'Contrôles'], ['plan', 'Plan comptable'], ['ouverture', 'Ouverture'],
 ];
-const EMBED_HIDDEN = ['clients', 'dossiers', 'telephone', 'aide', 'assistant'];
+const EMBED_HIDDEN = ['clients', 'dossiers', 'telephone', 'aide'];
 const SIDEBAR_W = 260;
 const peek = { mode: 'closed', companyId: null, page: '#/documents', width: 0, recent: [] };
 
@@ -2269,6 +2293,9 @@ async function viewJournal() {
   const qs = `from=${period.from}&to=${period.to}${period.journal ? `&journal=${period.journal}` : ''}`;
   const { entries, total_all: totalAll } = await api(`/companies/${c.id}/entries?${qs}`);
   const q = (journalSearch || '').toLowerCase();
+  const canBulk = !isClient();
+  // Sélection pour la modification en masse : seulement les écritures encore affichées.
+  for (const id of [...journalPick]) if (!entries.some((e) => e.id === id)) journalPick.delete(id);
   const shown = q
     ? entries.filter((e) => [e.label, e.piece_ref, ...e.lines.flatMap((l) => [l.account, l.label, l.third_party])].join(' ').toLowerCase().includes(q))
     : entries;
@@ -2278,7 +2305,7 @@ async function viewJournal() {
       td += Number(l.debit); tc += Number(l.credit);
       return `<tr class="${isHumanValidated(e) ? 'human' : ''}"><td></td><td class="mono">${esc(l.account)}</td><td>${esc(l.label)}<div class="small muted">${esc(l.account_label)}${l.third_party ? ` · ${esc(l.third_party)}` : ''}</div></td><td class="num">${Number(l.debit) ? money(l.debit) : ''}</td><td class="num">${Number(l.credit) ? money(l.credit) : ''}</td></tr>`;
     }).join('');
-    return `<tr class="entry-head ${isHumanValidated(e) ? 'human' : ''}"><td>${fmtDate(e.entry_date)}</td><td>${e.journal}${e.mvt ? `<div class="small muted">Mvt ${e.mvt}</div>` : ''}</td><td>${esc(e.label)}${e.piece_ref ? ` <span class="muted small">· Réf. ${esc(e.piece_ref)}</span>` : ''} ${e.document_id ? `<a href="#/documents/${e.document_id}" class="small">pièce</a>` : '<span class="small muted">· saisie manuelle</span>'}</td>
+    return `<tr class="entry-head ${isHumanValidated(e) ? 'human' : ''}"><td>${canBulk ? `<input type="checkbox" class="j-pick" data-pick="${e.id}" aria-label="Choisir cette écriture"${journalPick.has(e.id) ? ' checked' : ''}> ` : ''}${fmtDate(e.entry_date)}</td><td>${e.journal}${e.mvt ? `<div class="small muted">Mvt ${e.mvt}</div>` : ''}</td><td>${esc(e.label)}${e.piece_ref ? ` <span class="muted small">· Réf. ${esc(e.piece_ref)}</span>` : ''} ${e.document_id ? `<a href="#/documents/${e.document_id}" class="small">pièce</a>` : '<span class="small muted">· saisie manuelle</span>'}</td>
       <td colspan="2" style="text-align:right">${entryBadge(e)} <button class="ghost small" data-edit="${e.id}" title="Modifier">✎ Modifier</button></td></tr>${lines}`;
   }).join('');
   main().innerHTML = `
@@ -2290,10 +2317,12 @@ async function viewJournal() {
       <div><label for="j-search">Rechercher</label><input type="search" id="j-search" placeholder="Libellé, compte, tiers, pièce…" value="${esc(journalSearch)}"></div></div></div>
     ${otherPeriodsHint(totalAll, shown.length, viewJournal)}
     <div class="card"><div class="table-wrap"><table>
-      <thead><tr><th>Date</th><th>Compte</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th></tr></thead>
+      <thead><tr><th>${canBulk ? '<input type="checkbox" id="j-all" aria-label="Tout choisir" title="Choisir toutes les écritures affichées"> ' : ''}Date</th><th>Compte</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th></tr></thead>
       <tbody>${rows || `<tr><td colspan="5" class="muted">Aucune écriture${journalSearch ? ` pour « ${esc(journalSearch)} »` : ''} sur la période.</td></tr>`}</tbody>
       <tfoot><tr><td colspan="3">Total (${shown.length} écritures)</td><td class="num">${money(td)}</td><td class="num">${money(tc)}</td></tr></tfoot>
-    </table></div></div>`;
+    </table></div></div>
+    ${canBulk ? `<div class="let-bar" id="j-bar" hidden><span class="j-info"></span><span class="spacer"></span>
+      <button class="small" id="j-replace">⇄ Remplacer un compte</button><button class="small" id="j-addline">＋ Ajouter une ligne</button><button class="ghost small" id="j-none">Désélectionner</button></div>` : ''}`;
   bindPeriod(viewJournal);
   bindOtherPeriods(viewJournal);
   const search = main().querySelector('#j-search');
@@ -2305,8 +2334,128 @@ async function viewJournal() {
   main().querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
     openEntryModal(entries.find((e) => e.id === Number(b.dataset.edit)), viewJournal);
   }));
+  if (canBulk) bindJournalBulk(c, entries, shown);
 }
 let journalSearch = '';
+const journalPick = new Set();
+
+// Modification en masse : les écritures cochées reçoivent le même changement.
+function bindJournalBulk(c, entries, shown) {
+  const bar = main().querySelector('#j-bar');
+  const all = main().querySelector('#j-all');
+  const refresh = () => {
+    const n = journalPick.size;
+    bar.hidden = !n;
+    bar.querySelector('.j-info').innerHTML = `<b>${n}</b> écriture${n > 1 ? 's' : ''} choisie${n > 1 ? 's' : ''}`;
+    all.checked = shown.length > 0 && shown.every((e) => journalPick.has(e.id));
+    all.indeterminate = !all.checked && shown.some((e) => journalPick.has(e.id));
+  };
+  main().querySelectorAll('.j-pick').forEach((cb) => cb.addEventListener('change', () => {
+    const id = Number(cb.dataset.pick);
+    if (cb.checked) journalPick.add(id); else journalPick.delete(id);
+    refresh();
+  }));
+  all.addEventListener('change', () => {
+    shown.forEach((e) => { if (all.checked) journalPick.add(e.id); else journalPick.delete(e.id); });
+    main().querySelectorAll('.j-pick').forEach((cb) => { cb.checked = journalPick.has(Number(cb.dataset.pick)); });
+    refresh();
+  });
+  main().querySelector('#j-none').addEventListener('click', () => { journalPick.clear(); viewJournal(); });
+  const picked = () => entries.filter((e) => journalPick.has(e.id));
+  main().querySelector('#j-replace').addEventListener('click', () => openBulkModal(c, 'replace_account', picked()));
+  main().querySelector('#j-addline').addEventListener('click', () => openBulkModal(c, 'add_line', picked()));
+  refresh();
+}
+
+function openBulkModal(c, action, list) {
+  const ids = list.map((e) => e.id);
+  // Comptes présents dans les écritures choisies (le plus fréquent d'abord).
+  const counts = new Map();
+  for (const e of list) for (const a of new Set(e.lines.map((l) => l.account))) counts.set(a, (counts.get(a) || 0) + 1);
+  const present = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const accField = (id, label, help = '') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" class="mono" placeholder="Numéro ou nom du compte" autocomplete="off">
+      <input id="${id}-label" placeholder="Intitulé (seulement pour créer un nouveau compte)" style="margin-top:6px" hidden>
+      <div class="small muted" id="${id}-name">${help}</div></div>`;
+  const body = action === 'replace_account'
+    ? `<p class="small muted" style="margin-top:0">Dans les <b>${ids.length}</b> écritures choisies, chaque ligne sur l'ancien compte passe sur le nouveau compte. Les montants ne changent pas.</p>
+      <div class="field"><label for="bk-from">Compte à remplacer</label><select id="bk-from">${present.map(([a, n]) => `<option value="${esc(a)}">${esc(a)} · ${esc(accountLabelOf(a))} (${n} écriture${n > 1 ? 's' : ''})</option>`).join('')}</select></div>
+      ${accField('bk-acc', 'Nouveau compte')}`
+    : `<p class="small muted" style="margin-top:0">Ajoute la même ligne dans les <b>${ids.length}</b> écritures choisies, par exemple le <b>droit de timbre</b> de 1 DT au débit, équilibré sur la ligne du fournisseur (son crédit augmente d'autant).</p>
+      ${accField('bk-acc', 'Compte de la nouvelle ligne', 'ex. 66540000 Droits d\'enregistrement et de timbre')}
+      <div class="row" style="gap:10px;align-items:flex-end">
+        <div class="field" style="flex:1"><label for="bk-amount">Montant</label><input id="bk-amount" type="number" step="0.001" min="0.001" value="1.000"></div>
+        <div class="field" style="flex:1"><label for="bk-side">Sens de la ligne</label><select id="bk-side"><option value="D">Débit</option><option value="C">Crédit</option></select></div>
+      </div>
+      <div class="field"><label for="bk-label">Libellé de la ligne</label><input id="bk-label" placeholder="ex. Droit de timbre"></div>
+      <div class="field"><label for="bk-bal">Équilibrer sur la ligne</label><select id="bk-bal">
+        <option value="40">du fournisseur (40…)</option><option value="41">du client (41…)</option><option value="53">de la banque (53…)</option><option value="54">de la caisse (54…)</option><option value="other">d'un autre compte…</option></select>
+        <input id="bk-bal-other" class="mono" placeholder="Début du compte, ex. 4011" style="margin-top:6px" hidden>
+        <div class="small muted">Cette ligne augmente du même montant, du côté opposé, pour garder l'écriture équilibrée.</div></div>
+      <label class="small"><input type="checkbox" id="bk-skip" checked> Ignorer les écritures qui ont déjà ce compte</label>`;
+  const m = openModal(action === 'replace_account' ? '⇄ Remplacer un compte' : '＋ Ajouter une ligne', `${body}
+    <div class="alert info small" id="bk-preview" hidden></div>
+    <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="ghost" data-close>Annuler</button><button class="primary" id="bk-go">Vérifier</button></div>`, { width: 600 });
+  const el = m.el;
+  const acc = el.querySelector('#bk-acc');
+  const accLabel = el.querySelector('#bk-acc-label');
+  const accName = el.querySelector('#bk-acc-name');
+  const hint = accName.textContent;
+  autocomplete(acc, { source: () => accountItems(true), minChars: 1 });
+  const showAcc = () => {
+    const code = acc.value.trim();
+    const known = (state.accountList || []).find((a) => a.code === code);
+    accLabel.hidden = !/^\d{4,10}$/.test(code) || Boolean(known);
+    accName.textContent = known ? `${known.code} · ${known.label}` : /^\d{4,10}$/.test(code) ? 'Nouveau compte : saisissez son intitulé pour le créer.' : hint;
+    const lab = el.querySelector('#bk-label');
+    if (lab && known && !lab.dataset.touched) lab.value = known.label;
+    reset();
+  };
+  el.querySelector('#bk-label')?.addEventListener('input', (e) => { e.target.dataset.touched = '1'; reset(); });
+  acc.addEventListener('input', showAcc);
+  acc.addEventListener('change', showAcc);
+  const bal = el.querySelector('#bk-bal');
+  bal?.addEventListener('change', () => { el.querySelector('#bk-bal-other').hidden = bal.value !== 'other'; reset(); });
+  el.querySelector('#bk-side')?.addEventListener('change', (e) => { bal.value = e.target.value === 'D' ? '40' : '41'; reset(); });
+  el.querySelectorAll('input, select').forEach((x) => x !== acc && x.addEventListener('input', () => reset()));
+  const go = el.querySelector('#bk-go');
+  const preview = el.querySelector('#bk-preview');
+  let checked = false;
+  function reset() { checked = false; go.textContent = 'Vérifier'; preview.hidden = true; }
+  const payload = () => ({
+    entry_ids: ids, action, account: acc.value.trim(), account_label: accLabel.value.trim(),
+    ...(action === 'replace_account'
+      ? { from: el.querySelector('#bk-from').value }
+      : {
+        amount: el.querySelector('#bk-amount').value, side: el.querySelector('#bk-side').value, label: el.querySelector('#bk-label').value.trim(),
+        balance_prefix: bal.value === 'other' ? el.querySelector('#bk-bal-other').value.trim() : bal.value, skip_if_present: el.querySelector('#bk-skip').checked,
+      }),
+  });
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    try {
+      const r = await api(`/companies/${c.id}/entries/bulk`, { method: 'POST', body: { ...payload(), preview: !checked } });
+      if (!checked) {
+        const why = {};
+        r.skipped.forEach((x) => { why[x.reason] = (why[x.reason] || 0) + 1; });
+        preview.hidden = false;
+        preview.innerHTML = `<b>${r.changed}</b> écriture${r.changed > 1 ? 's' : ''} ser${r.changed > 1 ? 'ont' : 'a'} modifiée${r.changed > 1 ? 's' : ''}.${r.skipped.length ? ` ${r.skipped.length} ignorée${r.skipped.length > 1 ? 's' : ''} : ${Object.entries(why).map(([k, n]) => `${esc(k)} (${n})`).join(', ')}.` : ''}`;
+        checked = r.changed > 0;
+        go.textContent = checked ? `Appliquer à ${r.changed} écriture${r.changed > 1 ? 's' : ''}` : 'Vérifier';
+      } else {
+        m.close();
+        toast(`${r.changed} écriture${r.changed > 1 ? 's' : ''} modifiée${r.changed > 1 ? 's' : ''}`);
+        journalPick.clear();
+        await loadPlan(true);
+        viewJournal();
+      }
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      go.disabled = false;
+    }
+  });
+  acc.focus();
+}
 
 // Reprise d'un grand livre (Excel / CSV) : écritures validées, Mvt et Réf. du fichier gardés.
 function bindLedgerImport(c) {
@@ -2494,6 +2643,7 @@ function openEntryModal(entry, onSaved, defaults = {}) {
       label: wrap.querySelector('.head [name=label]').value,
       lines,
       validate: true,
+      ...(isNew && defaults.document_id ? { document_id: defaults.document_id } : {}),
     };
     if (!headCtl.check()) return;
     if (!confirmNewAccounts(lines)) return;
@@ -3307,7 +3457,6 @@ function viewHelp() {
       <li><b>Lettrage</b> : chaque paiement trouvé sur un relevé bancaire est relié à sa facture. L'<b>échéancier</b> montre qui vous doit de l'argent et qui vous devez payer.</li>
       <li><b>Immobilisations</b> : un achat de matériel durable est amorti automatiquement sur plusieurs années.</li>
       <li><b>Contrôles</b> : EasyCompta signale les doublons, les relevés manquants, les factures en retard…</li>
-      <li><b>Assistant IA</b> : posez vos questions (« chhal 3andi fel banque ? ») et il répond à partir de vos chiffres.</li>
       <li><b>Déclaration fiscale</b> : chaque mois, EasyCompta prépare la déclaration (TVA, retenues à la source, timbre, FODEC, TCL) avec le total à payer et la date limite.</li>
       <li><b>Export</b> : la balance, le grand livre et l'export Excel sont prêts pour l'expert-comptable.</li>
     </ol>
@@ -3934,172 +4083,6 @@ async function viewImmobilisations() {
   });
 }
 
-// --- Assistant IA ----------------------------------------------------------------------
-
-const chats = {};
-function formatAnswer(text) {
-  return esc(text)
-    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
-    .replace(/^\s*[-*•] (.*)$/gm, '<li>$1</li>')
-    .replace(/(<li>.*<\/li>\n?)+/g, (m) => `<ul>${m}</ul>`)
-    .replace(/<\/ul>\n+/g, '</ul>')
-    .replace(/\n/g, '<br>');
-}
-
-// Bulle flottante (bouton ✨ en bas à droite) : disponible sur toutes les pages du
-// cabinet, la conversation est gardée par dossier.
-const AI_SUGGESTIONS = ['Chhal 3andi fel banque taw ?', 'Chkoun mel clients ma 5allasnich ?', 'Valide-moi les frais bancaires', 'Chnowa akbar masrouf 3andi hal 3am ?', 'Chnowa lezem n3adi fel déclaration mta3 hal chhar ?'];
-let aiBusy = false;
-
-function aiAvailable() {
-  return Boolean(state.user && state.companyId && !isClient());
-}
-
-function updateAiFab() {
-  const fab = document.getElementById('ai-fab');
-  if (!fab) return;
-  fab.classList.toggle('hidden', !aiAvailable());
-  if (!aiAvailable()) closeAssistant();
-  else if (isAssistantOpen()) renderAssistant();
-}
-
-const isAssistantOpen = () => !document.getElementById('ai-panel')?.classList.contains('hidden');
-
-function openAssistant() {
-  if (!aiAvailable()) return;
-  const panel = document.getElementById('ai-panel');
-  panel.classList.remove('hidden');
-  document.getElementById('ai-fab').classList.add('open');
-  renderAssistant();
-  panel.querySelector('#chat-input')?.focus();
-}
-
-function closeAssistant() {
-  document.getElementById('ai-panel')?.classList.add('hidden');
-  document.getElementById('ai-fab')?.classList.remove('open');
-}
-
-function renderAssistant() {
-  const panel = document.getElementById('ai-panel');
-  const c = company();
-  if (!panel || !c) return;
-  const history = (chats[c.id] ||= []);
-  panel.innerHTML = `
-    <header>
-      <div class="ai-avatar" aria-hidden="true">✨</div>
-      <div style="flex:1;min-width:0"><b>Assistant IA</b><div class="small muted ai-company">${esc(c.name)}</div></div>
-      ${history.length ? '<button class="ghost small" id="chat-clear" title="Nouvelle conversation">↺</button>' : ''}
-      <button class="ghost small" id="ai-close" aria-label="Fermer">✕</button>
-    </header>
-    <div class="chat-log" id="chat-log">
-      ${history.length ? '' : `<div class="msg assistant">Bonjour 👋 Posez-moi une question sur la comptabilité de <b>${esc(c.name)}</b>, en français ou en tounsi.</div>
-        <div class="chips">${AI_SUGGESTIONS.map((q, i) => `<button class="small" style="animation-delay:${i * 60}ms" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`}
-      ${history.map((m, i) => `<div class="msg ${m.role}">${m.role === 'user' ? esc(m.content) : formatAnswer(m.content)}</div>${m.actions?.length ? aiActionsHtml(m, i) : ''}`).join('')}
-      ${aiBusy ? '<div class="msg assistant"><span class="typing"><i></i><i></i><i></i></span></div>' : ''}
-    </div>
-    <form id="chat-form">
-      <input id="chat-input" placeholder="Votre question…" autocomplete="off" required ${aiBusy ? 'disabled' : ''}>
-      <button class="primary" aria-label="Envoyer" ${aiBusy ? 'disabled' : ''}>➤</button>
-    </form>`;
-  const log = panel.querySelector('#chat-log');
-  log.scrollTop = log.scrollHeight;
-  panel.querySelector('#ai-close').addEventListener('click', closeAssistant);
-  panel.querySelector('#chat-clear')?.addEventListener('click', () => { chats[c.id] = []; renderAssistant(); });
-  panel.querySelector('#chat-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const q = panel.querySelector('#chat-input').value.trim();
-    if (q) askAssistant(q);
-  });
-  panel.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => askAssistant(b.dataset.q)));
-  panel.querySelectorAll('.ai-action').forEach((card) => {
-    const m = history[Number(card.dataset.msg)];
-    const a = m?.actions?.find((x) => x.id === card.dataset.act);
-    if (!a) return;
-    card.querySelector('[data-href]')?.addEventListener('click', () => { location.hash = a.href; });
-    card.querySelector('[data-apply]')?.addEventListener('click', (e) => applyAiAction(a, e.currentTarget));
-    card.querySelector('[data-ignore]')?.addEventListener('click', () => { a.state = 'ignored'; renderAssistant(); });
-  });
-}
-
-// Propositions de l'agent du chat : rien n'est modifié avant le clic sur « Appliquer ».
-function aiActionsHtml(m, i) {
-  return m.actions.map((a) => {
-    if (a.type === 'lien') {
-      return `<div class="ai-action link" data-msg="${i}" data-act="${esc(a.id)}"><button class="small" data-href>${esc(a.resume)} →</button></div>`;
-    }
-    const n = a.count;
-    const detail = a.type === 'compte'
-      ? ` · compte <b>${esc(a.account)}</b> ${esc(a.account_label || '')}${a.new_account ? ' <span class="small">(nouveau compte)</span>' : ''}${a.validate ? ' · puis validation' : ''}`
-      : '';
-    return `<div class="ai-action ${a.state || ''}" data-msg="${i}" data-act="${esc(a.id)}">
-      <div class="ai-action-head">${a.type === 'valider' ? '✓' : '🔁'} <b>${esc(a.resume)}</b></div>
-      <div class="small muted">${n} écriture${n > 1 ? 's' : ''} · ${money(a.total)} DT${detail}</div>
-      <details class="small"><summary>Voir les écritures</summary><ul>
-        ${(a.items || []).map((it) => `<li>${fmtDate(it.date)} · ${esc(it.libelle)}${it.tiers ? ` · ${esc(it.tiers)}` : ''} · ${money(it.montant)}${it.compte ? ` · <span class="mono">${esc(it.compte)}</span>` : ''}</li>`).join('')}
-        ${n > (a.items || []).length ? `<li class="muted">… et ${n - a.items.length} autre${n - a.items.length > 1 ? 's' : ''}</li>` : ''}
-      </ul></details>
-      ${a.state === 'done' ? '<div class="small ai-action-done">✓ Appliqué</div>'
-        : a.state === 'ignored' ? '<div class="small muted">Ignoré</div>'
-          : '<div class="row ai-action-buttons"><button class="primary small" data-apply>Appliquer</button><button class="ghost small" data-ignore>Ignorer</button></div>'}
-    </div>`;
-  }).join('');
-}
-
-async function applyAiAction(a, btn) {
-  const c = company();
-  if (!c || a.state) return;
-  btn.disabled = true;
-  btn.textContent = '…';
-  try {
-    const r = await api(`/companies/${c.id}/assistant/apply`, { method: 'POST', body: { action: a } });
-    a.state = 'done';
-    await afterAccountsSync(r);
-    const parts = [];
-    if (r.updated) parts.push(`${r.updated} compte${r.updated > 1 ? 's' : ''} changé${r.updated > 1 ? 's' : ''}`);
-    if (r.validated) parts.push(`${r.validated} écriture${r.validated > 1 ? 's' : ''} validée${r.validated > 1 ? 's' : ''}`);
-    toast(`${parts.join(', ') || 'Fait'} ✓`);
-    const { companies } = await api('/companies').catch(() => ({}));
-    if (companies) { state.companies = companies; renderSidebar(); }
-    if (isAssistantOpen()) renderAssistant();
-    route();
-  } catch (err) {
-    toast(err.message, 'error');
-    btn.disabled = false;
-    btn.textContent = 'Appliquer';
-  }
-}
-
-// L'historique envoyé au serveur dit aussi ce que l'utilisateur a fait des propositions.
-function chatPayload(history) {
-  return history.map((m) => ({
-    role: m.role,
-    content: m.content + (m.actions || []).filter((a) => a.type !== 'lien')
-      .map((a) => `\n[Proposition « ${a.resume} » : ${a.state === 'done' ? 'appliquée par l\'utilisateur' : a.state === 'ignored' ? 'ignorée' : 'pas encore appliquée'}]`).join(''),
-  }));
-}
-
-async function askAssistant(q) {
-  const c = company();
-  if (!c || aiBusy) return;
-  const history = (chats[c.id] ||= []);
-  history.push({ role: 'user', content: q });
-  aiBusy = true;
-  renderAssistant();
-  try {
-    const { answer, actions } = await api(`/companies/${c.id}/assistant`, { method: 'POST', body: { messages: chatPayload(history) } });
-    history.push({ role: 'assistant', content: answer, actions: actions || [] });
-  } catch (err) {
-    history.push({ role: 'assistant', content: `⚠ ${err.message}` });
-  }
-  aiBusy = false;
-  if (isAssistantOpen()) {
-    renderAssistant();
-    document.querySelector('#ai-panel #chat-input')?.focus();
-  } else {
-    document.getElementById('ai-fab')?.classList.add('unread');
-  }
-}
-
 // --- Plan comptable ---------------------------------------------------------------------
 
 const planFilter = { q: '', cls: '', only: '' };
@@ -4573,15 +4556,8 @@ async function viewAgent() {
     </div>` : `<div class="card empty-state" style="text-align:center;padding:40px">
       <div style="font-size:42px">✅</div><h2>Rien à vérifier</h2>
       <p class="muted">L'agent a tout traité dans ce dossier. Les nouveaux documents passeront ici seulement s'ils posent une question.</p></div>`}
-    <div id="agent-log"></div>`;
+    `;
 
-  // Journal des actions appliquées depuis l'assistant (chat).
-  api(`/companies/${state.companyId}/assistant/actions`).then(({ actions }) => {
-    const el = main().querySelector('#agent-log');
-    if (seq !== routeSeq || !el || !actions.length) return;
-    el.innerHTML = `<details class="card" style="margin-top:16px"><summary><b>🗒️ Actions faites depuis l'assistant</b> <span class="small muted">(${actions.length} dernière${actions.length > 1 ? 's' : ''})</span></summary>
-      <ul class="agent-log">${actions.map((a) => `<li><span class="small muted">${fmtDateTime(a.created_at)} · ${esc(a.user_name || '')}</span><br>${esc(a.summary)}</li>`).join('')}</ul></details>`;
-  }).catch(() => {});
 
   main().querySelectorAll('[data-dossier]').forEach((b) => b.addEventListener('click', () => {
     state.companyId = Number(b.dataset.dossier);
