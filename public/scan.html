@@ -89,6 +89,12 @@
     .cam-shutter:active span { transform: scale(.88); }
     .cam-send { justify-self: end; min-height: 44px; border: none; border-radius: 999px; background: var(--brand-gradient); color: #fff; font-weight: 700; padding: 0 14px; font-size: .85rem; }
     .cam-send[hidden] { display: none; }
+    .cam-guide { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    .cam-hint { position: absolute; left: 50%; top: calc(74px + env(safe-area-inset-top)); transform: translateX(-50%); max-width: 90%; text-align: center; font-size: .8rem; font-weight: 600; padding: 6px 12px; border-radius: 999px; background: rgba(0,0,0,.5); }
+    .cam-hint:empty { display: none; }
+    .cam-hint.ok { background: rgba(2,160,145,.85); }
+    .cam-crop { min-height: 34px; padding: 0 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,.35); background: rgba(0,0,0,.35); color: #fff; font-size: .78rem; white-space: nowrap; }
+    .cam-crop.active { background: #fff; color: #063643; font-weight: 700; }
   </style>
 </head>
 <body>

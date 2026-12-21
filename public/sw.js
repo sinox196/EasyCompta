@@ -1,8 +1,8 @@
 // Service worker minimal : rend l'application de scan installable et garde
 // l'interface disponible même avec un réseau faible. Les appels /api ne sont
 // jamais mis en cache.
-const CACHE = 'easyscan-v3';
-const SHELL = ['/scan', '/scan.js', '/common.js', '/styles.css', '/brand/logo-light.png', '/brand/logo.png', '/manifest.webmanifest'];
+const CACHE = 'easyscan-v4';
+const SHELL = ['/scan', '/scan.js', '/docscan.js', '/common.js', '/styles.css', '/brand/logo-light.png', '/brand/logo.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
