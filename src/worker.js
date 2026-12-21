@@ -2,7 +2,8 @@ import { query, withTransaction, numberEntries } from './db.js';
 import { extractDocument, isRetryable, aiConfigured } from './ai/extract.js';
 import { buildEntries, isForeignCurrency, localCurrencySql } from './accounting/entries.js';
 import { attachFx } from './accounting/fx.js';
-import { fromMillimes } from './accounting/money.js';
+import { fromMillimes, toMillimes } from './accounting/money.js';
+import { importedCodes } from './accounting/lettrage.js';
 import { runLettrage, syncImmobilisations, findDuplicate } from './accounting/automation.js';
 import { ensurePlan, mapEntriesToPlan, loadPlan } from './accounting/plan.js';
 import { guessBankAccount } from './accounting/plan-resolve.js';
@@ -325,14 +326,27 @@ export function stopWorker() {
 
 // Une fois : le lettrage automatique compare désormais les comptes auxiliaires (40110001…)
 // même sans nom de tiers ; on le relance sur tous les dossiers.
+// Version 3 : lettres reprises d'un fichier rendues propres à leur compte (gardées si le
+// groupe est soldé), comptes 40… / 41… tous lettrés, solde des tiers de la balance importée
+// et comptes collectifs sans nom de tiers pris en compte.
 export async function relettrerTout() {
-  const { rows: done } = await query(`SELECT 1 FROM app_flags WHERE name = 'lettrage_partiel'`);
+  const { rows: done } = await query(`SELECT 1 FROM app_flags WHERE name = 'lettrage_v3'`);
   if (done.length) return;
+  const { rows: imported } = await query(
+    `SELECT l.id, e.company_id, l.account, l.lettrage, l.debit, l.credit FROM entry_lines l JOIN entries e ON e.id = l.entry_id
+      WHERE l.lettrage IS NOT NULL AND l.lettrage !~ '^(L[0-9]+P?|T[0-9]+|M[0-9]+|F[0-9]+|I[0-9]+:.+)$'`
+  );
+  const byCompany = new Map();
+  for (const r of imported) (byCompany.get(r.company_id) || byCompany.set(r.company_id, []).get(r.company_id)).push(r);
+  for (const ls of byCompany.values()) {
+    const codes = importedCodes(ls.map((r) => ({ ...r, debit: toMillimes(r.debit), credit: toMillimes(r.credit) })));
+    for (let i = 0; i < ls.length; i++) await query('UPDATE entry_lines SET lettrage = $2 WHERE id = $1', [ls[i].id, codes[i]]);
+  }
   const { rows } = await query('SELECT id FROM companies ORDER BY id');
   let n = 0;
   for (const { id } of rows) {
     try { n += await runLettrage(id); } catch (err) { console.error(`[lettrage] dossier ${id} :`, err.message); }
   }
-  await query(`INSERT INTO app_flags (name) VALUES ('lettrage_partiel') ON CONFLICT DO NOTHING`);
+  await query(`INSERT INTO app_flags (name) VALUES ('lettrage_v3') ON CONFLICT DO NOTHING`);
   if (n) console.log(`[lettrage] ${n} rapprochement(s) ajouté(s).`);
 }

@@ -10,6 +10,7 @@ import {
   runLettrage, clearLettrage, manualLettrage, lettrageLetters, echeancier, immobilisationsWithSchedule, generateDotations, runControls, syncImmobilisations,
 } from '../accounting/automation.js';
 import { aiConfigured } from '../ai/extract.js';
+import { TIERS_SQL, LETTRABLE_SQL } from '../accounting/lettrage.js';
 import { openingFilter } from '../accounting/opening.js';
 import { loadPlan } from '../accounting/plan.js';
 import { resolveEntries, ResolveError } from './agent.js';
@@ -39,10 +40,10 @@ analyseRouter.delete('/companies/:companyId/lettrage/:code', async (req, res) =>
 
 analyseRouter.get('/companies/:companyId/lettrage', async (req, res) => {
   const { rows } = await query(
-    `SELECT l.id, l.account, l.third_party, COALESCE(NULLIF(l.label, ''), e.label) AS label, l.debit, l.credit, l.lettrage, e.journal, e.document_id, e.piece_ref,
+    `SELECT l.id, l.account, l.third_party, l.account_label, COALESCE(NULLIF(l.label, ''), e.label) AS label, l.debit, l.credit, l.lettrage, e.journal, e.document_id, e.piece_ref,
             to_char(e.entry_date, 'YYYY-MM-DD') AS date
        FROM entry_lines l JOIN entries e ON e.id = l.entry_id
-      WHERE e.company_id = $1 AND COALESCE(e.opening, '') NOT IN ('auto', 'exercice', 'reprise') AND (l.account LIKE '401%' OR l.account LIKE '404%' OR l.account LIKE '411%')
+      WHERE e.company_id = $1 AND ${LETTRABLE_SQL} AND ${TIERS_SQL}
       ORDER BY l.lettrage NULLS FIRST, e.entry_date, l.id`,
     [req.company.id]
   );
@@ -241,7 +242,7 @@ analyseRouter.get('/companies/:companyId/evolution', async (req, res) => {
   );
   const { rows: lettrer } = await query(
     `SELECT count(*)::int AS n FROM entry_lines l JOIN entries e ON e.id = l.entry_id
-      WHERE e.company_id = $1 AND l.lettrage IS NULL AND COALESCE(e.opening, '') NOT IN ('auto', 'exercice', 'reprise') AND (l.account LIKE '401%' OR l.account LIKE '404%' OR l.account LIKE '411%')`,
+      WHERE e.company_id = $1 AND l.lettrage IS NULL AND ${LETTRABLE_SQL} AND ${TIERS_SQL}`,
     [req.company.id]
   );
   const { rows: lastBank } = await query(

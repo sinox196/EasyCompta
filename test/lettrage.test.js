@@ -84,3 +84,40 @@ test('lettrage partiel : facture 930, règlement 500 → même groupe', async ()
   ]);
   assert.deepEqual(g, [[1, 2]]);
 });
+
+test('comptes 40… / 41… autres que 401, 404, 411 (ex. 403, 413) : lettrés', () => {
+  const m = matchLines([
+    L(1, '41300001', '', 300000, 0, '2026-02-01'), L(2, '41300001', '', 0, 300000, '2026-03-01'),
+    L(3, '40300001', '', 0, 120000, '2026-02-01'), L(4, '40300001', '', 120000, 0, '2026-02-20'),
+  ].map((l) => ({ ...l, auxiliary: true })));
+  assert.deepEqual(m.map((x) => x.lineIds).sort(), [[1, 2], [3, 4]]);
+});
+
+test('paiement sans nom de tiers : jamais sur un autre compte collectif', () => {
+  const m = matchLines([L(1, '41100000', '', 500000, 0, '2026-01-10'), L(2, '41110000', '', 0, 500000, '2026-02-10')]);
+  assert.equal(m.length, 0);
+});
+
+test('compte collectif sans nom de tiers : le compte sert de tiers (solde d\'ouverture puis règlements)', async () => {
+  const { tiersKey, partialGroups } = await import('../src/accounting/lettrage.js');
+  assert.equal(tiersKey('41110000', '', false), '41110000');
+  assert.equal(tiersKey('41110000', 'Alpha', false), '411|alpha');
+  const k = tiersKey('41110000', '', false);
+  const g = partialGroups([
+    { id: 1, account: '41110000', tiers: k, debit: 900000, credit: 0, date: '2025-12-31' },
+    { id: 2, account: '41110000', tiers: k, debit: 0, credit: 400000, date: '2026-01-15' },
+  ]);
+  assert.deepEqual(g, [[1, 2]]);
+});
+
+test('lettres reprises d\'un fichier : propres à chaque compte, gardées si le groupe est soldé', async () => {
+  const { importedCodes } = await import('../src/accounting/lettrage.js');
+  const codes = importedCodes([
+    { account: '40110001', lettrage: 'A', debit: 0, credit: 100000 },
+    { account: '40110001', lettrage: 'A', debit: 100000, credit: 0 },
+    { account: '41110002', lettrage: 'A', debit: 70000, credit: 0 }, // même lettre, autre compte, non soldé
+    { account: '40110003', lettrage: 'L12', debit: 0, credit: 5000 }, // code EasyCompta : inchangé
+    { account: '40110003', lettrage: '', debit: 0, credit: 5000 },
+  ]);
+  assert.deepEqual(codes, ['I40110001:A', 'I40110001:A', null, 'L12', null]);
+});
