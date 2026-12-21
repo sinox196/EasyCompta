@@ -49,6 +49,11 @@ function bankPicker() {
     <select id="bank" style="width:100%;margin-top:4px">${banks.length > 1 ? `<option value="">— Choisir le compte —</option>` : ''}${banks.map((a) => `<option value="${esc(a.code)}" ${a.code === cur ? 'selected' : ''}>${esc(a.code)} · ${esc(a.label)}</option>`).join('')}</select></label>`;
 }
 let pollTimer = null;
+// Envoi direct : chaque photo part tout de suite comme un document (sinon : pages d'un même document).
+state.direct = store('ec_scan_direct') !== '0';
+// Caméra intégrée à la page (pas d'écran « Utiliser la photo » du téléphone).
+const cam = { el: null, stream: null, sent: 0, busy: 0 };
+const liveCamera = () => Boolean(navigator.mediaDevices?.getUserMedia) && window.isSecureContext && !state.noLiveCam;
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
@@ -168,11 +173,15 @@ function render() {
     </div>
     ${bankPicker()}
     <div style="margin-top:12px">
-      <label class="btn shoot" for="camera" style="margin:0">
+      <${liveCamera() ? 'button type="button" id="shoot"' : 'label for="camera"'} class="btn shoot" style="margin:0">
         <span class="big" aria-hidden="true">📷</span>
         ${state.pages.length ? `Ajouter une page (document ${state.docs.length + 1})` : state.docs.length ? 'Scanner le document suivant' : 'Scanner un document'}
-        <span class="small" style="font-weight:400">facture, ticket, relevé bancaire…</span>
-      </label>
+        <span class="small" style="font-weight:400">${state.direct ? 'chaque photo est envoyée tout de suite' : 'facture, ticket, relevé bancaire…'}</span>
+      </${liveCamera() ? 'button' : 'label'}>
+      <div class="chips gmode" role="radiogroup" aria-label="Mode de scan">
+        <button class="small ${state.direct ? 'active' : ''}" data-direct="1">⚡ Envoi direct : 1 photo = 1 document</button>
+        <button class="small ${state.direct ? '' : 'active'}" data-direct="0">📑 Plusieurs pages</button>
+      </div>
       <input id="camera" type="file" accept="image/*" capture="environment" class="hidden">
       <div class="row" style="margin-top:8px;justify-content:center">
         <label class="btn gallery-btn" for="gallery">🖼 Importer depuis la galerie / PDF</label>
@@ -218,7 +227,17 @@ function render() {
     state.bank[state.companyId] = e.target.value;
     store(`ec_scan_bank_${state.companyId}`, e.target.value);
   });
-  root.querySelector('#camera').addEventListener('change', (e) => addFiles(e.target.files));
+  root.querySelector('#camera').addEventListener('change', (e) => {
+    if (state.direct) shotsToDocs(e.target.files);
+    else addFiles(e.target.files);
+    e.target.value = '';
+  });
+  root.querySelector('#shoot')?.addEventListener('click', openCamera);
+  root.querySelectorAll('[data-direct]').forEach((b) => b.addEventListener('click', () => {
+    state.direct = b.dataset.direct === '1';
+    store('ec_scan_direct', state.direct ? '1' : '0');
+    render();
+  }));
   root.querySelector('#gallery').addEventListener('change', (e) => addFiles(e.target.files, true));
   root.querySelector('#clear').addEventListener('click', () => {
     if ((state.docs.length || state.pages.length > 1) && !confirm('Abandonner les documents scannés ?')) return;
@@ -229,7 +248,10 @@ function render() {
   });
   root.querySelectorAll('[data-gmode]').forEach((b) => b.addEventListener('click', () => { state.galleryMode = b.dataset.gmode; render(); }));
   root.querySelector('#next-doc')?.addEventListener('click', finishDocument);
-  root.querySelector('#send').addEventListener('click', send);
+  root.querySelector('#send').addEventListener('click', () => {
+    state.docs.forEach((d) => { delete d.failed; });
+    send();
+  });
   renderPages();
   loadRecent();
 }
@@ -304,18 +326,31 @@ async function addFiles(fileList, fromGallery = false) {
   render();
 }
 
-async function send() {
-  const docs = pendingDocs();
-  if (state.sending || !docs.length) return;
+function bankAccountOrNull() {
   const banks = state.type === 'releve_bancaire' ? state.banks[state.companyId] : null;
   const bankAccount = banks ? state.bank[state.companyId] || '' : '';
   if (banks && banks.length > 1 && !bankAccount) {
     toast('Choisissez le compte bancaire du relevé.', 'error');
     root.querySelector('#bank')?.focus();
-    return;
+    return null;
   }
+  return bankAccount;
+}
+
+// Envoi direct : les documents prêts partent dès que l'envoi précédent est fini.
+function pump() {
+  if (state.sending) return;
+  const ready = state.docs.filter((d) => !d.failed);
+  if (ready.length) send({ docs: ready, quiet: Boolean(cam.el) });
+}
+
+async function send({ docs = pendingDocs(), quiet = false } = {}) {
+  if (state.sending || !docs.length) return;
+  const bankAccount = bankAccountOrNull();
+  if (bankAccount === null) return;
+  const pagesSent = docs.includes(state.pages) ? state.pages : null;
   state.sending = true;
-  const btn = root.querySelector('#send');
+  const btn = root.querySelector('#send') || document.createElement('button');
   btn.disabled = true;
   let sent = 0, dups = 0;
   const failed = [];
@@ -335,21 +370,178 @@ async function send() {
       });
       if (res.ids?.length) sent++; else dups++;
       docs[i].forEach((p) => p.url && URL.revokeObjectURL(p.url));
+      cam.sent += res.ids?.length ? 1 : 0;
     } catch (err) {
+      docs[i].failed = true;
       failed.push(docs[i]);
       toast(`Document ${i + 1} : ${err.message}`, 'error');
     }
+    updateCam();
   }
-  // Les documents envoyés (ou déjà importés) quittent la file ; ceux en erreur restent pour un nouvel essai.
-  state.pages = [];
-  state.docs = failed;
+  // Les documents envoyés (ou déjà importés) quittent la file ; ceux en erreur restent pour un
+  // nouvel essai (bouton Envoyer), ceux scannés pendant l'envoi partent ensuite.
+  if (pagesSent && state.pages === pagesSent) state.pages = [];
+  state.docs = state.docs.filter((d) => !docs.includes(d) || failed.includes(d));
   state.sending = false;
   if (sent) {
     if (navigator.vibrate) navigator.vibrate(60);
-    showSuccess(sent);
+    if (!quiet) showSuccess(sent);
   }
   if (dups) toast(dups > 1 ? `${dups} documents avaient déjà été importés` : 'Un document avait déjà été importé : il n\'est pas envoyé deux fois.', 'error');
   render();
+  updateCam();
+  if (state.direct) pump();
+}
+
+// Photos prises (caméra intégrée ou appareil photo du téléphone) en envoi direct :
+// chacune devient un document et part aussitôt.
+async function shotsToDocs(files) {
+  if (bankAccountOrNull() === null) return;
+  for (const f of [...files]) {
+    try {
+      const file = await compressImage(f);
+      state.docs.push([{ file, url: URL.createObjectURL(file) }]);
+    } catch (err) {
+      toast(`${f.name} : ${err.message}`, 'error');
+    }
+  }
+  render();
+  pump();
+}
+
+// --- Caméra intégrée ---------------------------------------------------------------
+
+async function openCamera() {
+  if (bankAccountOrNull() === null) return;
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } },
+    });
+  } catch (err) {
+    state.noLiveCam = true;
+    render();
+    toast(err.name === 'NotAllowedError'
+      ? 'Accès à la caméra refusé : autorisez-le dans le navigateur, ou utilisez « Scanner un document » (appareil photo du téléphone).'
+      : 'Caméra indisponible : « Scanner un document » ouvre l\'appareil photo du téléphone.', 'error');
+    return;
+  }
+  cam.stream = stream;
+  cam.sent = 0;
+  const company = state.companies.find((c) => c.id === state.companyId)?.name || '';
+  const el = document.createElement('div');
+  el.className = 'cam';
+  el.innerHTML = `
+    <video playsinline muted autoplay></video>
+    <div class="cam-flash"></div>
+    <div class="cam-top">
+      <button type="button" class="cam-x" aria-label="Fermer la caméra">✕</button>
+      <div class="cam-info"><b>${esc(company)}</b><span>${esc(TYPES.find(([k]) => k === state.type)?.[1] || '')}</span></div>
+      <span class="cam-count" aria-live="polite"></span>
+    </div>
+    <div class="cam-bottom">
+      <div class="cam-modes" role="radiogroup" aria-label="Mode de scan">
+        <button type="button" data-cmode="1">⚡ Envoi direct</button>
+        <button type="button" data-cmode="0">📑 Plusieurs pages</button>
+      </div>
+      <div class="cam-row">
+        <div class="cam-thumb"></div>
+        <button type="button" class="cam-shutter" aria-label="Prendre la photo"><span></span></button>
+        <button type="button" class="cam-send" hidden></button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  document.body.classList.add('cam-open');
+  cam.el = el;
+  const video = el.querySelector('video');
+  video.srcObject = stream;
+  el.querySelector('.cam-x').addEventListener('click', closeCamera);
+  el.querySelector('.cam-shutter').addEventListener('click', shoot);
+  el.querySelectorAll('[data-cmode]').forEach((b) => b.addEventListener('click', () => {
+    state.direct = b.dataset.cmode === '1';
+    store('ec_scan_direct', state.direct ? '1' : '0');
+    // Passage en envoi direct : les pages déjà prises partent comme un document.
+    if (state.direct && state.pages.length) finishCamDocument();
+    updateCam();
+  }));
+  el.querySelector('.cam-send').addEventListener('click', finishCamDocument);
+  updateCam();
+}
+
+function closeCamera() {
+  cam.stream?.getTracks().forEach((t) => t.stop());
+  cam.stream = null;
+  cam.el?.remove();
+  cam.el = null;
+  document.body.classList.remove('cam-open');
+  render();
+}
+
+function finishCamDocument() {
+  if (!state.pages.length) return;
+  state.docs.push(state.pages);
+  state.pages = [];
+  pump();
+  updateCam();
+}
+
+async function grab(video) {
+  // Photo pleine résolution quand le navigateur le permet, sinon l'image de la vidéo.
+  const track = cam.stream?.getVideoTracks()[0];
+  if (track && 'ImageCapture' in window) {
+    try {
+      const blob = await new window.ImageCapture(track).takePhoto();
+      if (blob?.size) return blob;
+    } catch { /* image de la vidéo */ }
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext('2d').drawImage(video, 0, 0);
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+}
+
+async function shoot() {
+  const el = cam.el;
+  const video = el?.querySelector('video');
+  if (!video?.videoWidth) return;
+  el.querySelector('.cam-flash').classList.remove('on');
+  void el.offsetWidth;
+  el.querySelector('.cam-flash').classList.add('on');
+  if (navigator.vibrate) navigator.vibrate(25);
+  cam.busy++;
+  updateCam();
+  try {
+    const blob = await grab(video);
+    const file = await compressImage(new File([blob], `scan-${Date.now()}.jpg`, { type: 'image/jpeg' }));
+    const page = { file, url: URL.createObjectURL(file) };
+    if (state.direct) state.docs.push([page]);
+    else state.pages.push(page);
+    if (cam.el) cam.el.querySelector('.cam-thumb').innerHTML = `<img src="${page.url}" alt="">`;
+  } catch (err) {
+    toast(`Photo : ${err.message}`, 'error');
+  } finally {
+    cam.busy--;
+  }
+  if (state.direct) pump();
+  updateCam();
+}
+
+function updateCam() {
+  const el = cam.el;
+  if (!el) return;
+  el.querySelectorAll('[data-cmode]').forEach((b) => b.classList.toggle('active', (b.dataset.cmode === '1') === state.direct));
+  const waiting = state.docs.filter((d) => !d.failed).length + cam.busy;
+  const failed = state.docs.filter((d) => d.failed).length;
+  el.querySelector('.cam-count').textContent = [
+    cam.sent ? `✓ ${cam.sent} envoyé${cam.sent > 1 ? 's' : ''}` : '',
+    waiting ? `⏳ ${waiting} en cours` : '',
+    failed ? `⚠ ${failed} en erreur` : '',
+  ].filter(Boolean).join(' · ');
+  const btn = el.querySelector('.cam-send');
+  btn.hidden = state.direct || !state.pages.length;
+  btn.textContent = `Envoyer (${state.pages.length} page${state.pages.length > 1 ? 's' : ''})`;
 }
 
 async function loadRecent() {
