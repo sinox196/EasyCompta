@@ -3,7 +3,8 @@
 
 import { query, withTransaction } from '../db.js';
 import { toMillimes, fromMillimes } from './money.js';
-import { matchLines } from './lettrage.js';
+import { matchLines, openItems, tiersKey } from './lettrage.js';
+import { isAuxiliary } from './plan-resolve.js';
 import { depreciationFor, dotationAccountFor } from './plan-comptable.js';
 import { loadPlan, accountFor } from './plan.js';
 import { dotationForYear } from './amortissement.js';
@@ -34,7 +35,26 @@ export async function runLettrage(companyId) {
   for (const m of matches) {
     await query(`UPDATE entry_lines SET lettrage = $1 WHERE id = ANY($2::int[])`, [m.partial ? `${m.code}P` : m.code, m.lineIds]);
   }
-  return matches.length;
+  // Tiers soldé (plusieurs règlements pour une facture, acomptes…) : ses lignes restantes
+  // sont lettrées ensemble.
+  const done = new Set(matches.flatMap((m) => m.lineIds));
+  const { rows: aux } = await query('SELECT code FROM accounts WHERE company_id = $1 AND auxiliary', [companyId]);
+  const auxSet = new Set(aux.map((a) => a.code));
+  const byTiers = new Map();
+  for (const r of rows) {
+    if (done.has(r.id)) continue;
+    const k = tiersKey(r.account, r.third_party, auxSet.has(r.account) || isAuxiliary(r.account));
+    if (k.endsWith('|')) continue; // compte collectif sans nom de tiers : on ne devine pas
+    (byTiers.get(k) || byTiers.set(k, []).get(k)).push(r);
+  }
+  let settled = 0;
+  for (const ls of byTiers.values()) {
+    if (ls.length < 2 || ls.reduce((t, l) => t + toMillimes(l.debit) - toMillimes(l.credit), 0) !== 0) continue;
+    const ids = ls.map((l) => l.id);
+    await query(`UPDATE entry_lines SET lettrage = $1 WHERE id = ANY($2::int[])`, [`T${Math.min(...ids)}`, ids]);
+    settled++;
+  }
+  return matches.length + settled;
 }
 
 export async function clearLettrage(companyId, code) {
@@ -127,17 +147,26 @@ export async function generateDotations(companyId, year) {
 export async function echeancier(companyId) {
   const { rows } = await query(
     `SELECT l.id, l.account, l.third_party, l.debit, l.credit, l.lettrage, e.document_id, e.piece_ref,
-            to_char(e.entry_date, 'YYYY-MM-DD') AS date,
+            to_char(e.entry_date, 'YYYY-MM-DD') AS date, a.label AS account_label, COALESCE(a.auxiliary, false) AS auxiliary,
             NULLIF(d.extracted->'invoice'->>'due_date', '') AS due_date
        FROM entry_lines l JOIN entries e ON e.id = l.entry_id
        LEFT JOIN documents d ON d.id = e.document_id
+       LEFT JOIN accounts a ON a.company_id = e.company_id AND a.code = l.account
       WHERE e.company_id = $1 AND (l.lettrage IS NULL OR l.lettrage LIKE '%P') AND COALESCE(e.opening, '') NOT IN ('auto', 'exercice', 'reprise')
-        AND ((l.account LIKE '40%' AND l.credit > 0) OR (l.account LIKE '411%' AND l.debit > 0))
-      ORDER BY e.entry_date`,
+        AND (l.account LIKE '40%' OR l.account LIKE '411%')
+      ORDER BY e.entry_date, l.id`,
     [companyId]
   );
+  const open = openItems(rows.map((r) => ({
+    id: r.id, account: r.account, date: r.date, lettrage: r.lettrage,
+    tiers: tiersKey(r.account, r.third_party, r.auxiliary || isAuxiliary(r.account)),
+    debit: toMillimes(r.debit), credit: toMillimes(r.credit),
+  })));
   const today = new Date().toISOString().slice(0, 10);
-  return rows.map((r) => {
+  const items = [];
+  for (const r of rows) {
+    const o = open.get(r.id);
+    if (!o || o.remaining <= 0) continue;
     let due = /^\d{4}-\d{2}-\d{2}$/.test(r.due_date || '') ? r.due_date : null;
     if (!due) {
       const d = new Date(`${r.date}T00:00:00Z`);
@@ -145,20 +174,25 @@ export async function echeancier(companyId) {
       due = d.toISOString().slice(0, 10);
     }
     const isClient = r.account.startsWith('411');
-    return {
+    items.push({
       line_id: r.id,
       type: isClient ? 'a_encaisser' : 'a_payer',
-      partner: r.third_party,
-      amount: isClient ? r.debit : r.credit,
+      partner: r.third_party || r.account_label || r.account,
+      account: r.account,
+      amount: fromMillimes(o.remaining),
+      total: fromMillimes(o.total),
+      paid: fromMillimes(o.paid),
       date: r.date,
       due_date: due,
       late: due < today,
       days_late: due < today ? Math.round((Date.parse(today) - Date.parse(due)) / 86400000) : 0,
       document_id: r.document_id,
       piece_ref: r.piece_ref,
-      partial: Boolean(r.lettrage),
-    };
-  });
+      partial: o.paid > 0,
+      withholding: Boolean(r.lettrage),
+    });
+  }
+  return items;
 }
 
 // Contrôles automatiques du dossier : chaque point renvoie un niveau, une explication

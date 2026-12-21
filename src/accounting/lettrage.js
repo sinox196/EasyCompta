@@ -76,3 +76,52 @@ export function matchLines(lines) {
   }
   return matches;
 }
+
+// Compte de tiers d'une ligne : le compte auxiliaire lui-même (40110001…), sinon le compte
+// collectif + le nom du tiers.
+export function tiersKey(account, thirdParty, auxiliary) {
+  return auxiliary ? account : `${account.slice(0, 3)}|${key(thirdParty)}`;
+}
+
+/**
+ * Reste dû de chaque facture : les règlements non lettrés d'un tiers (paiement par banque ou
+ * caisse, avoir) soldent ses factures les plus anciennes d'abord ; une facture lettrée
+ * partiellement (code « …P ») garde la différence avec les règlements de son groupe.
+ * @param {{id:number, account:string, tiers:string, debit:number, credit:number, date:string, lettrage?:string|null}[]} lines
+ *   lignes 40x / 411 non lettrées ou lettrées partiellement (montants en millimes)
+ * @returns {Map<number, {total:number, paid:number, remaining:number}>} par ligne de facture
+ */
+export function openItems(lines) {
+  const client = (l) => l.account.startsWith('411');
+  const invoiceAmount = (l) => (client(l) ? l.debit - l.credit : l.credit - l.debit);
+  const sorted = [...lines].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+  const invoices = sorted.filter((l) => invoiceAmount(l) > 0);
+  const payments = sorted.filter((l) => invoiceAmount(l) < 0);
+  const out = new Map(invoices.map((l) => [l.id, { total: invoiceAmount(l), paid: 0, remaining: invoiceAmount(l) }]));
+
+  // Lettrages partiels : la facture est diminuée des règlements de son groupe.
+  const free = [];
+  for (const pay of payments) {
+    const group = pay.lettrage ? invoices.filter((inv) => inv.lettrage === pay.lettrage) : [];
+    if (!group.length) { free.push(pay); continue; }
+    let left = -invoiceAmount(pay);
+    for (const inv of group) {
+      const o = out.get(inv.id);
+      const take = Math.min(o.remaining, left);
+      o.paid += take; o.remaining -= take; left -= take;
+    }
+  }
+  // Règlements non lettrés : factures du même tiers, les plus anciennes d'abord.
+  for (const pay of free) {
+    let left = -invoiceAmount(pay);
+    for (const inv of invoices) {
+      if (left <= 0) break;
+      if (inv.tiers !== pay.tiers || (client(inv) !== client(pay))) continue;
+      const o = out.get(inv.id);
+      if (o.remaining <= 0) continue;
+      const take = Math.min(o.remaining, left);
+      o.paid += take; o.remaining -= take; left -= take;
+    }
+  }
+  return out;
+}

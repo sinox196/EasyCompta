@@ -821,3 +821,9 @@ body.embed .decl-sticky { top: 0; margin: -16px -18px 16px; padding: 10px 18px; 
 .entry-card.locked input, .entry-card.locked select { background: transparent; border-color: transparent; color: var(--text); opacity: 1; cursor: default; }
 .entry-card.locked [data-remove], .entry-card.locked [data-add], .entry-card.locked [data-del-entry] { visibility: hidden; }
 [hidden] { display: none !important; }
+
+/* Déclaration : bouton « Configuration DM » au milieu de la page, panneau des rubriques. */
+.decl-config-row { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 22px 0 18px; text-align: center; }
+.decl-config-btn { font-size: 1rem; font-weight: 700; padding: 10px 26px; border-radius: 999px; border: 1px solid var(--primary); color: var(--primary); background: var(--surface); }
+.decl-config-btn:hover, .decl-config-btn.open { background: var(--primary); color: #fff; }
+#decl-config-panel .decl-nav { margin: 0 0 12px; }
