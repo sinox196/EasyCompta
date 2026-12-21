@@ -227,7 +227,7 @@ function highlight(text, q) {
 // emptyList : nombre d'éléments proposés quand le champ est vide (au clic), 0 = aucun.
 // secondary : action en plus sur chaque suggestion (bouton à droite, ou Maj + Entrée),
 // par exemple { label, title, show: () => bool, onPick: (item) => void }.
-export function autocomplete(input, { source, onPick, minChars = 2, fill = 'value', emptyList = 0, clearOnPick = false, secondary = null }) {
+export function autocomplete(input, { source, onPick, minChars = 2, fill = 'value', emptyList = 0, clearOnPick = false, secondary = null, multi = false }) {
   if (input.dataset.acBound) return;
   input.dataset.acBound = '1';
   input.setAttribute('autocomplete', 'off');
@@ -244,8 +244,17 @@ export function autocomplete(input, { source, onPick, minChars = 2, fill = 'valu
     box.style.top = `${r.bottom + 4}px`;
     box.style.minWidth = `${Math.max(r.width, 260)}px`;
   };
+  // multi : liste de comptes séparés par des virgules ; la suggestion porte sur le dernier
+  // élément (« -436712 » garde son signe d'exclusion).
+  const token = () => {
+    const m = /^(.*?[\s,;]*)(-?)([^\s,;]*)$/.exec(input.value);
+    return { before: m[1], sign: m[2], q: m[3] };
+  };
   const pick = (it) => {
-    input.value = clearOnPick ? '' : it.fill ?? (fill === 'label' ? it.label : it.value);
+    if (multi) {
+      const t = token();
+      input.value = `${t.before}${t.sign}${it.value}, `;
+    } else input.value = clearOnPick ? '' : it.fill ?? (fill === 'label' ? it.label : it.value);
     close();
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -257,7 +266,7 @@ export function autocomplete(input, { source, onPick, minChars = 2, fill = 'valu
     secondary.onPick(it);
   };
   const render = () => {
-    const q = input.value;
+    const q = multi ? token().q : input.value;
     if (!q.trim() && emptyList && document.activeElement === input) items = (source() || []).slice(0, emptyList);
     else if (q.trim().length < minChars) return close();
     else items = suggest(source() || [], q);
@@ -278,7 +287,7 @@ export function autocomplete(input, { source, onPick, minChars = 2, fill = 'valu
     place();
   };
   input.addEventListener('input', (e) => { if (e.isTrusted) { active = -1; render(); } });
-  input.addEventListener('focus', () => { if (input.value.trim().length >= minChars || (emptyList && !input.value.trim())) render(); });
+  input.addEventListener('focus', () => { if ((multi ? token().q : input.value).trim().length >= minChars || (emptyList && !input.value.trim())) render(); });
   input.addEventListener('click', () => { if (!box && emptyList && !input.value.trim()) render(); });
   input.addEventListener('blur', () => setTimeout(close, 120));
   input.addEventListener('keydown', (e) => {
