@@ -2584,8 +2584,10 @@ async function viewLedger(account = '') {
   const tiersLine = (l) => /^4[01]/.test(l.account);
   const picked = new Map();
   const letCell = (l) => {
+    const part = l.lettre_partiel ? ' partial' : '';
+    if (l.lettrage?.startsWith('F') || (l.lettrage && !canLetter)) return `<b class="lettre mono${part}" title="${l.lettre_partiel ? 'Lettrage partiel : la facture n\'est pas encore entièrement réglée' : 'Lettrage automatique'}">${esc(l.lettre || '')}</b>`;
     if (l.lettrage) return canLetter
-      ? `<button type="button" class="lettre-btn mono" data-unlet="${esc(l.lettrage)}" data-letter="${esc(l.lettre || '')}" title="Défaire ce lettrage">${esc(l.lettre || l.lettrage)}</button>`
+      ? `<button type="button" class="lettre-btn mono${part}" data-unlet="${esc(l.lettrage)}" data-letter="${esc(l.lettre || '')}" title="Défaire ce lettrage">${esc(l.lettre || l.lettrage)}</button>`
       : `<b class="lettre mono">${esc(l.lettre || '')}</b>`;
     return canLetter && tiersLine(l) ? `<input type="checkbox" class="let-pick" data-line="${l.line_id}" aria-label="Choisir pour le lettrage"${picked.has(l.line_id) ? ' checked' : ''}>` : '';
   };
@@ -3690,9 +3692,9 @@ async function viewEcheancier() {
     main().querySelector('#ech-lettered').innerHTML = `
       <h2>Rapprochements effectués (${lettered.length})</h2>
       ${lettered.length ? `<div class="table-wrap"><table><thead><tr><th>Lettre</th><th>Date</th><th>Compte</th><th>Tiers</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th></th></tr></thead><tbody>
-        ${lettered.map(([code, ls]) => ls.map((l, i) => `<tr class="${i === 0 ? 'entry-head' : ''}"><td class="mono"><b class="lettre">${i === 0 ? esc(l.lettre || code) : ''}</b></td><td>${fmtDate(l.date)}</td><td class="mono small">${esc(l.account)}</td><td>${esc(tiersOf(l))}</td><td>${esc(l.label)}</td>
+        ${lettered.map(([code, ls]) => ls.map((l, i) => `<tr class="${i === 0 ? 'entry-head' : ''}"><td class="mono"><b class="lettre">${i === 0 ? esc(l.lettre || code) : ''}</b>${i === 0 && l.lettre_partiel ? ' <span class="badge review">partiel</span>' : ''}</td><td>${fmtDate(l.date)}</td><td class="mono small">${esc(l.account)}</td><td>${esc(tiersOf(l))}</td><td>${esc(l.label)}</td>
           <td class="num">${Number(l.debit) ? money(l.debit) : ''}</td><td class="num">${Number(l.credit) ? money(l.credit) : ''}</td>
-          <td>${i === 0 ? `<button class="ghost small" data-unletter="${esc(code)}">Défaire</button>` : ''}</td></tr>`).join('')).join('')}
+          <td>${i === 0 && !code.startsWith('F') ? `<button class="ghost small" data-unletter="${esc(code)}">Défaire</button>` : ''}</td></tr>`).join('')).join('')}
       </tbody></table></div>` : `<p class="muted">${echActive() ? 'Aucun rapprochement pour ces filtres.' : 'Aucun rapprochement pour l\'instant.'}</p>`}`;
     main().querySelectorAll('[data-unletter]').forEach((b) => b.addEventListener('click', async () => {
       await api(`/companies/${c.id}/lettrage/${encodeURIComponent(b.dataset.unletter)}`, { method: 'DELETE' });

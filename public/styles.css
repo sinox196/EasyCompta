@@ -855,3 +855,4 @@ b.lettre { color: var(--primary); letter-spacing: .03em; }
 .let-bar[hidden] { display: none; }
 .let-warn { color: var(--danger); margin-left: 8px; }
 .let-ok { color: var(--primary); margin-left: 8px; font-weight: 600; }
+.lettre.partial, .lettre-btn.partial { font-style: italic; text-decoration: underline dotted; text-underline-offset: 3px; }

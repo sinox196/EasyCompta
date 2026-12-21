@@ -295,7 +295,7 @@ async function ledgerLines(req) {
   // Lettre du lettrage (A, B…) : la même sur toutes les lignes rapprochées ensemble.
   if (rows.some((r) => r.lettrage)) {
     const letters = await lettrageLetters(req.company.id);
-    for (const r of rows) r.lettre = r.lettrage ? letters.get(r.lettrage) || r.lettrage : '';
+    for (const r of rows) { const x = letters.get(r.lettrage); r.lettre = r.lettrage ? x?.letter || r.lettrage : ''; r.lettre_partiel = Boolean(x?.partial); }
   }
   return rows;
 }

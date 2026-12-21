@@ -3,7 +3,7 @@
 
 import { query, withTransaction } from '../db.js';
 import { toMillimes, fromMillimes } from './money.js';
-import { matchLines, openItems, tiersKey, letterOf } from './lettrage.js';
+import { matchLines, openItems, partialGroups, tiersKey, letterOf } from './lettrage.js';
 import { isAuxiliary } from './plan-resolve.js';
 import { depreciationFor, dotationAccountFor } from './plan-comptable.js';
 import { loadPlan, accountFor } from './plan.js';
@@ -12,6 +12,13 @@ import { openingFilter } from './opening.js';
 import { localCurrencySql } from './entries.js';
 
 export async function runLettrage(companyId) {
+  // Lettrages partiels automatiques (« F… ») : recalculés à chaque fois, un nouveau
+  // règlement pouvant compléter le groupe.
+  await query(
+    `UPDATE entry_lines l SET lettrage = NULL FROM entries e
+      WHERE e.id = l.entry_id AND e.company_id = $1 AND l.lettrage LIKE 'F%'`,
+    [companyId]
+  );
   // Codes orphelins (facture ou paiement supprimé / modifié) : on les libère.
   await query(
     `UPDATE entry_lines SET lettrage = NULL WHERE lettrage IN (
@@ -58,6 +65,16 @@ export async function runLettrage(companyId) {
     if (end < 1) continue;
     const ids = ls.slice(0, end + 1).map((l) => l.id);
     await query(`UPDATE entry_lines SET lettrage = $1 WHERE id = ANY($2::int[])`, [`T${Math.min(...ids)}`, ids]);
+    ids.forEach((id) => done.add(id));
+    settled++;
+  }
+  // Règlements partiels (facture de 930, règlement de 500) : même lettre que la facture.
+  const rest = [];
+  for (const [k, ls] of byTiers) for (const l of ls) {
+    if (!done.has(l.id)) rest.push({ id: l.id, account: l.account, date: l.date, tiers: k, debit: toMillimes(l.debit), credit: toMillimes(l.credit) });
+  }
+  for (const ids of partialGroups(rest)) {
+    await query(`UPDATE entry_lines SET lettrage = $1 WHERE id = ANY($2::int[])`, [`F${ids[0]}`, ids]);
     settled++;
   }
   return matches.length + settled;
@@ -68,14 +85,14 @@ export async function runLettrage(companyId) {
 export async function lettrageLetters(companyId) {
   const { rows } = await query(
     `WITH g AS (
-       SELECT l.lettrage, min(l.account) AS account, min(l.id) AS first
+       SELECT l.lettrage, min(l.account) AS account, min(l.id) AS first, sum(l.debit - l.credit) <> 0 AS partial
          FROM entry_lines l JOIN entries e ON e.id = l.entry_id
         WHERE e.company_id = $1 AND l.lettrage IS NOT NULL
         GROUP BY l.lettrage)
-     SELECT lettrage, row_number() OVER (PARTITION BY account ORDER BY first)::int AS n FROM g`,
+     SELECT lettrage, partial, row_number() OVER (PARTITION BY account ORDER BY first)::int AS n FROM g`,
     [companyId]
   );
-  return new Map(rows.map((r) => [r.lettrage, letterOf(r.n)]));
+  return new Map(rows.map((r) => [r.lettrage, { letter: letterOf(r.n), partial: r.partial }]));
 }
 
 // Lettrage manuel : des lignes de tiers non lettrées, d'un même compte, dont le total
@@ -89,13 +106,14 @@ export async function manualLettrage(companyId, lineIds) {
     [companyId, ids]
   );
   if (rows.length !== ids.length) return { error: 'Lignes introuvables.' };
-  if (rows.some((r) => r.lettrage)) return { error: 'Une des lignes est déjà lettrée : défaites d\'abord son lettrage.' };
+  if (rows.some((r) => r.lettrage && !r.lettrage.startsWith('F'))) return { error: 'Une des lignes est déjà lettrée : défaites d\'abord son lettrage.' };
   if (new Set(rows.map((r) => r.account)).size > 1) return { error: 'Les lignes doivent être sur le même compte.' };
   if (!/^(40|41)/.test(rows[0].account)) return { error: 'Le lettrage concerne les comptes de tiers (40…, 41…).' };
   const gap = rows.reduce((t, r) => t + toMillimes(r.debit) - toMillimes(r.credit), 0);
   if (gap !== 0) return { error: `Le débit et le crédit ne sont pas égaux (écart ${fromMillimes(Math.abs(gap))} DT).` };
   const code = `M${Math.min(...ids)}`;
   await query('UPDATE entry_lines SET lettrage = $1 WHERE id = ANY($2::int[])', [code, ids]);
+  await runLettrage(companyId); // les lettrages partiels automatiques se recalculent
   return { code };
 }
 
@@ -194,13 +212,13 @@ export async function echeancier(companyId) {
        FROM entry_lines l JOIN entries e ON e.id = l.entry_id
        LEFT JOIN documents d ON d.id = e.document_id
        LEFT JOIN accounts a ON a.company_id = e.company_id AND a.code = l.account
-      WHERE e.company_id = $1 AND (l.lettrage IS NULL OR l.lettrage LIKE '%P') AND COALESCE(e.opening, '') NOT IN ('auto', 'exercice', 'reprise')
+      WHERE e.company_id = $1 AND (l.lettrage IS NULL OR l.lettrage LIKE '%P' OR l.lettrage LIKE 'F%') AND COALESCE(e.opening, '') NOT IN ('auto', 'exercice', 'reprise')
         AND (l.account LIKE '40%' OR l.account LIKE '411%')
       ORDER BY e.entry_date, l.id`,
     [companyId]
   );
   const open = openItems(rows.map((r) => ({
-    id: r.id, account: r.account, date: r.date, lettrage: r.lettrage,
+    id: r.id, account: r.account, date: r.date, lettrage: r.lettrage?.endsWith('P') ? r.lettrage : null,
     tiers: tiersKey(r.account, r.third_party, r.auxiliary || isAuxiliary(r.account)),
     debit: toMillimes(r.debit), credit: toMillimes(r.credit),
   })));
@@ -231,7 +249,7 @@ export async function echeancier(companyId) {
       document_id: r.document_id,
       piece_ref: r.piece_ref,
       partial: o.paid > 0,
-      withholding: Boolean(r.lettrage),
+      withholding: Boolean(r.lettrage?.endsWith('P')),
     });
   }
   return items;
