@@ -409,6 +409,7 @@ tr.subtotal td { background: var(--surface-2); font-weight: 700; }
 .page-enter .client-card { animation: fadeUp 0.5s var(--ease) both; }
 .modal-body { max-height: calc(100vh - 160px); overflow-y: auto; }
 .modal-pad { padding: 16px 20px 18px; }
+.cfg-new { border: 0; background: none; padding: 0 0 0 6px; color: var(--primary); font-weight: 600; cursor: pointer; font-size: inherit; text-decoration: underline; }
 .invite-box { margin-top: 14px; padding: 14px; border: 1px dashed var(--teal); border-radius: var(--radius-sm); background: var(--primary-soft); animation: pop 0.35s var(--ease) both; }
 .invite-box .qr-box svg { width: 170px; height: 170px; }
 .invite-box input { margin-top: 10px; font-family: var(--mono); font-size: 0.8rem; }

@@ -253,19 +253,21 @@ entriesRouter.post('/companies/:companyId/entries/bulk', loadCompany, async (req
     if (!/^\d{1,10}$/.test(prefix)) return res.status(400).json({ error: 'Compte d\'équilibre invalide.' });
   }
 
+  // Lignes précises choisies (fenêtre « même changement ») : seules celles-ci sont touchées.
+  const lineSet = Array.isArray(b.line_ids) && b.line_ids.length ? new Set(b.line_ids.map(Number)) : null;
   const entries = await entriesWithLines('e.company_id = $1 AND e.id = ANY($2::int[])', [companyId, ids]);
   const changes = [];
   const skipped = [];
   for (const e of entries) {
-    const lines = e.lines.map((l) => ({ account: l.account, account_label: l.account_label, label: l.label, third_party: l.third_party, debit: toMillimes(l.debit), credit: toMillimes(l.credit) }));
+    const lines = e.lines.map((l) => ({ id: l.id, account: l.account, account_label: l.account_label, label: l.label, third_party: l.third_party, debit: toMillimes(l.debit), credit: toMillimes(l.credit) }));
     if (b.action === 'replace_account') {
-      const hit = lines.filter((l) => l.account === from);
+      const hit = lines.filter((l) => l.account === from && (!lineSet || lineSet.has(l.id)));
       if (!hit.length) { skipped.push({ id: e.id, reason: `pas de compte ${from}` }); continue; }
       hit.forEach((l) => { l.account = target; l.account_label = targetLabel; });
     } else {
       if (b.skip_if_present && lines.some((l) => l.account === target)) { skipped.push({ id: e.id, reason: `compte ${target} déjà présent` }); continue; }
       // Ligne d'équilibre : même préfixe, du côté opposé à la nouvelle ligne.
-      const bal = lines.find((l) => l.account.startsWith(prefix) && (side === 'D' ? l.credit > 0 : l.debit > 0));
+      const bal = lines.find((l) => l.account.startsWith(prefix) && (!lineSet || lineSet.has(l.id)) && (side === 'D' ? l.credit > 0 : l.debit > 0));
       if (!bal) { skipped.push({ id: e.id, reason: `pas de ligne ${prefix}… au ${side === 'D' ? 'crédit' : 'débit'}` }); continue; }
       if (side === 'D') bal.credit += amount; else bal.debit += amount;
       const line = { account: target, account_label: targetLabel, label: String(b.label || targetLabel).slice(0, 250), third_party: '', debit: side === 'D' ? amount : 0, credit: side === 'C' ? amount : 0 };
@@ -280,7 +282,7 @@ entriesRouter.post('/companies/:companyId/entries/bulk', loadCompany, async (req
   if (!b.preview && changes.length) {
     await withTransaction(async (client) => {
       for (const ch of changes) {
-        const { lines, error } = validateLines(ch.lines.map((l) => ({ ...l, debit: fromMillimes(l.debit), credit: fromMillimes(l.credit) })), plan);
+        const { lines, error } = validateLines(ch.lines.map(({ id, ...l }) => ({ ...l, debit: fromMillimes(l.debit), credit: fromMillimes(l.credit) })), plan);
         if (error) throw Object.assign(new Error(`Écriture ${ch.id} : ${error}`), { status: 400 });
         await client.query(
           `UPDATE entry_lines SET lettrage = NULL WHERE lettrage IN

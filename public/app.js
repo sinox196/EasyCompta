@@ -73,7 +73,27 @@ function tiersItems() {
 }
 
 // Champs « compte » des éditeurs d'écritures : suggestions + intitulé mis à jour.
+// Échap dans un champ compte modifié (pas encore enregistré) : on revient à l'ancien compte
+// (celui d'avant la saisie en cours, sinon celui enregistré) au lieu de fermer la fenêtre.
+function bindAccountRevert(inp, after) {
+  let atFocus = inp.value;
+  inp.addEventListener('focus', () => { atFocus = inp.value; });
+  inp.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const back = inp.value !== atFocus ? atFocus : inp.defaultValue;
+    if (back === inp.value) return;
+    e.stopPropagation();
+    e.preventDefault();
+    inp.value = back;
+    atFocus = back;
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
+    after?.();
+  });
+}
+
 function bindAccountAC(scope) {
+  scope.querySelectorAll('input[name=account]').forEach((inp) => bindAccountRevert(inp, () => { const tr = inp.closest('tr'); if (tr?.querySelector('.acc-label')) setAccLabel(tr); }));
   scope.querySelectorAll('input[name=account]').forEach((inp) => autocomplete(inp, {
     source: () => accountItems(true),
     onPick: () => {
@@ -1476,6 +1496,7 @@ function bindBankTable(doc, entries, reload) {
   // Suggestions du plan comptable : branchées au premier passage dans le champ.
   box.addEventListener('focusin', (ev) => {
     const t = ev.target;
+    if (t.matches('.bt-acc') && !t.dataset.rv) { t.dataset.rv = '1'; bindAccountRevert(t, () => setAccLabel(t.closest('tr'))); }
     if (t.matches('.bt-acc')) autocomplete(t, { source: () => accountItems(true), onPick: () => t.closest('tr').querySelector('.acc-label')?.focus() });
   });
   const send = async (validateTrs) => {
@@ -2209,6 +2230,7 @@ function bindEntryEditor(card, entry = {}, opts = {}) {
       card.classList.add('human');
       card.querySelectorAll('tbody tr').forEach((tr) => tr.classList.remove('new-account', 'renamed-account'));
       setLocked(true);
+      card.querySelectorAll('input[name=account]').forEach((i) => { i.defaultValue = i.value; });
       await afterAccountsSync(r);
       refreshCompanyCounts();
       const before = entry.lines || [];
@@ -2446,37 +2468,52 @@ function similarChangeModal(ch, entry, others) {
     const tiers = tiersAccountOf(entry.lines);
     const sig = bankSig(entry.label);
     const same = (e) => (tiers ? e.lines.some((l) => l.account === tiers) : Boolean(sig) && bankSig(e.label) === sig);
-    const near = others.filter(same);
-    const rest = others.filter((e) => !same(e)).slice(0, 300);
+    // Une rangée par LIGNE touchée (pas l'écriture entière) : la ligne sur l'ancien compte,
+    // ou la ligne d'équilibre qui augmente quand on ajoute une ligne.
+    const linesOf = (e) => (ch.action === 'replace_account'
+      ? e.lines.filter((l) => l.account === ch.from)
+      : [e.lines.find((x) => String(x.account).startsWith(ch.balance_prefix) && (ch.side === 'D' ? Number(x.credit) > 0 : Number(x.debit) > 0))].filter(Boolean)
+    ).map((l) => ({ e, l }));
+    const near = others.filter(same).flatMap(linesOf);
+    const restAll = others.filter((e) => !same(e)).flatMap(linesOf);
+    const rest = restAll.slice(0, 300);
     const accTxt = (a, l) => `<b class="mono">${esc(a)}</b> ${esc(l || accountLabelOf(a))}`;
     const what = ch.action === 'replace_account'
       ? `Vous avez remplacé ${accTxt(ch.from)} par ${accTxt(ch.account, ch.account_label)}.`
       : `Vous avez ajouté la ligne ${accTxt(ch.account, ch.account_label)} de <b>${money(ch.amount)}</b> au ${ch.side === 'D' ? 'débit' : 'crédit'}, équilibrée sur ${accTxt(ch.balance_account)}.`;
-    const amountOf = (e) => money(e.lines.reduce((s, l) => s + Number(l.debit || 0), 0));
     const tiersOf = (e) => { const t = e.lines.find((l) => /^4[01]/.test(l.account)); return t ? `${t.account} ${t.account_label || ''}` : (e.partner || ''); };
-    const row = (e, on) => `<tr><td><input type="checkbox" class="sim-pick" value="${e.id}"${on ? ' checked' : ''} aria-label="Appliquer à cette écriture"></td>
+    const amt = (l) => (Number(l.debit) ? `${money(l.debit)} <span class="muted">D</span>` : `${money(l.credit)} <span class="muted">C</span>`);
+    const change = (l) => {
+      if (ch.action === 'replace_account') return `<span class="nowrap"><span class="mono muted"><s>${esc(l.account)}</s></span> → <b class="mono">${esc(ch.account)}</b></span>`;
+      const f = ch.side === 'D' ? 'credit' : 'debit';
+      return `<span class="mono">${esc(l.account)}</span> ${money(l[f])} → <b>${money(Number(l[f]) + Number(ch.amount))}</b>
+        <div class="small muted">＋ <span class="mono">${esc(ch.account)}</span> ${money(ch.amount)} ${ch.side === 'D' ? 'D' : 'C'}</div>`;
+    };
+    const row = ({ e, l }, on) => `<tr><td><input type="checkbox" class="sim-pick" value="${l.id}" data-entry="${e.id}"${on ? ' checked' : ''} aria-label="Appliquer à cette ligne"></td>
       <td class="nowrap">${fmtDate(e.entry_date)}</td><td>${e.journal}</td>
-      <td>${esc(e.label)}${e.piece_ref ? ` <span class="small muted">· ${esc(e.piece_ref)}</span>` : ''}${e.document_id ? ` <a class="small" href="#/documents/${e.document_id}" target="_blank">pièce</a>` : ''}</td>
-      <td class="small">${esc(tiersOf(e))}</td><td class="num">${amountOf(e)}</td><td class="nowrap">${entryBadge(e)}</td></tr>`;
+      <td>${esc(l.label || e.label)}<div class="small muted">${e.piece_ref ? `Réf. ${esc(e.piece_ref)} · ` : ''}${esc(tiersOf(e))}${e.document_id ? ` · <a href="#/documents/${e.document_id}" target="_blank">pièce</a>` : ''}</div></td>
+      <td>${change(l)}</td><td class="num nowrap">${ch.action === 'replace_account' ? amt(l) : ''}</td><td class="nowrap">${entryBadge(e)}</td></tr>`;
     const table = (list, on) => `<div class="table-wrap" style="max-height:260px;overflow:auto"><table class="sim-table">
-      <thead><tr><th></th><th>Date</th><th>Jnl</th><th>Libellé</th><th>Tiers</th><th class="num">Montant</th><th></th></tr></thead>
-      <tbody>${list.map((e) => row(e, on)).join('')}</tbody></table></div>`;
+      <thead><tr><th></th><th>Date</th><th>Jnl</th><th>Ligne</th><th>Changement</th><th class="num">${ch.action === 'replace_account' ? 'Montant' : ''}</th><th></th></tr></thead>
+      <tbody>${list.map((x) => row(x, on)).join('')}</tbody></table></div>`;
+    if (!near.length && !rest.length) { resolve(null); return; }
     const m = openModal('Même changement sur d\'autres écritures ?', `<div class="modal-pad">
       <p style="margin-top:0">${what}</p>
-      <p class="small muted">Cochez les écritures qui doivent recevoir le même changement.</p>
-      ${near.length ? `<h3 style="margin:10px 0 6px">${tiers ? `Même tiers · ${esc(tiers)} ${esc(accountLabelOf(tiers))}` : 'Écritures semblables'} (${near.length})</h3>${table(near, true)}` : ''}
-      ${rest.length ? `<details ${near.length ? '' : 'open'} style="margin-top:10px"><summary><b>Autres écritures concernées (${rest.length}${others.length - near.length > rest.length ? ` sur ${others.length - near.length}` : ''})</b></summary>
+      <p class="small muted">Seules les lignes cochées changent ; le reste de chaque écriture n'est pas touché.</p>
+      ${near.length ? `<h3 style="margin:10px 0 6px">${tiers ? `Même tiers · ${esc(tiers)} ${esc(accountLabelOf(tiers))}` : 'Lignes semblables'} (${near.length})</h3>${table(near, true)}` : ''}
+      ${rest.length ? `<details ${near.length ? '' : 'open'} style="margin-top:10px"><summary><b>Autres lignes concernées (${rest.length}${restAll.length > rest.length ? ` sur ${restAll.length}` : ''})</b></summary>
         <label class="small" style="display:block;margin:6px 0"><input type="checkbox" id="sim-rest-all"> Tout cocher</label>${table(rest, false)}</details>` : ''}
       <div class="row" style="margin-top:14px"><span class="small muted" id="sim-count"></span><span class="spacer"></span>
         <button class="ghost" data-close>Ne rien changer</button><button class="primary" id="sim-go">Appliquer</button></div></div>`, { width: 860 });
     const el = m.el;
     let result = null;
     const picks = () => [...el.querySelectorAll('.sim-pick:checked')].map((x) => Number(x.value));
+    const pickedEntries = () => [...new Set([...el.querySelectorAll('.sim-pick:checked')].map((x) => Number(x.dataset.entry)))];
     const go = el.querySelector('#sim-go');
     const refresh = () => {
       const n = picks().length;
-      el.querySelector('#sim-count').textContent = `${n} écriture${n > 1 ? 's' : ''} cochée${n > 1 ? 's' : ''}`;
-      go.textContent = n ? `Appliquer à ${n} écriture${n > 1 ? 's' : ''}` : 'Appliquer';
+      el.querySelector('#sim-count').textContent = `${n} ligne${n > 1 ? 's' : ''} cochée${n > 1 ? 's' : ''}`;
+      go.textContent = n ? `Appliquer à ${n} ligne${n > 1 ? 's' : ''}` : 'Appliquer';
       go.disabled = !n;
     };
     el.querySelectorAll('.sim-pick').forEach((x) => x.addEventListener('change', refresh));
@@ -2487,11 +2524,12 @@ function similarChangeModal(ch, entry, others) {
     // Fermeture (bouton, Échap, clic à côté) : on rend la main à la proposition suivante.
     new MutationObserver((_, obs) => { if (!el.isConnected) { obs.disconnect(); resolve(result); } }).observe(document.body, { childList: true });
     go.addEventListener('click', async () => {
-      const ids = picks();
-      if (!ids.length) return;
+      const lineIds = picks();
+      const ids = pickedEntries();
+      if (!lineIds.length) return;
       go.disabled = true;
       try {
-        const body = { entry_ids: ids, action: ch.action, account: ch.account, account_label: ch.account_label || '' };
+        const body = { entry_ids: ids, line_ids: lineIds, action: ch.action, account: ch.account, account_label: ch.account_label || '' };
         if (ch.action === 'replace_account') body.from = ch.from;
         else Object.assign(body, { amount: ch.amount, side: ch.side, balance_prefix: ch.balance_prefix, skip_if_present: true, label: accountLabelOf(ch.account) });
         const r = await api(`/companies/${state.companyId}/entries/bulk`, { method: 'POST', body });
@@ -2754,11 +2792,27 @@ function openEntryModal(entry, onSaved, defaults = {}) {
   });
   wrap.querySelector('[data-balance]').addEventListener('click', () => {
     const { d, c } = totals();
-    const last = [...tbody.querySelectorAll('tr')].pop();
-    if (!last || d === c) return;
+    const rows = [...tbody.querySelectorAll('tr')];
+    if (!rows.length || d === c) return;
+    // L'écart va d'abord sur une ligne sans montant (celle qui a un compte de préférence),
+    // sinon sur la dernière ligne.
+    const empty = (tr) => !parse(tr.querySelector('[name=debit]').value) && !parse(tr.querySelector('[name=credit]').value);
+    const target = rows.find((tr) => empty(tr) && tr.querySelector('[name=account]').value.trim()) || rows.find(empty) || rows[rows.length - 1];
+    const gap = Math.abs(d - c);
     const field = d > c ? 'credit' : 'debit';
-    const input = last.querySelector(`[name=${field}]`);
-    input.value = ((parse(input.value) + Math.abs(d - c)) / 1000).toFixed(3);
+    const other = field === 'debit' ? 'credit' : 'debit';
+    const fIn = target.querySelector(`[name=${field}]`);
+    const oIn = target.querySelector(`[name=${other}]`);
+    const fmt = (v) => (v ? (v / 1000).toFixed(3) : '');
+    // Une ligne déjà de l'autre côté : on réduit ce montant plutôt que de remplir les deux colonnes.
+    const o = parse(oIn.value);
+    if (o) {
+      const rest = o - gap;
+      oIn.value = fmt(Math.max(rest, 0));
+      if (rest < 0) fIn.value = fmt(parse(fIn.value) - rest);
+    } else {
+      fIn.value = fmt(parse(fIn.value) + gap);
+    }
     recompute();
   });
   wrap.querySelector('[data-delete]')?.addEventListener('click', async () => {
@@ -3798,7 +3852,7 @@ function cfgAccountNames(value) {
     const name = exact ? exact.label : accountLabelOf(code);
     const more = !exact && under.length ? ` (${under.length} compte${under.length > 1 ? 's' : ''})` : '';
     const missing = !/^\d+$/.test(code) || (!exact && !under.length);
-    return `<span class="cfg-acc${ex ? ' ex' : ''}${missing ? ' missing' : ''}" title="${esc(under.slice(0, 15).map((a) => `${a.code} ${a.label}`).join('\n'))}"><b class="mono">${ex ? '−' : ''}${esc(code)}</b> ${missing ? '⚠ absent du plan comptable' : esc(name) + more}${ex ? ' <i>exclu</i>' : ''}</span>`;
+    return `<span class="cfg-acc${ex ? ' ex' : ''}${missing ? ' missing' : ''}" title="${esc(under.slice(0, 15).map((a) => `${a.code} ${a.label}`).join('\n'))}"><b class="mono">${ex ? '−' : ''}${esc(code)}</b> ${missing ? `⚠ absent du plan comptable${/^\d+$/.test(code) ? ` <button type="button" class="link cfg-new" data-code="${esc(code)}" title="Créer ce compte dans le plan comptable du client">＋ Créer le compte</button>` : ''}` : esc(name) + more}${ex ? ' <i>exclu</i>' : ''}</span>`;
   }).join('');
 }
 
@@ -3832,6 +3886,7 @@ async function viewDeclarationConfig() {
       <div class="page-head"><a class="btn small" href="#/declaration">← Déclaration</a><h1>⚙ Configuration DM</h1>
         <span class="cfg-dirty small" hidden>● Modifications non enregistrées</span>
         <span class="spacer"></span>
+        <button class="small" id="cfg-newacc" title="Ajouter un compte au plan comptable de ce client">＋ Nouveau compte</button>
         ${others.length ? '<button class="small" id="cfg-copy">📋 Dupliquer vers d\'autres clients</button>' : ''}
         <button class="small primary" id="cfg-save">💾 Enregistrer la configuration</button>
       </div>
@@ -3854,8 +3909,42 @@ async function viewDeclarationConfig() {
   const showNames = (inp) => { inp.nextElementSibling.innerHTML = cfgAccountNames(inp.value); };
   main().querySelectorAll('.c-accs').forEach((inp) => {
     inp.addEventListener('input', () => showNames(inp));
+    bindAccountRevert(inp);
     inp.addEventListener('focus', () => autocomplete(inp, { source: () => accountItems(false), minChars: 1, multi: true }), { once: true });
   });
+  // Compte absent du plan comptable : création sur place (numéro + intitulé), sans quitter la page.
+  const newAccount = (code = '') => {
+    const m = openModal('＋ Nouveau compte', `<div class="modal-pad">
+      <p class="small muted" style="margin-top:0">Le compte est ajouté au plan comptable de <b>${esc(c.name)}</b>.</p>
+      <div class="field"><label for="na-code">Numéro</label><input id="na-code" class="mono" inputmode="numeric" value="${esc(code)}" placeholder="ex. 43671000"></div>
+      <div class="field"><label for="na-label">Intitulé</label><input id="na-label" placeholder="ex. TVA due"></div>
+      <div class="field"><label for="na-nature">Type</label><select id="na-nature"><option value="C">Détail</option><option value="R">Regroupement</option></select></div>
+      <div class="small muted" id="na-hint"></div>
+      <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="ghost" data-close>Annuler</button><button class="primary" id="na-go">Créer le compte</button></div></div>`, { width: 480 });
+    const el = m.el;
+    const codeIn = el.querySelector('#na-code');
+    const hint = () => {
+      const v = codeIn.value.trim();
+      const parent = v ? accountLabelOf(v.slice(0, -1)) : '';
+      el.querySelector('#na-hint').textContent = state.plan?.accounts?.[v] ? `Le compte ${v} existe déjà.` : parent ? `Rattaché à : ${parent}` : '';
+    };
+    codeIn.addEventListener('input', hint);
+    hint();
+    (code ? el.querySelector('#na-label') : codeIn).focus();
+    el.querySelector('#na-go').addEventListener('click', async () => {
+      try {
+        const body = { code: codeIn.value.trim(), label: el.querySelector('#na-label').value, nature: el.querySelector('#na-nature').value };
+        await api(`/companies/${c.id}/accounts`, { method: 'POST', body });
+        await loadPlan(true);
+        m.close();
+        toast(`Compte ${body.code} ajouté au plan comptable`);
+        main().querySelectorAll('.c-accs').forEach(showNames);
+      } catch (e) { toast(e.message, 'error'); }
+    });
+    el.querySelector('#na-label').addEventListener('keydown', (e) => { if (e.key === 'Enter') el.querySelector('#na-go').click(); });
+  };
+  q('#cfg-newacc').addEventListener('click', () => newAccount());
+  q('.cfg-wrap').addEventListener('click', (e) => { const b = e.target.closest('.cfg-new'); if (b) newAccount(b.dataset.code); });
   q('#cfg-all').addEventListener('change', (e) => { declAll = e.target.checked; q('.cfg-wrap').classList.toggle('show-all', declAll); });
   main().querySelectorAll('.c-reset').forEach((b) => b.addEventListener('click', () => {
     const tr = b.closest('tr');
