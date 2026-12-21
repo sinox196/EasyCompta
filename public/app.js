@@ -2039,7 +2039,7 @@ const daysIn = (m) => new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).
 // Dernier journal / mois saisis : la saisie suivante reprend là (comme Axeane).
 const lastSaisie = { journal: '', month: '' };
 
-function entryHeadFields(e, { isNew = false, remember = isNew, journalLabels = true } = {}) {
+function entryHeadFields(e, { isNew = false, remember = isNew, journalLabels = true, lockRef = false } = {}) {
   const today = new Date().toISOString().slice(0, 10);
   let date = e.entry_date;
   if (remember) {
@@ -2059,7 +2059,7 @@ function entryHeadFields(e, { isNew = false, remember = isNew, journalLabels = t
     }).join('')}</select></label>
     <label class="hf">Jour <input name="e_day" type="number" min="1" max="31" inputmode="numeric" value="${day}" style="width:64px" aria-label="Jour"></label>
     <label class="hf">Mvt <input name="mvt" value="${isNew || !e.mvt ? 'auto' : e.mvt}" readonly tabindex="-1" style="width:60px" aria-label="Numéro de mouvement"></label>
-    <label class="hf">Réf. <input name="piece_ref" value="${esc(e.piece_ref || '')}" style="width:120px" aria-label="Référence / N° pièce"></label>
+    <label class="hf">Réf. <input name="piece_ref" value="${esc(e.piece_ref || '')}" style="width:${lockRef ? 70 : 120}px" aria-label="Référence / N° pièce"${lockRef ? ' readonly tabindex="-1" title="Référence automatique : mois-Mvt"' : ''}></label>
     <input type="hidden" name="entry_date" value="${esc(date)}">`;
 }
 
@@ -2698,14 +2698,15 @@ function openEntryModal(entry, onSaved, defaults = {}) {
     lines: [{ account: '', label: '', debit: '', credit: '' }, { account: '', label: '', debit: '', credit: '' }],
     ...defaults,
   };
+  // Ligne d'un modèle : le sens attendu (débit ou crédit) est signalé, le montant reste à saisir.
+  const amountIn = (l, k) => `<input class="num${l.side === (k === 'debit' ? 'D' : 'C') ? ' want' : ''}" name="${k}" inputmode="decimal" value="${Number(l[k]) ? Number(l[k]).toFixed(3) : ''}"${l.side === (k === 'debit' ? 'D' : 'C') ? ' placeholder="montant"' : ''} aria-label="${k === 'debit' ? 'Débit' : 'Crédit'}">`;
   const lineRow = (l = {}) => `
-    <tr>
+    <tr${l.side ? ` data-side="${l.side}"` : ''}>
       <td style="width:120px"><input class="mono" name="account" value="${esc(l.account)}" placeholder="ex. 626" aria-label="Compte"></td>
-      <td>${accLabelInput(l)}<input name="label" value="${esc(l.label)}" placeholder="Libellé" aria-label="Libellé"></td>
-      <td style="width:150px"><input name="third_party" value="${esc(l.third_party)}" placeholder="Tiers" aria-label="Tiers"></td>
-      <td style="width:120px"><input class="num" name="debit" inputmode="decimal" value="${Number(l.debit) ? Number(l.debit).toFixed(3) : ''}" aria-label="Débit"></td>
-      <td style="width:120px"><input class="num" name="credit" inputmode="decimal" value="${Number(l.credit) ? Number(l.credit).toFixed(3) : ''}" aria-label="Crédit"></td>
-      <td style="width:36px"><button type="button" class="ghost small" data-remove title="Supprimer la ligne">✕</button></td>
+      <td>${accLabelInput(l)}<input name="label" value="${esc(l.label)}" placeholder="Libellé" aria-label="Libellé"><input type="hidden" name="third_party" value="${esc(l.third_party || '')}"></td>
+      <td style="width:130px">${amountIn(l, 'debit')}</td>
+      <td style="width:130px">${amountIn(l, 'credit')}</td>
+      <td style="width:36px"><button type="button" class="ghost small" data-remove title="Supprimer la ligne" tabindex="-1">✕</button></td>
     </tr>`;
   const wrap = document.createElement('div');
   wrap.className = 'modal-backdrop';
@@ -2714,19 +2715,22 @@ function openEntryModal(entry, onSaved, defaults = {}) {
       <header><h2>${isNew ? 'Nouvelle écriture' : 'Modifier l\'écriture'}</h2><span class="spacer"></span><button class="ghost" data-close aria-label="Fermer">✕</button></header>
       <div class="entry-card">
         <div class="head">
-          ${entryHeadFields(e, { isNew, remember: isNew && !defaults.entry_date })}
+          ${entryHeadFields(e, { isNew, remember: isNew && !defaults.entry_date, lockRef: isNew })}
           <input name="label" value="${esc(e.label)}" placeholder="Libellé de l'écriture" style="flex:1;min-width:220px" aria-label="Libellé de l'écriture">
           ${!isNew && e.created_at ? `<span class="small muted" title="Date à laquelle l'écriture a été saisie">Saisie le ${fmtDate(e.created_at)}</span>` : ''}
         </div>
         <div class="decl-month-hint small" hidden></div>
+        ${isNew ? '<div class="tpl-bar" aria-label="Écritures modèles"><span class="small muted">Chargement des modèles…</span></div>' : ''}
         <div class="table-wrap"><table>
-          <thead><tr><th>Compte</th><th>Libellé</th><th>Tiers</th><th class="num">Débit</th><th class="num">Crédit</th><th></th></tr></thead>
+          <thead><tr><th>Compte</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th></th></tr></thead>
           <tbody>${e.lines.map(lineRow).join('')}</tbody>
-          <tfoot><tr><td></td><td class="balance-msg" colspan="2"></td><td class="num tot-d"></td><td class="num tot-c"></td><td></td></tr></tfoot>
+          <tfoot><tr><td></td><td class="balance-msg"></td><td class="num tot-d"></td><td class="num tot-c"></td><td></td></tr></tfoot>
         </table></div>
+        <div class="tpl-save" hidden></div>
         <div class="foot">
-          <button type="button" class="ghost" data-add>＋ Ligne</button>
+          <button type="button" class="ghost" data-add title="Ou touche Entrée sur la dernière ligne">＋ Ligne</button>
           <button type="button" class="ghost" data-balance title="Mettre l'écart sur la dernière ligne">⇄ Équilibrer</button>
+          <button type="button" class="ghost" data-tpl-save title="Garder les comptes et libellés (sans les montants) pour les réutiliser">☆ Enregistrer comme modèle</button>
           <span class="spacer"></span>
           ${isNew ? '' : '<button type="button" class="danger ghost" data-delete>Supprimer</button>'}
           <button type="button" data-close>Annuler</button>
@@ -2783,12 +2787,124 @@ function openEntryModal(entry, onSaved, defaults = {}) {
   wrap.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', close));
   wrap.addEventListener('click', (ev) => { if (ev.target === wrap) close(); });
   document.addEventListener('keydown', function esc(ev) { if (ev.key === 'Escape') { close(); document.removeEventListener('keydown', esc); } });
-  wrap.querySelector('[data-add]').addEventListener('click', () => {
+  const addLine = () => {
     const prev = lineLabels().pop();
     tbody.insertAdjacentHTML('beforeend', lineRow({ label: head.value || prev?.value || '' }));
     bindRow(tbody.lastElementChild);
     bindLabel(tbody.lastElementChild.querySelector('[name=label]'));
     tbody.lastElementChild.querySelector('[name=account]').focus();
+  };
+  wrap.querySelector('[data-add]').addEventListener('click', addLine);
+  // Entrée dans une ligne : nouvelle ligne (sur la dernière), sinon ligne suivante.
+  // Ctrl+Entrée : enregistrer l'écriture.
+  tbody.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' || ev.defaultPrevented || ev.shiftKey || ev.altKey) return;
+    if (!ev.target.matches('input')) return;
+    ev.preventDefault();
+    if (ev.ctrlKey || ev.metaKey) { wrap.querySelector('[data-save]').click(); return; }
+    const tr = ev.target.closest('tr');
+    const next = tr.nextElementSibling;
+    if (next) next.querySelector('[name=account]').focus();
+    else addLine();
+  });
+
+  // --- Écritures modèles : comptes et libellés enregistrés, on ne saisit que les montants. ---
+  let templates = [];
+  let canShare = false;
+  const tplBar = wrap.querySelector('.tpl-bar');
+  const applyTemplate = (t) => {
+    wrap.querySelector('.head [name=journal]').value = t.journal;
+    wrap.querySelector('.head [name=journal]').dispatchEvent(new Event('input'));
+    head.value = t.label || t.name;
+    tbody.innerHTML = t.lines.map((l) => lineRow({ ...l, label: l.label || head.value })).join('');
+    tbody.querySelectorAll('tr').forEach((tr) => { bindRow(tr); bindLabel(tr.querySelector('[name=label]')); });
+    recompute();
+    tplBar?.querySelectorAll('.tpl-chip').forEach((c) => c.classList.toggle('on', Number(c.dataset.id) === t.id));
+    (tbody.querySelector('input.want') || tbody.querySelector('[name=debit]')).focus();
+    api(`/companies/${state.companyId}/entry-templates/${t.id}/used`, { method: 'POST' }).catch(() => {});
+  };
+  const renderTemplates = (filter = '') => {
+    if (!tplBar) return;
+    const f = filter.trim().toLowerCase();
+    const shown = templates.filter((t) => !f || `${t.name} ${t.label} ${t.lines.map((l) => l.account).join(' ')}`.toLowerCase().includes(f));
+    tplBar.innerHTML = `
+      <div class="tpl-head"><b>📑 Modèles</b>
+        <span class="small muted">${templates.length ? 'Cliquez un modèle : comptes et libellés se remplissent, il ne reste que les montants.' : 'Aucun modèle pour l\'instant : saisissez une écriture qui revient chaque mois (loyer, salaires, CNSS…) puis « ☆ Enregistrer comme modèle ».'}</span>
+        ${templates.length > 6 ? `<input type="search" class="tpl-q" placeholder="Rechercher un modèle…" value="${esc(filter)}" aria-label="Rechercher un modèle">` : ''}</div>
+      ${templates.length ? `<div class="tpl-chips">${shown.map((t) => `<div class="tpl-chip" data-id="${t.id}" role="button" tabindex="0" title="${esc(t.lines.map((l) => `${l.side === 'C' ? 'C' : 'D'} ${l.account} ${l.account_label || ''}`).join('\n'))}">
+          <span class="tpl-name">${t.shared ? '<span title="Commun à tous les dossiers du cabinet">🌐</span> ' : ''}${esc(t.name)}</span>
+          <span class="tpl-meta">${esc(t.journal)} · ${t.lines.length} lignes${t.last_used_at ? ` · utilisé le ${fmtDate(t.last_used_at)}` : ''}</span>
+          <button type="button" class="tpl-del" data-del="${t.id}" title="Supprimer ce modèle" aria-label="Supprimer le modèle ${esc(t.name)}">✕</button>
+        </div>`).join('') || '<span class="small muted">Aucun modèle ne correspond.</span>'}</div>` : ''}`;
+    const q = tplBar.querySelector('.tpl-q');
+    q?.addEventListener('input', () => { const pos = q.selectionStart; renderTemplates(q.value); const n = tplBar.querySelector('.tpl-q'); n.focus(); n.setSelectionRange(pos, pos); });
+  };
+  const loadTemplates = async () => {
+    try {
+      const r = await api(`/companies/${state.companyId}/entry-templates`);
+      templates = r.templates;
+      canShare = r.can_share;
+    } catch { templates = []; }
+    renderTemplates();
+  };
+  tplBar?.addEventListener('click', async (ev) => {
+    const del = ev.target.closest('[data-del]');
+    if (del) {
+      ev.stopPropagation();
+      const t = templates.find((x) => x.id === Number(del.dataset.del));
+      if (!confirm(`Supprimer le modèle « ${t.name} »${t.shared ? ' (commun à tous les dossiers)' : ''} ?`)) return;
+      await api(`/companies/${state.companyId}/entry-templates/${t.id}`, { method: 'DELETE' });
+      toast('Modèle supprimé');
+      loadTemplates();
+      return;
+    }
+    const chip = ev.target.closest('.tpl-chip');
+    if (chip) applyTemplate(templates.find((x) => x.id === Number(chip.dataset.id)));
+  });
+  tplBar?.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.matches('.tpl-chip')) { ev.preventDefault(); ev.target.click(); } });
+  if (tplBar) loadTemplates();
+  const tplSave = wrap.querySelector('.tpl-save');
+  wrap.querySelector('[data-tpl-save]').addEventListener('click', async () => {
+    if (!tplBar && !templates.length) { try { const r = await api(`/companies/${state.companyId}/entry-templates`); templates = r.templates; canShare = r.can_share; } catch { /* liste indisponible */ } }
+    const lines = [...tbody.querySelectorAll('tr')].map((tr) => ({
+      account: tr.querySelector('[name=account]').value.trim(),
+      account_label: tr.querySelector('.acc-label').value.trim(),
+      label: tr.querySelector('[name=label]').value,
+      side: parse(tr.querySelector('[name=debit]').value) ? 'D' : parse(tr.querySelector('[name=credit]').value) ? 'C' : (tr.dataset.side || ''),
+    })).filter((l) => l.account);
+    if (lines.length < 2) { toast('Saisissez au moins 2 lignes avec un compte pour créer un modèle.', 'error'); return; }
+    tplSave.hidden = false;
+    tplSave.innerHTML = `<div class="tpl-save-box">
+      <b>☆ Nouveau modèle</b> <span class="small muted">${lines.length} lignes : comptes, libellés et sens débit/crédit sont gardés, <b>sans les montants</b>.</span>
+      <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap">
+        <input class="tpl-name-in" value="${esc(head.value)}" placeholder="Nom du modèle (ex. Salaires du mois)" style="flex:1;min-width:220px" aria-label="Nom du modèle">
+        ${canShare ? '<label class="small"><input type="checkbox" class="tpl-shared"> Commun à tous les dossiers du cabinet</label>' : ''}
+        <button type="button" class="ghost" data-tpl-cancel>Annuler</button><button type="button" class="primary" data-tpl-go>Enregistrer le modèle</button>
+      </div>
+      <div class="small muted" style="margin-top:4px">Le modèle est visible par tous les utilisateurs du cabinet qui travaillent sur ce dossier.</div></div>`;
+    const nameIn = tplSave.querySelector('.tpl-name-in');
+    nameIn.focus();
+    nameIn.select();
+    tplSave.querySelector('[data-tpl-cancel]').addEventListener('click', () => { tplSave.hidden = true; });
+    const go = async () => {
+      const name = nameIn.value.trim();
+      if (!name) { nameIn.focus(); return; }
+      const body = { name, journal: wrap.querySelector('.head [name=journal]').value, label: head.value, lines, shared: tplSave.querySelector('.tpl-shared')?.checked || false };
+      const same = templates.find((t) => t.name.toLowerCase() === name.toLowerCase());
+      try {
+        if (same) {
+          if (!confirm(`Un modèle « ${same.name} » existe déjà : le remplacer ?`)) return;
+          await api(`/companies/${state.companyId}/entry-templates/${same.id}`, { method: 'PUT', body });
+        } else {
+          await api(`/companies/${state.companyId}/entry-templates`, { method: 'POST', body });
+        }
+        tplSave.hidden = true;
+        toast(`Modèle « ${name} » enregistré`);
+        if (tplBar) loadTemplates();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+    tplSave.querySelector('[data-tpl-go]').addEventListener('click', go);
+    nameIn.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); go(); } });
   });
   wrap.querySelector('[data-balance]').addEventListener('click', () => {
     const { d, c } = totals();
@@ -4692,6 +4808,7 @@ function openClientModal(c) {
 async function openAccessModal(c, justCreated = false) {
   const m = openModal(`Accès au dossier ${c.name}`, '<div style="padding:18px 20px" id="access-body">Chargement…</div>', { width: 820 });
   const body = m.el.querySelector('#access-body');
+  let lastResult = null;
   const load = async () => {
     const { owner, members, invitations } = await api(`/companies/${c.id}/members`);
     const roleLabel = { owner: 'Cabinet (propriétaire)', staff: 'Collaborateur', client: 'Client' };
@@ -4705,40 +4822,39 @@ async function openAccessModal(c, justCreated = false) {
             <option value="staff">Une personne extérieure au cabinet — accès complet à ce dossier seulement</option></select>
           <p class="small muted" style="margin:6px 0 0">Les collaborateurs du cabinet voient déjà tous les dossiers : invitez-les depuis la page « 🏢 Mon cabinet » du menu.</p></div>
           <div class="field"><label for="inv-label">Nom (facultatif)</label><input id="inv-label" placeholder="ex. M. Ben Salah, gérant"></div>
-          <button class="primary" id="inv-create">Créer le lien d'invitation</button>
+          <button class="primary" id="inv-create">Créer le lien</button>
           <div id="inv-result"></div>
         </div>
         <div>
           <h3>Personnes ayant accès</h3>
           <ul class="checks">
             ${owner ? `<li class="check"><span>🏢</span><div><b>${esc(owner.name || owner.email)}</b><div class="small muted">${esc(owner.email)} · ${roleLabel.owner}</div></div></li>` : ''}
-            ${members.map((u) => `<li class="check"><span>${u.role === 'client' ? '👤' : '🧑‍💼'}</span><div><b>${esc(u.name || u.email)}</b><div class="small muted">${esc(u.email)} · ${roleLabel[u.role] || u.role}</div></div>
+            ${members.map((u) => `<li class="check"><span>${u.role === 'client' ? '👤' : '🧑‍💼'}</span><div><b>${esc(u.name || u.email || 'Client')}</b><div class="small muted">${u.link ? 'Accès par lien' : esc(u.email)} · ${roleLabel[u.role] || u.role}</div></div>
               <button class="ghost small danger" data-revoke="${u.id}">Retirer</button></li>`).join('')}
           </ul>
-          ${invitations.length ? `<h3 style="margin-top:14px">Invitations en attente</h3><ul class="checks">${invitations.map((i) => `<li class="check"><span>✉️</span><div><b>${esc(i.label || roleLabel[i.role])}</b>
-            <div class="small muted">${roleLabel[i.role]} · valable jusqu'au ${fmtDate(i.expires_at)}</div></div>
+          ${invitations.length ? `<h3 style="margin-top:14px">Liens d'accès et invitations</h3><ul class="checks">${invitations.map((i) => `<li class="check"><span>${i.access_link ? '🔗' : '✉️'}</span><div><b>${esc(i.label || roleLabel[i.role])}</b>
+            <div class="small muted">${i.access_link ? `Lien d'accès client permanent${i.used_at ? ' · déjà ouvert' : ''}` : `${roleLabel[i.role]} · valable jusqu'au ${fmtDate(i.expires_at)}`}</div></div>
             <button class="ghost small" data-copy="${esc(i.url)}">Copier</button><button class="ghost small danger" data-cancel="${esc(i.token)}">Annuler</button></li>`).join('')}</ul>` : ''}
         </div>
       </div>`;
     body.querySelector('#inv-create').addEventListener('click', async () => {
       const role = body.querySelector('#inv-role').value;
       const r = await api(`/companies/${c.id}/invitations`, { method: 'POST', body: { role, label: body.querySelector('#inv-label').value } });
-      const msg = role === 'client'
-        ? `Bonjour, voici votre accès EasyCompta pour envoyer vos factures et relevés à votre comptable (${c.name}) : ${r.url}`
-        : `Accès au dossier ${c.name} sur EasyCompta : ${r.url}`;
-      body.querySelector('#inv-result').innerHTML = `
+      lastResult = { url: r.url, html: `
         <div class="invite-box">
           <div class="qr-box">${r.qr}</div>
-          <input readonly value="${esc(r.url)}" id="inv-url" aria-label="Lien d'invitation">
-          <div class="row" style="margin-top:8px">
-            <button class="small" id="inv-copy">📋 Copier le lien</button>
-            <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">WhatsApp</a>
-            <a class="btn small" href="mailto:?subject=${encodeURIComponent('Votre accès EasyCompta')}&body=${encodeURIComponent(msg)}">E-mail</a>
-          </div>
-          <p class="small muted" style="margin:8px 0 0">Lien à usage unique, valable 14 jours. Le client peut aussi scanner le QR code avec son téléphone.</p>
-        </div>`;
-      body.querySelector('#inv-copy').addEventListener('click', () => copyText(r.url));
+          <input readonly value="${esc(r.url)}" id="inv-url" aria-label="Lien d'accès">
+          <div class="row" style="margin-top:8px"><button class="small primary" id="inv-copy">📋 Copier le lien</button></div>
+          <p class="small muted" style="margin:8px 0 0">${r.access_link
+            ? 'Lien permanent : le client l\'ouvre sur son téléphone (ou scanne le QR code) et arrive directement sur son dossier, sans mot de passe. Annulez le lien pour lui retirer l\'accès.'
+            : 'Lien à usage unique, valable 14 jours.'}</p>
+        </div>` };
+      await load();
     });
+    if (lastResult) {
+      body.querySelector('#inv-result').innerHTML = lastResult.html;
+      body.querySelector('#inv-copy').addEventListener('click', () => copyText(lastResult.url));
+    }
     body.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => copyText(b.dataset.copy)));
     body.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', async () => {
       await api(`/companies/${c.id}/invitations/${encodeURIComponent(b.dataset.cancel)}`, { method: 'DELETE' });
@@ -5255,6 +5371,18 @@ function openPasswordModal() {
 async function renderInvite(token, mode = 'new', error = '') {
   let info;
   try { info = await api(`/invitations/${encodeURIComponent(token || '')}`); } catch (err) { info = { error: err.message }; }
+  // Lien d'accès client : on entre directement dans le dossier et l'exercice, sans connexion.
+  if (info.access && !error) {
+    root.innerHTML = `<div class="auth-wrap"><div class="auth-side"><div class="card auth-card" style="text-align:center">${logo()}<p style="margin-top:16px">Ouverture de <b>${esc(info.company_name)}</b>…</p></div></div></div>`;
+    try {
+      const r = await api(`/invitations/${encodeURIComponent(token)}/open`, { method: 'POST' });
+      store('ec_company', String(r.company_id));
+      store('ec_year', String(r.year));
+      location.replace('/#/dashboard');
+    } catch (err) { renderInvite(token, mode, err.message || 'Lien invalide'); }
+    return;
+  }
+  if (info.access && error) info = { error };
   root.innerHTML = `
   <div class="auth-wrap">
     <section class="auth-hero">

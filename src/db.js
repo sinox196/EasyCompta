@@ -412,6 +412,26 @@ MIGRATIONS.push(`ALTER TABLE licenses ADD COLUMN IF NOT EXISTS activated_at TIME
 MIGRATIONS.push(`ALTER TABLE licenses ADD COLUMN IF NOT EXISTS seats INTEGER NOT NULL DEFAULT 0`);
 MIGRATIONS.push(`ALTER TABLE licenses ADD COLUMN IF NOT EXISTS admin_password TEXT`);
 MIGRATIONS.push(`ALTER TABLE licenses ADD COLUMN IF NOT EXISTS users_count INTEGER`);
+// Lien d'accès client : permanent, réutilisable, ouvre le dossier sans mot de passe.
+MIGRATIONS.push(`ALTER TABLE invitations ADD COLUMN IF NOT EXISTS access_link BOOLEAN NOT NULL DEFAULT false`);
+// Écritures modèles : comptes et libellés sans montants (écritures qui reviennent chaque mois).
+// company_id NULL = modèle commun à tous les dossiers du cabinet.
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS entry_templates (
+   id           SERIAL PRIMARY KEY,
+   cabinet_id   INTEGER REFERENCES cabinets(id) ON DELETE CASCADE,
+   company_id   INTEGER REFERENCES companies(id) ON DELETE CASCADE,
+   name         TEXT NOT NULL,
+   journal      TEXT NOT NULL DEFAULT 'OD',
+   label        TEXT NOT NULL DEFAULT '',
+   lines        JSONB NOT NULL DEFAULT '[]',
+   created_by   INTEGER REFERENCES users(id) ON DELETE SET NULL,
+   use_count    INTEGER NOT NULL DEFAULT 0,
+   last_used_at TIMESTAMPTZ,
+   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+   updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+ )`);
+MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS entry_templates_company_idx ON entry_templates(company_id)`);
+MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS entry_templates_cabinet_idx ON entry_templates(cabinet_id)`);
 MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS license_ai_usage (
    id            SERIAL PRIMARY KEY,
    license_id    TEXT NOT NULL REFERENCES licenses(id) ON DELETE CASCADE,

@@ -14,6 +14,8 @@ export const membersRouter = Router();
 
 const ROLES = { client: 'Client', staff: 'Collaborateur externe (ce dossier seulement)' };
 const INVITE_DAYS = 14;
+const LINK_DOMAIN = '@acces.easycompta.local'; // compte créé par un lien d'accès client (sans e-mail réel)
+const isLinkUser = (email) => String(email || '').endsWith(LINK_DOMAIN);
 
 function publicBaseUrl(req) {
   if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/$/, '');
@@ -29,14 +31,14 @@ membersRouter.get('/companies/:companyId/members', requireAuth, loadCompany, req
     [req.company.id]
   );
   const { rows: invites } = await query(
-    `SELECT token, role, label, expires_at, created_at FROM invitations
-      WHERE company_id = $1 AND used_at IS NULL AND expires_at > now() ORDER BY created_at DESC`,
+    `SELECT token, role, label, expires_at, created_at, access_link, used_at FROM invitations
+      WHERE company_id = $1 AND expires_at > now() AND (access_link OR used_at IS NULL) ORDER BY created_at DESC`,
     [req.company.id]
   );
   const base = publicBaseUrl(req);
   res.json({
     owner: owner[0] ? { ...owner[0], role: 'owner' } : null,
-    members,
+    members: members.map((m) => ({ ...m, link: isLinkUser(m.email), email: isLinkUser(m.email) ? '' : m.email })),
     invitations: invites.map((i) => ({ ...i, url: `${base}/invite?token=${i.token}` })),
   });
 });
@@ -45,23 +47,31 @@ membersRouter.post('/companies/:companyId/invitations', requireAuth, loadCompany
   const role = ROLES[req.body?.role] ? req.body.role : 'client';
   const label = String(req.body?.label || '').trim().slice(0, 120);
   const token = crypto.randomBytes(18).toString('base64url');
-  const expires = new Date(Date.now() + INVITE_DAYS * 24 * 3600 * 1000);
+  // Client : lien d'accès permanent (jusqu'à ce que le cabinet l'annule). Collaborateur : invitation de 14 jours.
+  const access = role === 'client';
+  const expires = new Date(Date.now() + (access ? 100 * 365 : INVITE_DAYS) * 24 * 3600 * 1000);
   await query(
-    'INSERT INTO invitations (token, company_id, created_by, role, label, expires_at) VALUES ($1, $2, $3, $4, $5, $6)',
-    [token, req.company.id, req.user.id, role, label, expires]
+    'INSERT INTO invitations (token, company_id, created_by, role, label, expires_at, access_link) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+    [token, req.company.id, req.user.id, role, label, expires, access]
   );
   const url = `${publicBaseUrl(req)}/invite?token=${token}`;
   const qr = await QRCode.toString(url, { type: 'svg', margin: 1, width: 220 });
-  res.json({ token, url, qr, role, expires_at: expires });
+  res.json({ token, url, qr, role, expires_at: expires, access_link: access });
 });
 
+// Annuler un lien d'accès client coupe aussi l'accès du compte qu'il a ouvert.
 membersRouter.delete('/companies/:companyId/invitations/:token', requireAuth, loadCompany, requireCabinet, async (req, res) => {
-  await query('DELETE FROM invitations WHERE token = $1 AND company_id = $2', [req.params.token, req.company.id]);
+  const { rows } = await query('DELETE FROM invitations WHERE token = $1 AND company_id = $2 RETURNING access_link, used_by', [req.params.token, req.company.id]);
+  if (rows[0]?.access_link && rows[0].used_by) {
+    await query('DELETE FROM company_members WHERE company_id = $1 AND user_id = $2', [req.company.id, rows[0].used_by]);
+  }
   res.json({ ok: true });
 });
 
 membersRouter.delete('/companies/:companyId/members/:userId', requireAuth, loadCompany, requireCabinet, async (req, res) => {
-  await query('DELETE FROM company_members WHERE company_id = $1 AND user_id = $2', [req.company.id, Number(req.params.userId)]);
+  const userId = Number(req.params.userId);
+  await query('DELETE FROM company_members WHERE company_id = $1 AND user_id = $2', [req.company.id, userId]);
+  await query('DELETE FROM invitations WHERE company_id = $1 AND used_by = $2 AND access_link', [req.company.id, userId]);
   res.json({ ok: true });
 });
 
@@ -75,7 +85,8 @@ async function loadInvitation(token) {
     [String(token || '')]
   );
   const inv = rows[0];
-  if (!inv) return { error: 'Invitation introuvable' };
+  if (!inv) return { error: 'Lien introuvable ou annulé : demandez un nouveau lien à votre comptable.' };
+  if (inv.access_link) return { inv };
   if (inv.used_at) return { error: 'Cette invitation a déjà été utilisée. Connectez-vous avec votre compte.' };
   if (new Date(inv.expires_at) < new Date()) return { error: 'Invitation expirée : demandez un nouveau lien à votre comptable.' };
   return { inv };
@@ -89,7 +100,37 @@ membersRouter.get('/invitations/:token', async (req, res) => {
   }
   const { inv, error } = await loadInvitation(req.params.token);
   if (error) return res.status(400).json({ error });
-  res.json({ company_name: inv.company_name, inviter_name: inv.inviter_name, role: inv.role, role_label: ROLES[inv.role] });
+  res.json({ company_name: inv.company_name, inviter_name: inv.inviter_name, role: inv.role, role_label: ROLES[inv.role], access: inv.access_link });
+});
+
+// Lien d'accès client : ouvre directement le dossier, sans e-mail ni mot de passe. Le compte
+// du lien est créé à la première ouverture puis réutilisé ; annuler le lien coupe l'accès.
+membersRouter.post('/invitations/:token/open', async (req, res) => {
+  const { inv, error } = await loadInvitation(req.params.token);
+  if (error) return res.status(400).json({ error });
+  if (!inv.access_link) return res.status(400).json({ error: 'Ce lien demande de créer un accès.' });
+  let user = null;
+  if (inv.used_by) {
+    const { rows } = await query(
+      `SELECT u.* FROM users u JOIN company_members m ON m.user_id = u.id AND m.company_id = $2 WHERE u.id = $1`,
+      [inv.used_by, inv.company_id]
+    );
+    user = rows[0] || null;
+  }
+  await withTransaction(async (client) => {
+    if (!user) {
+      const email = `client-${inv.company_id}-${crypto.randomBytes(6).toString('hex')}${LINK_DOMAIN}`;
+      const hash = await bcrypt.hash(crypto.randomBytes(24).toString('base64url'), 10);
+      const { rows } = await client.query(
+        'INSERT INTO users (email, name, password_hash, kind) VALUES ($1, $2, $3, $4) RETURNING *',
+        [email, inv.label || inv.company_name, hash, 'client']
+      );
+      user = rows[0];
+    }
+    await addMember(client, inv, user.id);
+  });
+  setSession(res, user, { days: 365 });
+  res.json({ user: { id: user.id, name: user.name, kind: 'client' }, company_id: inv.company_id, year: new Date().getFullYear() });
 });
 
 async function addMember(client, inv, userId) {
@@ -108,6 +149,7 @@ membersRouter.post('/invitations/:token/accept', async (req, res) => {
   if (cab?.error) return res.status(400).json({ error: cab.error });
   const { inv, error } = cab ? { inv: null } : await loadInvitation(req.params.token);
   if (error) return res.status(400).json({ error });
+  if (inv?.access_link) return res.status(400).json({ error: 'Ce lien ouvre le dossier directement : rechargez la page.' });
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   const name = String(req.body?.name || '').trim();
