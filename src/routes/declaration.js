@@ -28,9 +28,12 @@ const prevMonth = (m) => {
 // sur des comptes d'impôts (43…, 4468) ou de trésorerie (5…). On écarte leurs lignes d'impôts
 // et de trésorerie (les charges 66… restent, pour le contrôle TFP / FOPROLOS / TCL), sinon le
 // paiement de la retenue viendrait l'annuler.
+// Exception : une TVA déductible payée (débit 4366…), par ex. la TVA à l'importation réglée en
+// banque (débit 4366 / crédit 532), n'est pas un règlement à l'Etat : elle reste déductible.
 const SETTLEMENT = `(EXISTS (SELECT 1 FROM entry_lines y WHERE y.entry_id = e.id AND (y.account LIKE '437%' OR y.account LIKE '4365%'))
-                    OR NOT EXISTS (SELECT 1 FROM entry_lines x WHERE x.entry_id = e.id
-                     AND NOT (x.account LIKE '43%' OR x.account LIKE '4468%' OR x.account LIKE '5%')))`;
+                    OR (NOT EXISTS (SELECT 1 FROM entry_lines x WHERE x.entry_id = e.id
+                         AND NOT (x.account LIKE '43%' OR x.account LIKE '4468%' OR x.account LIKE '5%'))
+                        AND NOT EXISTS (SELECT 1 FROM entry_lines z WHERE z.entry_id = e.id AND z.account LIKE '4366%' AND z.debit > 0)))`;
 const TAX_LINE = `(l.account LIKE '43%' OR l.account LIKE '4468%' OR l.account LIKE '5%')`;
 // Écritures déclarables : ni à-nouveaux (journal AN), ni écritures d'ouverture ou de reprise.
 // La balance d'un exercice importée de l'ancien logiciel est une OD au 31/12 (opening =
