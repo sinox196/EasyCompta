@@ -164,7 +164,8 @@ function sumAccounts(balances, spec, sense, weights = null) {
   if (!spec.length) return { total, detail };
   for (const b of balances) {
     if (!matches(b.account, spec)) continue;
-    const raw = sense === 'D' ? b.debit - b.credit : b.credit - b.debit;
+    const sd = typeof sense === 'function' ? sense(b.account) : sense;
+    const raw = sd === 'D' ? b.debit - b.credit : b.credit - b.debit;
     if (!raw && !b.debit && !b.credit) continue;
     const w = weights ? weights[prefixOf(b.account, spec)] ?? 100 : 100;
     const v = w === 100 ? raw : Math.round((raw * w) / 100);
@@ -172,6 +173,14 @@ function sumAccounts(balances, spec, sense, weights = null) {
     total += v;
   }
   return { total, detail };
+}
+
+// Sens de lecture d'un compte de la base : une charge ou une immobilisation (classes 6, 2, 3)
+// se lit au débit, un produit (classe 7) au crédit, quel que soit le sens de la rubrique.
+// Ex. RS sur loyers : montant 4328 (crédit) mais base 614 (charge, débit).
+function baseSenseOf(d) {
+  const fallback = d.baseSense || d.sense;
+  return (account) => (/^[236]/.test(account) ? 'D' : account.startsWith('7') ? 'C' : fallback);
 }
 
 const pct = (v, rate) => Math.round((v * rate) / 100);
@@ -187,7 +196,7 @@ const pct = (v, rate) => Math.round((v * rate) / 100);
 export function computeForm({ balances, custom = {}, overrides = {}, creditReporte = 0 }) {
   const rubriques = effectiveRubriques(custom).map((d) => {
     const amt = sumAccounts(balances, d.amount, d.sense, d.weights?.amount);
-    const bas = sumAccounts(balances, d.base, d.baseSense || d.sense, d.weights?.base);
+    const bas = sumAccounts(balances, d.base, baseSenseOf(d), d.weights?.base);
     let base = d.base.length ? bas.total : null;
     let amount;
     let booked = null;

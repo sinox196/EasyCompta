@@ -140,3 +140,14 @@ test('formulaire : calcul personnalisé (chaque compte × pourcentage)', async (
   assert.equal(computeForm({ balances, custom: { ded_autres_local: { amount: ['4366'], calc: 'perso' } } }).byId.ded_autres_local.amount, 58000);
   assert.deepEqual(cleanWeights({ 4366: '50,5', 43662: 100, '-43663': 10, 9: 5000, 4367: 20 }, ['4366', '43662', '-43663']), { 4366: 50.5 });
 });
+
+test('formulaire : base lue dans le sens du compte (charge au débit) — RS loyers base × taux', () => {
+  // Rubrique RS (sens crédit) dont la base est une charge 614 : 1 000 DT de loyer → 10 % = 100 DT.
+  const f = computeForm({
+    balances: [bal('61400000', 1000000, 0), bal('43280000', 0, 100000)],
+    custom: { rs4a: { amount: ['43280000'], base: ['61400000'], calc: 'taux', rate: 10 } },
+  });
+  assert.equal(f.byId.rs4a.base, 1000000);
+  assert.equal(f.byId.rs4a.amount, 100000);
+  assert.equal(f.byId.rs4a.booked, 100000);
+});
