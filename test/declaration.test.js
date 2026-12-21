@@ -123,3 +123,20 @@ test("facture d'un mois déjà déclaré : saisie au premier mois suivant non d�
   assert.equal(nextOpenMonth('2025-10-31', v), null);
   assert.equal(nextOpenMonth('', v), null);
 });
+
+test('formulaire : calcul personnalisé (chaque compte × pourcentage)', async () => {
+  const { cleanWeights } = await import('../src/accounting/declaration-form.js');
+  const balances = [bal('43661000', 40000, 0), bal('43662000', 10000, 0), bal('43662500', 6000, 0), bal('43663000', 2000, 0)];
+  const f = computeForm({
+    balances,
+    custom: { ded_autres_local: { amount: ['4366', '43662', '-43663'], calc: 'perso', weights: { amount: { 4366: 50, 43662: -100 } } } },
+  });
+  const x = f.byId.ded_autres_local;
+  // 43661 × 50 % = 20 ; 43662 et 436625 (préfixe le plus long 43662) × −100 % = −16 ; 43663 exclu.
+  assert.equal(x.amount, 20000 - 16000);
+  assert.equal(x.calc, 'perso');
+  assert.deepEqual(x.detail.amount.map((d) => [d.account, d.pct, d.amount]), [['43661000', 50, 20000], ['43662000', -100, -10000], ['43662500', -100, -6000]]);
+  // Sans pourcentage, 100 % : même résultat que « lu sur les comptes ».
+  assert.equal(computeForm({ balances, custom: { ded_autres_local: { amount: ['4366'], calc: 'perso' } } }).byId.ded_autres_local.amount, 58000);
+  assert.deepEqual(cleanWeights({ 4366: '50,5', 43662: 100, '-43663': 10, 9: 5000, 4367: 20 }, ['4366', '43662', '-43663']), { 4366: 50.5 });
+});

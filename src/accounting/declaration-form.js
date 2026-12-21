@@ -9,7 +9,10 @@
 // Comptes : liste de préfixes ; un préfixe précédé de « - » exclut les comptes qui commencent par lui.
 // Sens : 'C' = crédit − débit (dettes envers l'Etat, ventes), 'D' = débit − crédit (charges, TVA déductible).
 // Calcul : 'comptes' = montant lu sur les comptes (la base vient des comptes base, sinon montant ÷ taux) ;
-//          'taux'    = montant = base × taux (les comptes montant servent alors de contrôle).
+//          'taux'    = montant = base × taux (les comptes montant servent alors de contrôle) ;
+//          'perso'   = comme 'comptes', mais chaque compte (préfixe) est retenu à un pourcentage
+//                      choisi (weights.amount / weights.base : { préfixe: % }, 100 % par défaut,
+//                      négatif pour déduire un compte).
 // Montants en millimes. Taux en pourcentage.
 
 const SAL = ['640', '642', '644'];
@@ -103,6 +106,20 @@ export const RUBRIQUE_IDS = new Set(RUBRIQUES.map((x) => x.id));
 // rubrique est signalé (« compte non affecté »).
 const WATCHED = ['432', '4366', '4367', '4468', '6611', '6612'];
 
+export const CALCS = new Set(['comptes', 'taux', 'perso']);
+
+// Pourcentages d'un calcul personnalisé : un par préfixe (non exclu) de la liste, entre −1000 et 1000 %.
+export function cleanWeights(input, spec) {
+  const out = {};
+  if (!input || typeof input !== 'object') return out;
+  for (const p of spec) {
+    if (p.startsWith('-') || input[p] === undefined || input[p] === null || input[p] === '') continue;
+    const v = Number(String(input[p]).replace(',', '.'));
+    if (Number.isFinite(v) && v >= -1000 && v <= 1000 && v !== 100) out[p] = Math.round(v * 1000) / 1000;
+  }
+  return out;
+}
+
 // Règle effective : défaut du formulaire + personnalisation de la société.
 export function effectiveRubriques(custom = {}) {
   return RUBRIQUES.map((d) => {
@@ -112,8 +129,9 @@ export function effectiveRubriques(custom = {}) {
       ...d,
       amount: Array.isArray(c.amount) ? c.amount : d.amount,
       base: Array.isArray(c.base) ? c.base : d.base,
-      calc: c.calc === 'taux' || c.calc === 'comptes' ? c.calc : d.calc,
+      calc: CALCS.has(c.calc) ? c.calc : d.calc,
       rate: Number.isFinite(c.rate) && c.rate >= 0 ? c.rate : d.rate,
+      weights: c.calc === 'perso' ? { amount: c.weights?.amount || {}, base: c.weights?.base || {} } : null,
       custom: true,
     };
   });
@@ -133,15 +151,24 @@ export function cleanSpec(list) {
   return [...new Set(list.map((s) => String(s).trim()).filter((s) => /^-?\d{1,10}$/.test(s)))].slice(0, 30);
 }
 
-function sumAccounts(balances, spec, sense) {
+// Préfixe le plus long de la liste qui couvre le compte (c'est son pourcentage qui s'applique).
+function prefixOf(account, spec) {
+  let best = null;
+  for (const p of spec) if (!p.startsWith('-') && account.startsWith(p) && (!best || p.length > best.length)) best = p;
+  return best;
+}
+
+function sumAccounts(balances, spec, sense, weights = null) {
   const detail = [];
   let total = 0;
   if (!spec.length) return { total, detail };
   for (const b of balances) {
     if (!matches(b.account, spec)) continue;
-    const v = sense === 'D' ? b.debit - b.credit : b.credit - b.debit;
-    if (!v && !b.debit && !b.credit) continue;
-    detail.push({ account: b.account, label: b.label, debit: b.debit, credit: b.credit, amount: v });
+    const raw = sense === 'D' ? b.debit - b.credit : b.credit - b.debit;
+    if (!raw && !b.debit && !b.credit) continue;
+    const w = weights ? weights[prefixOf(b.account, spec)] ?? 100 : 100;
+    const v = w === 100 ? raw : Math.round((raw * w) / 100);
+    detail.push({ account: b.account, label: b.label, debit: b.debit, credit: b.credit, amount: v, ...(weights ? { pct: w } : {}) });
     total += v;
   }
   return { total, detail };
@@ -159,8 +186,8 @@ const pct = (v, rate) => Math.round((v * rate) / 100);
  */
 export function computeForm({ balances, custom = {}, overrides = {}, creditReporte = 0 }) {
   const rubriques = effectiveRubriques(custom).map((d) => {
-    const amt = sumAccounts(balances, d.amount, d.sense);
-    const bas = sumAccounts(balances, d.base, d.baseSense || d.sense);
+    const amt = sumAccounts(balances, d.amount, d.sense, d.weights?.amount);
+    const bas = sumAccounts(balances, d.base, d.baseSense || d.sense, d.weights?.base);
     let base = d.base.length ? bas.total : null;
     let amount;
     let booked = null;
@@ -178,7 +205,7 @@ export function computeForm({ balances, custom = {}, overrides = {}, creditRepor
     const used = d.amount.length || d.base.length;
     return {
       id: d.id, section: d.section, n: d.n, ar: d.ar, fr: d.fr, rate: d.rate, kind: d.kind || null,
-      calc: d.calc, sense: d.sense, accounts: { amount: d.amount, base: d.base }, custom: d.custom,
+      calc: d.calc, sense: d.sense, accounts: { amount: d.amount, base: d.base }, weights: d.weights || null, custom: d.custom,
       base, amount, booked, manual,
       detail: { amount: amt.detail, base: bas.detail },
       negative: amount < 0,

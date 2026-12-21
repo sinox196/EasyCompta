@@ -3127,7 +3127,7 @@ async function viewDeclaration() {
     const list = (rows, title) => (rows.length ? `
       <div class="small" style="font-weight:600;margin:6px 0 2px">${title}</div>
       <table class="mini"><thead><tr><th>Compte</th><th>Intitulé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Retenu</th></tr></thead>
-      <tbody>${rows.map((r) => `<tr><td class="mono">${esc(r.account)}</td><td>${esc(r.label)}</td><td class="num">${money(r.debit)}</td><td class="num">${money(r.credit)}</td><td class="num">${money(r.amount)}</td></tr>`).join('')}</tbody></table>` : '');
+      <tbody>${rows.map((r) => `<tr><td class="mono">${esc(r.account)}</td><td>${esc(r.label)}</td><td class="num">${money(r.debit)}</td><td class="num">${money(r.credit)}</td><td class="num">${r.pct !== undefined && Number(r.pct) !== 100 ? `<span class="small muted">${String(r.pct).replace('.', ',')} % → </span>` : ''}${money(r.amount)}</td></tr>`).join('')}</tbody></table>` : '');
     const booked = x.booked !== null && x.booked !== undefined && Math.abs(Number(x.booked) - Number(x.amount)) > 1
       ? `<div class="alert warn small" style="margin:6px 0">Comptabilisé sur ${esc(x.accounts.amount.join(', '))} : <b>${money(x.booked)}</b> ≠ calculé ${money(x.amount)}. Vérifiez l'écriture ou saisissez le montant.</div>` : '';
     return `<tr class="decl-detail" data-for="${x.id}"><td></td><td colspan="6">
@@ -3856,6 +3856,21 @@ function cfgAccountNames(value) {
   }).join('');
 }
 
+// Calcul personnalisé d'une rubrique : chaque compte (préfixe) retenu à un pourcentage.
+function persoEditor(amount, base, weights) {
+  const part = (kind, title, spec) => {
+    const accs = spec.filter((p) => !p.startsWith('-'));
+    if (!accs.length) return '';
+    const w = weights?.[kind] || {};
+    const rows = accs.map((p) => `<label class="perso-term"><span class="mono">${esc(p)}</span><span class="small muted perso-lbl">${esc(accountLabelOf(p) || '')}</span>
+      <span class="perso-x">×</span><input class="perso-pct" type="number" step="0.01" min="-1000" max="1000" data-kind="${kind}" data-acc="${esc(p)}" value="${w[p] ?? 100}" aria-label="Pourcentage du compte ${esc(p)}"><span>%</span></label>`).join('');
+    const formula = accs.map((p, i) => { const v = Number(w[p] ?? 100); return `${i ? (v < 0 ? ' − ' : ' + ') : v < 0 ? '− ' : ''}${esc(p)} × ${String(Math.abs(v)).replace('.', ',')} %`; }).join('');
+    return `<div class="perso-part"><div class="small" style="font-weight:600">${title}</div><div class="perso-terms">${rows}</div><div class="small muted perso-formula">= ${formula}</div></div>`;
+  };
+  const html = part('amount', 'Montant', amount) + part('base', 'Base', base);
+  return html || '<span class="small muted">Saisissez d\'abord les comptes de la rubrique : un pourcentage sera proposé pour chacun.</span>';
+}
+
 async function viewDeclarationConfig() {
   const c = company();
   const [cfg] = await Promise.all([api(`/companies/${c.id}/declaration-config`), loadPlan()]);
@@ -3867,10 +3882,11 @@ async function viewDeclarationConfig() {
       <td>${esc(x.fr)}<div class="small muted" dir="rtl" lang="ar">${esc(x.ar)}</div></td>
       <td><input class="mono c-amount c-accs" value="${esc(x.amount.join(', '))}" placeholder="aucun compte" aria-label="Comptes du montant"><div class="cfg-names">${cfgAccountNames(x.amount.join(','))}</div></td>
       <td><input class="mono c-base c-accs" value="${esc(x.base.join(', '))}" placeholder="—" aria-label="Comptes de la base"><div class="cfg-names">${cfgAccountNames(x.base.join(','))}</div></td>
-      <td><select class="c-calc" aria-label="Calcul"><option value="comptes"${x.calc === 'comptes' ? ' selected' : ''}>Lu sur les comptes</option><option value="taux"${x.calc === 'taux' ? ' selected' : ''}>Base × taux</option></select></td>
+      <td><select class="c-calc" aria-label="Calcul"><option value="comptes"${x.calc === 'comptes' ? ' selected' : ''}>Lu sur les comptes</option><option value="taux"${x.calc === 'taux' ? ' selected' : ''}>Base × taux</option><option value="perso"${x.calc === 'perso' ? ' selected' : ''}>Personnalisé (comptes × %)</option></select></td>
       <td><input class="c-rate" type="number" step="0.01" min="0" max="100" value="${x.rate ?? ''}" aria-label="Taux %"></td>
       <td class="c-state">${x.custom ? '<span class="badge review">modifiée</span> <button class="ghost small c-reset" title="Revenir aux comptes par défaut">↺ Défaut</button>' : '<span class="small muted">par défaut</span>'}</td>
-    </tr>`;
+    </tr>
+    <tr class="cfg-perso${used(x) ? '' : ' cfg-empty'}" data-for="${x.id}"${x.calc === 'perso' ? '' : ' hidden'}><td></td><td colspan="6" class="cfg-perso-cell">${persoEditor(x.amount, x.base, x.weights)}</td></tr>`;
   const sections = cfg.sections.map((sec) => {
     const rows = cfg.rubriques.filter((x) => x.section === sec.id);
     if (!rows.length) return '';
@@ -3896,7 +3912,7 @@ async function viewDeclarationConfig() {
       <h2 style="margin:0 0 4px">${esc(c.name)}</h2>
       <p class="small muted" style="margin:0">Chaque rubrique de la déclaration mensuelle reprend ces comptes. La configuration est <b>enregistrée pour ce client</b> et sert à toutes ses déclarations, tous les mois, tant que vous ne la changez pas.
         ${nCustom ? `${nCustom} rubrique(s) modifiée(s)` : 'Configuration par défaut'}${cfg.saved_at ? ` · enregistrée le ${new Date(cfg.saved_at).toLocaleString('fr-FR')}` : ''}.</p>
-      <p class="small muted" style="margin:6px 0 0">Préfixes de comptes séparés par des virgules (ex. <span class="mono">4321, 4323</span>) ; « <span class="mono">-436712</span> » exclut un compte. Dès le premier chiffre ou la première lettre, les comptes du plan comptable sont proposés ; leur intitulé s'affiche sous la saisie. « Base × taux » calcule le montant à partir de la base.</p>
+      <p class="small muted" style="margin:6px 0 0">Préfixes de comptes séparés par des virgules (ex. <span class="mono">4321, 4323</span>) ; « <span class="mono">-436712</span> » exclut un compte. Dès le premier chiffre ou la première lettre, les comptes du plan comptable sont proposés ; leur intitulé s'affiche sous la saisie. « Base × taux » calcule le montant à partir de la base ; « Personnalisé » retient chaque compte à un pourcentage choisi (ex. 4366 × 50 %, négatif pour déduire).</p>
       <label class="small decl-all"><input type="checkbox" id="cfg-all" ${declAll ? 'checked' : ''}> Afficher aussi les rubriques sans compte</label>
     </div>
     <div class="cfg-wrap${declAll ? ' show-all' : ''}">${sections}</div>`;
@@ -3905,6 +3921,35 @@ async function viewDeclarationConfig() {
   let dirty = false;
   const markDirty = () => { dirty = true; q('.cfg-dirty').hidden = false; };
   main().querySelectorAll('.cfg-table input, .cfg-table select').forEach((el) => el.addEventListener('input', markDirty));
+  // Calcul personnalisé : un pourcentage par compte de la rubrique, recalculé quand les comptes changent.
+  const persoRow = (tr) => main().querySelector(`tr.cfg-perso[data-for="${tr.dataset.id}"]`);
+  const persoWeights = (tr) => {
+    const w = { amount: {}, base: {} };
+    persoRow(tr).querySelectorAll('.perso-pct').forEach((i) => { w[i.dataset.kind][i.dataset.acc] = i.value; });
+    return w;
+  };
+  const refreshPerso = (tr, force = false) => {
+    const p = persoRow(tr);
+    p.hidden = tr.querySelector('.c-calc').value !== 'perso';
+    if (p.hidden) return;
+    const amount = list(tr.querySelector('.c-amount').value);
+    const base = list(tr.querySelector('.c-base').value);
+    const key = JSON.stringify([amount, base]);
+    if (!force && p.dataset.key === key) return; // mêmes comptes : on garde la saisie en cours
+    p.dataset.key = key;
+    p.querySelector('.cfg-perso-cell').innerHTML = persoEditor(amount, base, persoWeights(tr));
+  };
+  main().querySelectorAll('.cfg-table tr[data-id]').forEach((tr) => {
+    tr.querySelector('.c-calc').addEventListener('change', () => refreshPerso(tr));
+    tr.querySelectorAll('.c-accs').forEach((inp) => inp.addEventListener('input', () => refreshPerso(tr)));
+  });
+  q('.cfg-wrap').addEventListener('input', (e) => {
+    if (!e.target.classList.contains('perso-pct')) return;
+    markDirty();
+    const cell = e.target.closest('.perso-part');
+    const terms = [...cell.querySelectorAll('.perso-pct')];
+    cell.querySelector('.perso-formula').textContent = `= ${terms.map((t, i) => { const v = Number(t.value || 0); return `${i ? (v < 0 ? ' − ' : ' + ') : v < 0 ? '− ' : ''}${t.dataset.acc} × ${String(Math.abs(v)).replace('.', ',')} %`; }).join('')}`;
+  });
   // Comptes : intitulé du plan comptable sous la saisie, suggestions dès le 1er caractère.
   const showNames = (inp) => { inp.nextElementSibling.innerHTML = cfgAccountNames(inp.value); };
   main().querySelectorAll('.c-accs').forEach((inp) => {
@@ -3954,6 +3999,8 @@ async function viewDeclarationConfig() {
     tr.querySelectorAll('.c-accs').forEach(showNames);
     tr.querySelector('.c-calc').value = def.calc;
     tr.querySelector('.c-rate').value = def.rate ?? '';
+    persoRow(tr).querySelector('.cfg-perso-cell').innerHTML = persoEditor(def.amount, def.base, null);
+    refreshPerso(tr, true);
     tr.querySelector('.c-state').innerHTML = '<span class="small muted">par défaut (à enregistrer)</span>';
     markDirty();
   }));
@@ -3970,6 +4017,7 @@ async function viewDeclarationConfig() {
         amount: list(tr.querySelector('.c-amount').value), base: list(tr.querySelector('.c-base').value),
         calc: tr.querySelector('.c-calc').value, rate: tr.querySelector('.c-rate').value,
       };
+      if (rubriques[tr.dataset.id].calc === 'perso') rubriques[tr.dataset.id].weights = persoWeights(tr);
     });
     await api(`/companies/${c.id}/declaration-config`, { method: 'PUT', body: { rubriques } });
   };

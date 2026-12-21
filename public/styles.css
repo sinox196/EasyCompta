@@ -878,3 +878,12 @@ b.lettre { color: var(--primary); letter-spacing: .03em; }
   .ech-tabs { flex-wrap: wrap; border-radius: 16px; }
   .ech-tabs button { flex: 1 1 45%; padding-left: 6px; padding-right: 6px; }
 }
+.cfg-perso > td { border-top: 0; padding-top: 0; }
+.cfg-perso-cell { background: var(--bg-soft, rgba(127,127,127,.06)); border-radius: 8px; padding: 8px 10px !important; }
+.perso-part + .perso-part { margin-top: 8px; }
+.perso-terms { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0; }
+.perso-term { display: inline-flex; align-items: center; gap: 6px; }
+.perso-lbl { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.perso-term input.perso-pct { width: 80px; }
+.perso-formula { font-family: var(--mono, monospace); }
+.cfg-wrap .cfg-perso[hidden] { display: none !important; }
