@@ -335,6 +335,86 @@ entriesRouter.post('/companies/:companyId/entries', loadCompany, async (req, res
   res.json({ entry, accounts });
 });
 
+// --- Écritures modèles -------------------------------------------------------
+// Comptes, libellés et sens (débit / crédit) sans montants : on les rappelle dans la saisie
+// manuelle et on ne tape que les montants. Visibles par tous les utilisateurs du dossier ;
+// un modèle « commun » est proposé dans tous les dossiers du cabinet.
+
+function cleanTemplate(body) {
+  const name = String(body?.name || '').trim().slice(0, 120);
+  if (!name) return { error: 'Donnez un nom au modèle.' };
+  const lines = (Array.isArray(body?.lines) ? body.lines : []).slice(0, 60).map((l) => ({
+    account: String(l?.account || '').trim().slice(0, 10),
+    account_label: String(l?.account_label || '').trim().slice(0, 200),
+    label: String(l?.label || '').slice(0, 250),
+    side: l?.side === 'C' ? 'C' : l?.side === 'D' ? 'D' : '',
+  })).filter((l) => /^\d{2,10}$/.test(l.account));
+  if (lines.length < 2) return { error: 'Un modèle a au moins 2 lignes avec un compte.' };
+  return {
+    name, lines,
+    journal: JOURNALS[body?.journal] ? body.journal : 'OD',
+    label: String(body?.label || '').slice(0, 250),
+  };
+}
+
+const TEMPLATE_VISIBLE = '(t.company_id = $1 OR (t.company_id IS NULL AND t.cabinet_id IS NOT NULL AND t.cabinet_id = $2))';
+
+async function visibleTemplate(company, id) {
+  const { rows } = await query(`SELECT t.* FROM entry_templates t WHERE t.id = $3 AND ${TEMPLATE_VISIBLE}`, [company.id, company.cabinet_id, Number(id) || 0]);
+  return rows[0] || null;
+}
+
+entriesRouter.get('/companies/:companyId/entry-templates', loadCompany, async (req, res) => {
+  const { rows } = await query(
+    `SELECT t.id, t.name, t.journal, t.label, t.lines, t.use_count, t.last_used_at, t.created_at, t.updated_at,
+            (t.company_id IS NULL) AS shared, u.name AS created_by_name
+       FROM entry_templates t LEFT JOIN users u ON u.id = t.created_by
+      WHERE ${TEMPLATE_VISIBLE}
+      ORDER BY t.use_count DESC, t.last_used_at DESC NULLS LAST, t.name`,
+    [req.company.id, req.company.cabinet_id]
+  );
+  res.json({ templates: rows, can_share: Boolean(req.company.cabinet_id) });
+});
+
+entriesRouter.post('/companies/:companyId/entry-templates', loadCompany, async (req, res) => {
+  const t = cleanTemplate(req.body);
+  if (t.error) return res.status(400).json({ error: t.error });
+  const shared = Boolean(req.body?.shared) && Boolean(req.company.cabinet_id);
+  const { rows } = await query(
+    `INSERT INTO entry_templates (cabinet_id, company_id, name, journal, label, lines, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+    [req.company.cabinet_id, shared ? null : req.company.id, t.name, t.journal, t.label, JSON.stringify(t.lines), req.user.id]
+  );
+  res.json({ ok: true, id: rows[0].id });
+});
+
+entriesRouter.put('/companies/:companyId/entry-templates/:id', loadCompany, async (req, res) => {
+  const cur = await visibleTemplate(req.company, req.params.id);
+  if (!cur) return res.status(404).json({ error: 'Modèle introuvable' });
+  const t = cleanTemplate({ ...cur, ...req.body, lines: req.body?.lines ?? cur.lines });
+  if (t.error) return res.status(400).json({ error: t.error });
+  const shared = req.body?.shared === undefined ? cur.company_id === null : Boolean(req.body.shared) && Boolean(req.company.cabinet_id);
+  await query(
+    `UPDATE entry_templates SET name = $2, journal = $3, label = $4, lines = $5, company_id = $6, updated_at = now() WHERE id = $1`,
+    [cur.id, t.name, t.journal, t.label, JSON.stringify(t.lines), shared ? null : (cur.company_id ?? req.company.id)]
+  );
+  res.json({ ok: true });
+});
+
+entriesRouter.post('/companies/:companyId/entry-templates/:id/used', loadCompany, async (req, res) => {
+  const cur = await visibleTemplate(req.company, req.params.id);
+  if (!cur) return res.status(404).json({ error: 'Modèle introuvable' });
+  await query('UPDATE entry_templates SET use_count = use_count + 1, last_used_at = now() WHERE id = $1', [cur.id]);
+  res.json({ ok: true });
+});
+
+entriesRouter.delete('/companies/:companyId/entry-templates/:id', loadCompany, async (req, res) => {
+  const cur = await visibleTemplate(req.company, req.params.id);
+  if (!cur) return res.status(404).json({ error: 'Modèle introuvable' });
+  await query('DELETE FROM entry_templates WHERE id = $1', [cur.id]);
+  res.json({ ok: true });
+});
+
 entriesRouter.delete('/entries/:id', loadEntry, async (req, res) => {
   await query('DELETE FROM entries WHERE id = $1', [req.entry.id]);
   await afterChange(req.entry.company_id);
