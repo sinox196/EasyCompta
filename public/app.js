@@ -2694,6 +2694,8 @@ function previousMonth() {
 }
 let declMonth = previousMonth();
 let declAll = false;
+// Panneau « Configuration DM » (rubriques, comptes repris, vérification) ouvert ou fermé.
+let declConfig = false;
 const DECL_NAV = { rs: 'Retenues à la source', tfp: 'TFP', foprolos: 'FOPROLOS', dc: 'Droit de consommation', tva: 'TVA', autres: 'Autres taxes', timbre: 'Timbre', cl: 'TCL' };
 const declOpen = new Set();
 
@@ -2800,7 +2802,6 @@ async function viewDeclaration() {
         <button class="small" id="decl-export">⬇ Excel</button><button class="small" id="decl-pdf">📄 Exporter PDF</button><button class="small" id="decl-print">🖨 Imprimer</button>
         ${d.can_edit ? (validated ? '<button class="small" id="decl-reopen">Rouvrir</button>' : `<button class="small primary" id="decl-validate" ${nDone < nCheck ? 'title="Cochez d\'abord toutes les rubriques"' : ''}>✓ Valider la déclaration</button>`) : ''}
       </div>
-      <nav class="tabs etat-tabs decl-nav" aria-label="Rubriques de la déclaration">${navItems.map((n, i) => `<button data-go="${n.id}" class="${i === 0 ? 'active' : ''}">${esc(n.label)}${n.amount !== undefined ? ` <span class="decl-nav-amt">${money(n.amount)}</span>` : ''}</button>`).join('')}</nav>
     </div>
     <div class="no-print">
       <div class="card">
@@ -2817,17 +2818,24 @@ async function viewDeclaration() {
             <div style="font-weight:700;font-size:1.3rem">${money(d.total)} DT</div>
           </div>
         </div>
-        <p class="small muted" style="margin:10px 0 0">Chaque rubrique du formulaire officiel reprend des comptes. Ouvrez le détail pour voir les comptes et leurs mouvements du mois, corrigez les comptes ou le montant si besoin, puis cochez la rubrique. Quand toutes les rubriques sont cochées, validez : la déclaration est figée et prête à imprimer.</p>
+        <p class="small muted" style="margin:10px 0 0">Chaque rubrique du formulaire officiel reprend des comptes. Dans « Configuration DM », ouvrez le détail pour voir les comptes et leurs mouvements du mois, corrigez les comptes ou le montant si besoin, puis cochez la rubrique. Quand toutes les rubriques sont cochées, validez : la déclaration est figée et prête à imprimer.</p>
       </div>
       ${validated ? '<div class="alert ok">Déclaration validée : les montants sont figés. Les écritures saisies depuis ne la modifient plus. Rouvrez-la pour la recalculer.</div>' : ''}
       ${!validated && d.drafts ? `<div class="alert warn">${d.drafts} écriture(s) de ce mois sont encore « À vérifier » : elles sont comptées, mais validez-les avant de déclarer. <a href="#/documents">Voir les documents</a></div>` : ''}
-      ${!validated && d.unmapped.length ? `<div class="alert warn"><b>Comptes fiscaux non affectés</b> : ces comptes ont bougé ce mois mais aucune rubrique ne les reprend. Ajoutez-les à la bonne rubrique (Détail → Comptes repris).
+      ${!validated && d.unmapped.length ? `<div class="alert warn"><b>Comptes fiscaux non affectés</b> : ces comptes ont bougé ce mois mais aucune rubrique ne les reprend. Ajoutez-les à la bonne rubrique (Configuration DM → Détail → Comptes repris).
         <div class="table-wrap" style="margin-top:6px"><table class="mini"><thead><tr><th>Compte</th><th>Intitulé</th><th class="num">Débit</th><th class="num">Crédit</th></tr></thead>
         <tbody>${d.unmapped.map((u) => `<tr><td class="mono">${esc(u.account)}</td><td>${esc(u.label)}</td><td class="num">${money(u.debit)}</td><td class="num">${money(u.credit)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
       ${!validated && hint.length ? `<div class="alert info">Les factures de vente lues ce mois contiennent de la TVA à ${hint.map((v) => `<b>${v.rate} %</b> (base ${money(v.base)}, TVA ${money(v.vat)})`).join(' et ')}, mais la rubrique correspondante est vide : toute la TVA collectée est sur la ligne 19 %. Utilisez un sous-compte par taux, ou saisissez le montant de la rubrique.</div>` : ''}
       ${d.settlements_excluded ? `<p class="small muted">${d.settlements_excluded} écriture(s) de paiement ou de liquidation d'impôts (uniquement des comptes 43…, 4468 et de trésorerie) sont écartées du calcul.</p>` : ''}
-      <label class="small decl-all"><input type="checkbox" id="decl-all" ${declAll ? 'checked' : ''}> Afficher toutes les rubriques du formulaire (pour affecter des comptes)</label>
-      ${d.sections.map(sectionCard).join('')}
+      <div class="decl-config-row">
+        <button id="decl-config" class="decl-config-btn${declConfig ? ' open' : ''}" aria-expanded="${declConfig}" aria-controls="decl-config-panel">⚙ Configuration DM <span aria-hidden="true">${declConfig ? '▴' : '▾'}</span></button>
+        <div class="small muted">Rubriques, comptes repris et vérification · <span class="decl-progress${nDone === nCheck ? ' done' : ''}">✓ ${nDone}/${nCheck} vérifiées</span></div>
+      </div>
+      <div id="decl-config-panel" ${declConfig ? '' : 'hidden'}>
+        <nav class="tabs etat-tabs decl-nav" aria-label="Rubriques de la déclaration">${navItems.map((n, i) => `<button data-go="${n.id}" class="${i === 0 ? 'active' : ''}">${esc(n.label)}${n.amount !== undefined ? ` <span class="decl-nav-amt">${money(n.amount)}</span>` : ''}</button>`).join('')}</nav>
+        <label class="small decl-all"><input type="checkbox" id="decl-all" ${declAll ? 'checked' : ''}> Afficher toutes les rubriques du formulaire (pour affecter des comptes)</label>
+        ${d.sections.map(sectionCard).join('')}
+      </div>
       <div class="card decl-anchor" id="decl-recap">
         <h3 style="margin-top:0">Récapitulatif à payer</h3>
         <div class="table-wrap"><table>
@@ -2884,6 +2892,15 @@ async function viewDeclaration() {
     }, { rootMargin: `-${barH + 20}px 0px -55% 0px` });
     anchors.forEach((a) => spy.observe(a));
   }
+  q('#decl-config').addEventListener('click', (e) => {
+    declConfig = !declConfig;
+    const b = e.currentTarget;
+    b.classList.toggle('open', declConfig);
+    b.setAttribute('aria-expanded', String(declConfig));
+    b.querySelector('span').textContent = declConfig ? '▴' : '▾';
+    q('#decl-config-panel').hidden = !declConfig;
+    if (declConfig) q('#decl-config-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
   q('#decl-all')?.addEventListener('change', (e) => { declAll = e.target.checked; reload(); });
   main().querySelectorAll('.r-open').forEach((b) => b.addEventListener('click', () => { const id = b.dataset.id; if (declOpen.has(id)) declOpen.delete(id); else declOpen.add(id); reload(); }));
   main().querySelectorAll('.r-check').forEach((b) => b.addEventListener('change', () => act(() => saveDraft({ checks: { ...d.checks, [b.dataset.id]: b.checked } }))));
@@ -2915,7 +2932,7 @@ async function viewDeclaration() {
     act(() => saveDraft({ overrides: o }));
   });
   q('#decl-validate')?.addEventListener('click', () => act(async () => {
-    if (nDone < nCheck) { throw new Error(`Cochez d'abord les ${nCheck - nDone} rubrique(s) restante(s).`); }
+    if (nDone < nCheck) { if (!declConfig) q('#decl-config').click(); throw new Error(`Cochez d'abord les ${nCheck - nDone} rubrique(s) restante(s) dans « Configuration DM ».`); }
     if (d.drafts && !confirm(`${d.drafts} écriture(s) du mois sont encore « À vérifier ». Valider quand même la déclaration ?`)) return;
     await api(`/companies/${c.id}/declaration/${d.month}/validate`, { method: 'POST' });
     toast('Déclaration validée : le formulaire officiel est prêt en bas de page');
@@ -3444,11 +3461,11 @@ async function viewEcheancier() {
     return `<div class="card">
       <div class="row"><h2 style="margin:0">${title}</h2><span class="spacer"></span><b class="mono">${money(total)} DT</b></div>
       <p class="small muted">${help}${late ? ` Dont <b style="color:var(--danger)">${money(late)} DT en retard</b>.` : ''}</p>
-      ${list.length ? `<div class="table-wrap"><table><thead><tr><th>Tiers</th><th>Pièce</th><th>Date</th><th>Échéance</th><th class="num">Montant</th></tr></thead><tbody>
-        ${list.map((i) => `<tr><td>${esc(i.partner || '—')}${i.partial ? ' <span class="badge review">retenue à la source</span>' : ''}</td>
+      ${list.length ? `<div class="table-wrap"><table><thead><tr><th>Tiers</th><th>Pièce</th><th>Date</th><th>Échéance</th><th class="num">Montant</th><th class="num">Réglé</th><th class="num">Reste</th></tr></thead><tbody>
+        ${list.map((i) => `<tr><td>${esc(i.partner || '—')}${i.withholding ? ' <span class="badge review">retenue à la source</span>' : i.partial ? ' <span class="badge review">réglée en partie</span>' : ''}</td>
           <td>${i.document_id ? `<a href="#/documents/${i.document_id}">${esc(i.piece_ref || 'voir')}</a>` : esc(i.piece_ref)}</td>
           <td>${fmtDate(i.date)}</td><td>${fmtDate(i.due_date)} ${i.late ? `<span class="badge error">${i.days_late} j de retard</span>` : ''}</td>
-          <td class="num">${money(i.amount)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Rien en attente.</p>'}
+          <td class="num">${money(i.total)}</td><td class="num">${Number(i.paid) ? money(i.paid) : ''}</td><td class="num"><b>${money(i.amount)}</b></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Rien en attente.</p>'}
     </div>`;
   };
   const groups = {};
@@ -3456,7 +3473,7 @@ async function viewEcheancier() {
   const lettered = Object.entries(groups);
   main().innerHTML = `
     <div class="page-head"><h1>Échéancier & lettrage</h1><span class="spacer"></span><button id="ech-export">⬇ Exporter (Excel)</button><button class="primary" id="auto-lettrage">↻ Lettrage automatique</button></div>
-    <p class="muted">Le <b>lettrage</b> relie chaque facture à son paiement trouvé dans les relevés bancaires. Il se fait tout seul après chaque document scanné. Ce qui reste non lettré est encore dû.</p>
+    <p class="muted">Le <b>lettrage</b> relie chaque facture à son paiement. Un règlement saisi en banque ou en caisse sur le compte du tiers diminue tout de suite le reste de ses factures, des plus anciennes aux plus récentes.</p>
     <div class="grid-2">
       ${section('a_encaisser', 'À encaisser (clients)', 'Factures de vente dont le paiement n\'apparaît pas encore sur un relevé.')}
       ${section('a_payer', 'À payer (fournisseurs)', 'Factures d\'achat dont le règlement n\'apparaît pas encore sur un relevé.')}
@@ -3475,12 +3492,13 @@ async function viewEcheancier() {
       const list = items.filter((i) => i.type === type);
       if (!list.length) continue;
       rows.push({ style: 'head', cells: [label] });
-      rows.push(...list.map((i) => [i.partner, i.piece_ref, i.date, i.due_date, Number(i.days_late) > 0 ? Number(i.days_late) : null, Number(i.amount)]));
-      rows.push({ style: 'sub', cells: [`Total ${label.split(' (')[0].toLowerCase()}`, null, null, null, null, Math.round(list.reduce((s, i) => s + Number(i.amount), 0) * 1000) / 1000] });
+      rows.push(...list.map((i) => [i.partner, i.piece_ref, i.date, i.due_date, Number(i.days_late) > 0 ? Number(i.days_late) : null, Number(i.total), Number(i.paid) || null, Number(i.amount)]));
+      const sum = (k) => Math.round(list.reduce((s, i) => s + Number(i[k]), 0) * 1000) / 1000;
+      rows.push({ style: 'sub', cells: [`Total ${label.split(' (')[0].toLowerCase()}`, null, null, null, null, sum('total'), sum('paid') || null, sum('amount')] });
     }
     downloadExcel(c.id, {
       filename: `echeancier-${c.name}`, title: 'Échéancier', subtitle: 'Factures non réglées · montants en dinars',
-      columns: [{ header: 'Tiers', width: 32 }, 'Pièce', { header: 'Date', type: 'date' }, { header: 'Échéance', type: 'date' }, { header: 'Jours de retard', type: 'int' }, { header: 'Montant', type: 'money' }],
+      columns: [{ header: 'Tiers', width: 32 }, 'Pièce', { header: 'Date', type: 'date' }, { header: 'Échéance', type: 'date' }, { header: 'Jours de retard', type: 'int' }, { header: 'Montant', type: 'money' }, { header: 'Réglé', type: 'money' }, { header: 'Reste', type: 'money' }],
       rows, filter: false,
     }, ev.currentTarget);
   });

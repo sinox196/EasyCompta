@@ -33,3 +33,30 @@ test('paiement sans nom : seulement si le montant est unique', () => {
   assert.equal(matchLines([L(1, '401', 'A', 0, 50000, '2026-10-01'), L(2, '401', '', 50000, 0, '2026-10-02')]).length, 1);
   assert.equal(matchLines([L(1, '401', 'A', 0, 50000, '2026-10-01'), L(3, '401', 'B', 0, 50000, '2026-10-01'), L(2, '401', '', 50000, 0, '2026-10-02')]).length, 0);
 });
+
+test('échéancier : un règlement partiel diminue le reste, les plus anciennes factures d\'abord', async () => {
+  const { openItems } = await import('../src/accounting/lettrage.js');
+  const l = (id, account, tiers, debit, credit, date, lettrage = null) => ({ id, account, tiers, debit, credit, date, lettrage });
+  const open = openItems([
+    l(1, '40110001', '40110001', 0, 1190000, '2026-11-02'),
+    l(2, '40110001', '40110001', 0, 300000, '2026-11-05'),
+    l(3, '40110001', '40110001', 1300000, 0, '2026-11-20'), // règlement banque
+    l(4, '40110002', '40110002', 0, 100000, '2026-11-03'), // autre fournisseur, non réglé
+    l(5, '41110001', '41110001', 500000, 0, '2026-11-04'), // client
+    l(6, '41110001', '41110001', 0, 200000, '2026-11-10'), // encaissement caisse
+  ]);
+  assert.deepEqual(open.get(1), { total: 1190000, paid: 1190000, remaining: 0 });
+  assert.deepEqual(open.get(2), { total: 300000, paid: 110000, remaining: 190000 });
+  assert.deepEqual(open.get(4), { total: 100000, paid: 0, remaining: 100000 });
+  assert.deepEqual(open.get(5), { total: 500000, paid: 200000, remaining: 300000 });
+  assert.equal(open.has(3), false);
+});
+
+test('échéancier : lettrage partiel (retenue à la source) — reste la différence', async () => {
+  const { openItems } = await import('../src/accounting/lettrage.js');
+  const open = openItems([
+    { id: 1, account: '40110001', tiers: '40110001', debit: 0, credit: 1190000, date: '2026-11-02', lettrage: 'L2P' },
+    { id: 2, account: '40110001', tiers: '40110001', debit: 1178100, credit: 0, date: '2026-11-20', lettrage: 'L2P' },
+  ]);
+  assert.deepEqual(open.get(1), { total: 1190000, paid: 1178100, remaining: 11900 });
+});
