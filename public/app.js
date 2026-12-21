@@ -546,6 +546,7 @@ const NAV = [
   ['etats', 'États financiers'],
   ['immobilisations', 'Immobilisations'],
   ['controles', 'Contrôles'],
+  ['declaration-config', '⚙ Configuration DM'],
   ['declaration', 'Déclaration fiscale'],
   ['tva', 'TVA de l\'année'],
   ['telephone', 'Connecter mon téléphone'],
@@ -672,7 +673,7 @@ function renderSidebar() {
     : '<span class="small">Aucun dossier</span>';
   root.querySelector('#company-search').classList.toggle('hidden', state.companies.length < 2);
   const page = (location.hash.replace(/^#\/?/, '').split('/')[0]) || 'dashboard';
-  const current = page === 'declaration-config' ? 'declaration' : page;
+  const current = page;
   const toReview = company()?.to_review || 0;
   root.querySelector('#nav').innerHTML = navItems().map(
     ([id, label], i) =>
@@ -2591,14 +2592,14 @@ async function viewLedger(account = '') {
       const rows = ls.map((l) => {
         const d = Number(l.debit), cr = Number(l.credit);
         solde += d - cr; gd += d; gc += cr;
-        return `<tr class="clickable" data-entry="${l.entry_id}" title="Ouvrir l'écriture"><td>${fmtDate(l.entry_date)}</td><td>${l.journal}</td><td class="small mono">${l.mvt ?? ''}</td><td class="small">${esc(l.piece_ref)}</td><td>${esc(l.label)}${l.third_party ? `<div class="small muted">${esc(l.third_party)}</div>` : ''}</td><td class="num">${d ? money(d) : ''}</td><td class="num">${cr ? money(cr) : ''}</td><td class="num">${money(solde)}</td><td>${l.document_id ? `<a href="#/documents/${l.document_id}" class="small">pièce</a>` : ''}</td></tr>`;
+        return `<tr class="clickable" data-entry="${l.entry_id}" title="Ouvrir l'écriture"><td>${fmtDate(l.entry_date)}</td><td>${l.journal}</td><td class="small mono">${l.mvt ?? ''}</td><td class="small">${esc(l.piece_ref)}</td><td>${esc(l.label)}${l.third_party ? `<div class="small muted">${esc(l.third_party)}</div>` : ''}</td><td class="num">${d ? money(d) : ''}</td><td class="num">${cr ? money(cr) : ''}</td><td class="num">${money(solde)}</td><td class="mono"><b class="lettre" title="${esc(l.lettrage || '')}">${esc(l.lettre || '')}</b></td><td>${l.document_id ? `<a href="#/documents/${l.document_id}" class="small">pièce</a>` : ''}</td></tr>`;
       }).join('');
       td += gd; tc += gc;
-      return `<tr class="entry-head"><td colspan="9"><a href="#/ledger/${esc(acc)}" class="mono">${esc(acc)}</a> — ${esc(accountLabelOf(acc) || ls[0].account_label)}</td></tr>${rows}
-        <tr class="subtotal"><td colspan="5">Total ${esc(acc)}</td><td class="num">${money(gd)}</td><td class="num">${money(gc)}</td><td class="num">${money(gd - gc)}</td><td></td></tr>`;
+      return `<tr class="entry-head"><td colspan="10"><a href="#/ledger/${esc(acc)}" class="mono">${esc(acc)}</a> — ${esc(accountLabelOf(acc) || ls[0].account_label)}</td></tr>${rows}
+        <tr class="subtotal"><td colspan="5">Total ${esc(acc)}</td><td class="num">${money(gd)}</td><td class="num">${money(gc)}</td><td class="num">${money(gd - gc)}</td><td></td><td></td></tr>`;
     }).join('');
-    main().querySelector('#gl-body').innerHTML = html || '<tr><td colspan="9" class="muted">Aucun mouvement.</td></tr>';
-    main().querySelector('#gl-foot').innerHTML = `<tr><td colspan="5">Total général (${list.length} lignes)</td><td class="num">${money(td)}</td><td class="num">${money(tc)}</td><td class="num">${money(td - tc)}</td><td></td></tr>`;
+    main().querySelector('#gl-body').innerHTML = html || '<tr><td colspan="10" class="muted">Aucun mouvement.</td></tr>';
+    main().querySelector('#gl-foot').innerHTML = `<tr><td colspan="5">Total général (${list.length} lignes)</td><td class="num">${money(td)}</td><td class="num">${money(tc)}</td><td class="num">${money(td - tc)}</td><td></td><td></td></tr>`;
     main().querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('active', b.dataset.side === ledgerFilter.side));
     // Clic sur une ligne : ouvre l'écriture complète (modifiable), puis rafraîchit le grand livre.
     main().querySelectorAll('#gl-body tr[data-entry]').forEach((tr) => tr.addEventListener('click', async (ev) => {
@@ -2623,7 +2624,7 @@ async function viewLedger(account = '') {
       </div>
     </div>
     <div class="card"><div class="table-wrap table-scroll"><table>
-      <thead><tr><th>Date</th><th>Jnl</th><th>Mvt</th><th>Pièce</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th><th></th></tr></thead>
+      <thead><tr><th>Date</th><th>Jnl</th><th>Mvt</th><th>Réf.</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th><th title="Lettrage : les lignes rapprochées portent la même lettre">Let.</th><th></th></tr></thead>
       <tbody id="gl-body"></tbody><tfoot id="gl-foot"></tfoot>
     </table></div></div>`;
   bindPeriod(() => viewLedger(account));
@@ -3553,55 +3554,118 @@ async function viewDeclarationConfig() {
   });
 }
 
+const echFilter = { from: '', to: '', piece: '', tiers: '' };
+
 async function viewEcheancier() {
   const c = company();
+  await loadPlan();
   const [{ items }, { lines }] = await Promise.all([api(`/companies/${c.id}/echeancier`), api(`/companies/${c.id}/lettrage`)]);
-  const section = (type, title, help) => {
-    const list = items.filter((i) => i.type === type);
-    const total = list.reduce((s, i) => s + Number(i.amount), 0);
-    const late = list.filter((i) => i.late).reduce((s, i) => s + Number(i.amount), 0);
+  const tiersOf = (l) => l.third_party || l.partner || accountLabelOf(l.account) || '';
+  // Filtres : période, pièce, tiers (nom ou compte).
+  const has = (v, t) => String(v || '').toLowerCase().includes(t);
+  const keep = (date, piece, tiers, account) => {
+    const f = echFilter;
+    if (f.from && date < f.from) return false;
+    if (f.to && date > f.to) return false;
+    if (f.piece && !has(piece, f.piece.trim().toLowerCase())) return false;
+    if (f.tiers) { const t = f.tiers.trim().toLowerCase(); if (!has(tiers, t) && !has(account, t)) return false; }
+    return true;
+  };
+  const shownItems = () => items.filter((i) => keep(i.date, i.piece_ref, i.partner, i.account));
+  const groups = {};
+  for (const l of lines) if (l.lettrage) (groups[l.lettrage] ||= []).push(l);
+  const shownGroups = () => Object.entries(groups).filter(([, ls]) => ls.some((l) => keep(l.date, l.piece_ref, tiersOf(l), l.account)));
+
+  const section = (list, type, title, help) => {
+    list = list.filter((i) => i.type === type);
+    const total = list.reduce((t, i) => t + Number(i.amount), 0);
+    const late = list.filter((i) => i.late).reduce((t, i) => t + Number(i.amount), 0);
     return `<div class="card">
       <div class="row"><h2 style="margin:0">${title}</h2><span class="spacer"></span><b class="mono">${money(total)} DT</b></div>
       <p class="small muted">${help}${late ? ` Dont <b style="color:var(--danger)">${money(late)} DT en retard</b>.` : ''}</p>
       ${list.length ? `<div class="table-wrap"><table><thead><tr><th>Tiers</th><th>Pièce</th><th>Date</th><th>Échéance</th><th class="num">Montant</th><th class="num">Réglé</th><th class="num">Reste</th></tr></thead><tbody>
-        ${list.map((i) => `<tr><td>${esc(i.partner || '—')}${i.withholding ? ' <span class="badge review">retenue à la source</span>' : i.partial ? ' <span class="badge review">réglée en partie</span>' : ''}</td>
+        ${list.map((i) => `<tr><td>${esc(i.partner || '—')}<div class="small muted mono">${esc(i.account || '')}</div>${i.withholding ? ' <span class="badge review">retenue à la source</span>' : i.partial ? ' <span class="badge review">réglée en partie</span>' : ''}</td>
           <td>${i.document_id ? `<a href="#/documents/${i.document_id}">${esc(i.piece_ref || 'voir')}</a>` : esc(i.piece_ref)}</td>
           <td>${fmtDate(i.date)}</td><td>${fmtDate(i.due_date)} ${i.late ? `<span class="badge error">${i.days_late} j de retard</span>` : ''}</td>
-          <td class="num">${money(i.total)}</td><td class="num">${Number(i.paid) ? money(i.paid) : ''}</td><td class="num"><b>${money(i.amount)}</b></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Rien en attente.</p>'}
+          <td class="num">${money(i.total)}</td><td class="num">${Number(i.paid) ? money(i.paid) : ''}</td><td class="num"><b>${money(i.amount)}</b></td></tr>`).join('')}</tbody></table></div>` : `<p class="muted">${echActive() ? 'Rien pour ces filtres.' : 'Rien en attente.'}</p>`}
     </div>`;
   };
-  const groups = {};
-  for (const l of lines) if (l.lettrage) (groups[l.lettrage] ||= []).push(l);
-  const lettered = Object.entries(groups);
+  const echActive = () => Object.values(echFilter).some(Boolean);
+
   main().innerHTML = `
     <div class="page-head"><h1>Échéancier & lettrage</h1><span class="spacer"></span><button id="ech-export">⬇ Exporter (Excel)</button><button class="primary" id="auto-lettrage">↻ Lettrage automatique</button></div>
-    <p class="muted">Le <b>lettrage</b> relie chaque facture à son paiement. Un règlement saisi en banque ou en caisse sur le compte du tiers diminue tout de suite le reste de ses factures, des plus anciennes aux plus récentes.</p>
-    <div class="grid-2">
-      ${section('a_encaisser', 'À encaisser (clients)', 'Factures de vente dont le paiement n\'apparaît pas encore sur un relevé.')}
-      ${section('a_payer', 'À payer (fournisseurs)', 'Factures d\'achat dont le règlement n\'apparaît pas encore sur un relevé.')}
-    </div>
-    <div class="card" style="margin-top:16px">
+    <p class="muted">Le <b>lettrage</b> relie chaque facture à son paiement : les lignes rapprochées portent la même lettre (A, B…), ici, dans le grand livre et dans son export Excel. Un règlement saisi en banque ou en caisse sur le compte du tiers diminue tout de suite le reste de ses factures, des plus anciennes aux plus récentes.</p>
+    <div class="card" style="margin-bottom:14px"><div class="filters">
+      <div><label for="ech-from">Du</label><input type="date" id="ech-from" value="${esc(echFilter.from)}"></div>
+      <div><label for="ech-to">Au</label><input type="date" id="ech-to" value="${esc(echFilter.to)}"></div>
+      <div><label for="ech-piece">Pièce</label><input type="search" id="ech-piece" placeholder="N° de pièce ou réf." value="${esc(echFilter.piece)}"></div>
+      <div><label for="ech-tiers">Tiers</label><input type="search" id="ech-tiers" placeholder="2 lettres pour les suggestions" value="${esc(echFilter.tiers)}"></div>
+      <div><button class="small ghost" id="ech-clear" ${echActive() ? '' : 'hidden'}>✕ Effacer les filtres</button></div>
+    </div></div>
+    <div class="grid-2" id="ech-open"></div>
+    <div class="card" style="margin-top:16px" id="ech-lettered"></div>`;
+
+  const render = () => {
+    const list = shownItems();
+    main().querySelector('#ech-open').innerHTML = `
+      ${section(list, 'a_encaisser', 'À encaisser (clients)', 'Factures de vente pas encore encaissées.')}
+      ${section(list, 'a_payer', 'À payer (fournisseurs)', 'Factures d\'achat pas encore réglées.')}`;
+    const lettered = shownGroups();
+    main().querySelector('#ech-lettered').innerHTML = `
       <h2>Rapprochements effectués (${lettered.length})</h2>
-      ${lettered.length ? `<div class="table-wrap"><table><thead><tr><th>Code</th><th>Date</th><th>Tiers</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th></th></tr></thead><tbody>
-        ${lettered.map(([code, ls]) => ls.map((l, i) => `<tr class="${i === 0 ? 'entry-head' : ''}"><td class="mono">${i === 0 ? esc(code) : ''}</td><td>${fmtDate(l.date)}</td><td>${esc(l.third_party)}</td><td>${esc(l.label)}</td>
+      ${lettered.length ? `<div class="table-wrap"><table><thead><tr><th>Lettre</th><th>Date</th><th>Compte</th><th>Tiers</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th></th></tr></thead><tbody>
+        ${lettered.map(([code, ls]) => ls.map((l, i) => `<tr class="${i === 0 ? 'entry-head' : ''}"><td class="mono"><b class="lettre">${i === 0 ? esc(l.lettre || code) : ''}</b></td><td>${fmtDate(l.date)}</td><td class="mono small">${esc(l.account)}</td><td>${esc(tiersOf(l))}</td><td>${esc(l.label)}</td>
           <td class="num">${Number(l.debit) ? money(l.debit) : ''}</td><td class="num">${Number(l.credit) ? money(l.credit) : ''}</td>
           <td>${i === 0 ? `<button class="ghost small" data-unletter="${esc(code)}">Défaire</button>` : ''}</td></tr>`).join('')).join('')}
-      </tbody></table></div>` : '<p class="muted">Aucun rapprochement pour l\'instant : scannez vos relevés bancaires.</p>'}
-    </div>`;
+      </tbody></table></div>` : `<p class="muted">${echActive() ? 'Aucun rapprochement pour ces filtres.' : 'Aucun rapprochement pour l\'instant.'}</p>`}`;
+    main().querySelectorAll('[data-unletter]').forEach((b) => b.addEventListener('click', async () => {
+      await api(`/companies/${c.id}/lettrage/${encodeURIComponent(b.dataset.unletter)}`, { method: 'DELETE' });
+      viewEcheancier();
+    }));
+    main().querySelector('#ech-clear').hidden = !echActive();
+  };
+  render();
+
+  const bind = (id, key, ev = 'input') => main().querySelector(id).addEventListener(ev, (e) => { echFilter[key] = e.target.value; render(); });
+  bind('#ech-from', 'from', 'change');
+  bind('#ech-to', 'to', 'change');
+  bind('#ech-piece', 'piece');
+  bind('#ech-tiers', 'tiers');
+  // Suggestions de tiers dès 2 caractères : noms et comptes des factures et des rapprochements.
+  const tiersList = new Map();
+  for (const i of items) if (i.partner) tiersList.set(`${i.account}|${i.partner}`, { value: i.account || '', label: i.partner, fill: i.partner });
+  for (const l of lines) { const t = tiersOf(l); if (t) tiersList.set(`${l.account}|${t}`, { value: l.account, label: t, fill: t }); }
+  autocomplete(main().querySelector('#ech-tiers'), { source: () => [...tiersList.values()], minChars: 2 });
+  main().querySelector('#ech-clear').addEventListener('click', () => { Object.assign(echFilter, { from: '', to: '', piece: '', tiers: '' }); viewEcheancier(); });
+
   main().querySelector('#ech-export').addEventListener('click', (ev) => {
+    const list = shownItems();
     const rows = [];
     for (const [type, label] of [['a_encaisser', 'À encaisser (clients)'], ['a_payer', 'À payer (fournisseurs)']]) {
-      const list = items.filter((i) => i.type === type);
-      if (!list.length) continue;
+      const part = list.filter((i) => i.type === type);
+      if (!part.length) continue;
       rows.push({ style: 'head', cells: [label] });
-      rows.push(...list.map((i) => [i.partner, i.piece_ref, i.date, i.due_date, Number(i.days_late) > 0 ? Number(i.days_late) : null, Number(i.total), Number(i.paid) || null, Number(i.amount)]));
-      const sum = (k) => Math.round(list.reduce((s, i) => s + Number(i[k]), 0) * 1000) / 1000;
-      rows.push({ style: 'sub', cells: [`Total ${label.split(' (')[0].toLowerCase()}`, null, null, null, null, sum('total'), sum('paid') || null, sum('amount')] });
+      rows.push(...part.map((i) => [i.partner, i.account, i.piece_ref, i.date, i.due_date, Number(i.days_late) > 0 ? Number(i.days_late) : null, Number(i.total), Number(i.paid) || null, Number(i.amount)]));
+      const sum = (k) => Math.round(part.reduce((t, i) => t + Number(i[k]), 0) * 1000) / 1000;
+      rows.push({ style: 'sub', cells: [`Total ${label.split(' (')[0].toLowerCase()}`, null, null, null, null, null, sum('total'), sum('paid') || null, sum('amount')] });
     }
+    const lettRows = shownGroups().flatMap(([code, ls]) => ls.map((l) => [l.lettre || code, l.date, l.account, tiersOf(l), l.label, Number(l.debit) || null, Number(l.credit) || null]));
+    const f = echFilter;
+    const sub = [f.from || f.to ? `du ${f.from ? fmtDate(f.from) : '…'} au ${f.to ? fmtDate(f.to) : '…'}` : '', f.piece ? `pièce « ${f.piece} »` : '', f.tiers ? `tiers « ${f.tiers} »` : ''].filter(Boolean).join(' · ');
     downloadExcel(c.id, {
-      filename: `echeancier-${c.name}`, title: 'Échéancier', subtitle: 'Factures non réglées · montants en dinars',
-      columns: [{ header: 'Tiers', width: 32 }, 'Pièce', { header: 'Date', type: 'date' }, { header: 'Échéance', type: 'date' }, { header: 'Jours de retard', type: 'int' }, { header: 'Montant', type: 'money' }, { header: 'Réglé', type: 'money' }, { header: 'Reste', type: 'money' }],
-      rows, filter: false,
+      filename: `echeancier-${c.name}`, title: 'Échéancier', subtitle: `Factures non réglées${sub ? ` · ${sub}` : ''} · montants en dinars`,
+      sheets: [
+        {
+          name: 'Échéancier',
+          columns: [{ header: 'Tiers', width: 32 }, { header: 'Compte', type: 'code' }, 'Pièce', { header: 'Date', type: 'date' }, { header: 'Échéance', type: 'date' }, { header: 'Jours de retard', type: 'int' }, { header: 'Montant', type: 'money' }, { header: 'Réglé', type: 'money' }, { header: 'Reste', type: 'money' }],
+          rows, filter: false,
+        },
+        {
+          name: 'Lettrage',
+          columns: [{ header: 'Lettre', type: 'text' }, { header: 'Date', type: 'date' }, { header: 'Compte', type: 'code' }, { header: 'Tiers', width: 30 }, { header: 'Libellé', width: 40 }, { header: 'Débit', type: 'money' }, { header: 'Crédit', type: 'money' }],
+          rows: lettRows,
+        },
+      ],
     }, ev.currentTarget);
   });
   main().querySelector('#auto-lettrage').addEventListener('click', async () => {
@@ -3609,10 +3673,6 @@ async function viewEcheancier() {
     toast(matched ? `${matched} rapprochement(s) trouvé(s)` : 'Aucun nouveau rapprochement');
     viewEcheancier();
   });
-  main().querySelectorAll('[data-unletter]').forEach((b) => b.addEventListener('click', async () => {
-    await api(`/companies/${c.id}/lettrage/${encodeURIComponent(b.dataset.unletter)}`, { method: 'DELETE' });
-    viewEcheancier();
-  }));
 }
 
 // --- États financiers (système comptable tunisien, NC 01) ---------------------------

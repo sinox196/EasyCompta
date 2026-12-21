@@ -255,7 +255,7 @@ export function axeaneLedgerRows(lines) {
         d,
         c,
         r3(d - c),
-        l.lettrage || null,
+        l.lettre || l.lettrage || null,
       ];
     });
 }
