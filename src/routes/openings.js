@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import multer from 'multer';
 import ExcelJS from 'exceljs';
-import { query } from '../db.js';
-import { requireAuth, loadCompany } from '../auth.js';
+import { query, withTransaction } from '../db.js';
+import { requireAuth, loadCompany, requireCabinet } from '../auth.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { loadPlan } from '../accounting/plan.js';
-import { generateOpening, openingStatus, previewOpening, saveManualOpening, deleteOpening, prepareOpeningImport, OpeningImportError, importYearBalance, deleteYearBalance, yearBalanceStatus } from '../accounting/opening.js';
+import { generateOpening, closedYears, openingStatus, previewOpening, saveManualOpening, deleteOpening, prepareOpeningImport, OpeningImportError, importYearBalance, deleteYearBalance, yearBalanceStatus } from '../accounting/opening.js';
 
 // Ouverture d'exercice : à-nouveaux automatiques et balance d'ouverture importée.
 export const openingsRouter = Router();
@@ -48,6 +48,56 @@ openingsRouter.get('/companies/:companyId/openings', async (req, res) => {
     year, kind, entries: status, lines, preview, previous_entries: prev[0].n,
     exercice: exercice && { id: exercice.id, lines: exercice.lines, total: Number(exercice.total), created_at: exercice.created_at },
   });
+});
+
+// --- Clôture manuelle d'un exercice -------------------------------------------------------
+// Une fois clôturé, l'exercice est figé (la base refuse toute écriture datée de cette année)
+// et ses soldes passent en à-nouveaux de l'exercice suivant.
+openingsRouter.use('/companies/:companyId/closures', requireAuth, loadCompany, requireCabinet);
+
+openingsRouter.get('/companies/:companyId/closures', async (req, res) => {
+  const { rows } = await query(
+    `SELECT cy.year, cy.closed_at, u.name AS closed_by FROM closed_years cy LEFT JOIN users u ON u.id = cy.closed_by
+      WHERE cy.company_id = $1 ORDER BY cy.year`,
+    [req.company.id]
+  );
+  res.json({ closures: rows });
+});
+
+openingsRouter.post('/companies/:companyId/closures/:year', async (req, res) => {
+  const year = yearParam(req.params.year);
+  const closed = await closedYears(req.company.id);
+  if (closed.has(year)) return res.status(409).json({ error: `L'exercice ${year} est déjà clôturé.` });
+  const { rows: [st] } = await query(
+    `SELECT count(*) FILTER (WHERE opening IS NULL)::int AS n,
+            count(*) FILTER (WHERE status = 'draft' AND opening IS NULL)::int AS drafts
+       FROM entries WHERE company_id = $1 AND date_part('year', entry_date) = $2`,
+    [req.company.id, year]
+  );
+  if (st.drafts) {
+    return res.status(400).json({ error: `${st.drafts} écriture(s) de ${year} sont encore « À vérifier » : validez-les (ou supprimez-les) avant de clôturer.`, drafts: st.drafts });
+  }
+  const { rows: [docs] } = await query(
+    `SELECT count(*)::int AS n FROM documents WHERE company_id = $1 AND status IN ('pending', 'processing')`,
+    [req.company.id]
+  );
+  if (docs.n && !req.body?.force) {
+    return res.status(409).json({ error: `${docs.n} document(s) sont encore en cours de lecture : attendez la fin de la lecture, ou confirmez la clôture.`, pending_documents: docs.n });
+  }
+  // À-nouveaux de l'exercice suivant d'abord (soldes définitifs), puis le verrou.
+  const opening = closed.has(year + 1) ? { skipped: 'closed' } : await generateOpening(req.company.id, year + 1);
+  await withTransaction(async (client) => {
+    await client.query('INSERT INTO closed_years (company_id, year, closed_by) VALUES ($1, $2, $3)', [req.company.id, year, req.user.id]);
+  });
+  res.json({ ok: true, year, entries: st.n, opening });
+});
+
+openingsRouter.delete('/companies/:companyId/closures/:year', async (req, res) => {
+  const year = yearParam(req.params.year);
+  const closed = await closedYears(req.company.id);
+  if (closed.has(year + 1)) return res.status(409).json({ error: `Rouvrez d'abord l'exercice ${year + 1}, clôturé après ${year}.` });
+  await query('DELETE FROM closed_years WHERE company_id = $1 AND year = $2', [req.company.id, year]);
+  res.json({ ok: true });
 });
 
 openingsRouter.post('/companies/:companyId/openings/:year/generate', async (req, res) => {

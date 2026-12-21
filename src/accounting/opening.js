@@ -132,6 +132,11 @@ async function writeOpening(companyId, year, lines, kind, label) {
   });
 }
 
+export async function closedYears(companyId) {
+  const { rows } = await query('SELECT year FROM closed_years WHERE company_id = $1', [companyId]);
+  return new Set(rows.map((r) => r.year));
+}
+
 // À-nouveaux automatiques de l'exercice `year` (sauf s'il a une ouverture saisie à la main).
 export async function generateOpening(companyId, year) {
   const status = await openingStatus(companyId, year);
@@ -157,10 +162,13 @@ export async function syncOpenings(companyId) {
     return;
   }
   const until = Math.max(last, new Date().getFullYear());
-  for (let y = first + 1; y <= until; y++) await generateOpening(companyId, y);
+  // Un exercice clôturé garde ses à-nouveaux tels qu'ils étaient à la clôture.
+  const closed = await closedYears(companyId);
+  for (let y = first + 1; y <= until; y++) if (!closed.has(y)) await generateOpening(companyId, y);
   // Pas d'à-nouveaux automatiques avant le premier exercice suivi.
   await query(
-    `DELETE FROM entries WHERE company_id = $1 AND journal = 'AN' AND opening = 'auto' AND date_part('year', entry_date) <= $2`,
+    `DELETE FROM entries WHERE company_id = $1 AND journal = 'AN' AND opening = 'auto' AND date_part('year', entry_date) <= $2
+        AND NOT EXISTS (SELECT 1 FROM closed_years cy WHERE cy.company_id = $1 AND cy.year = date_part('year', entry_date)::int)`,
     [companyId, first]
   );
 }

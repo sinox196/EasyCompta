@@ -42,7 +42,8 @@ documentsRouter.get('/companies', async (req, res) => {
             (SELECT count(*) FROM documents d WHERE d.company_id = c.id AND d.status = 'error')::int AS errors,
             (SELECT max(created_at) FROM documents d WHERE d.company_id = c.id) AS last_document,
             (SELECT count(*) FROM documents d WHERE d.company_id = c.id AND d.created_at > now() - interval '30 days')::int AS last_30_days,
-            (SELECT count(*) FROM company_members cm WHERE cm.company_id = c.id AND cm.role = 'client')::int AS client_users
+            (SELECT count(*) FROM company_members cm WHERE cm.company_id = c.id AND cm.role = 'client')::int AS client_users,
+            COALESCE((SELECT json_agg(cy.year ORDER BY cy.year) FROM closed_years cy WHERE cy.company_id = c.id), '[]'::json) AS closed_years
        FROM companies c
       WHERE ${access.where}
       ORDER BY c.name`,

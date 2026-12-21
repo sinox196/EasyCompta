@@ -225,12 +225,23 @@ export async function rebuildCompanyDocuments(companyId) {
     `SELECT d.* FROM documents d
       WHERE d.company_id = $1 AND d.status IN ('done', 'review') AND d.extracted IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.document_id = d.id AND e.validated_by IS NOT NULL)
+        -- Exercice clôturé : ses écritures restent telles quelles.
+        AND NOT EXISTS (SELECT 1 FROM entries e JOIN closed_years cy ON cy.company_id = e.company_id AND cy.year = date_part('year', e.entry_date)::int
+                         WHERE e.document_id = d.id)
       ORDER BY d.id`,
     [companyId]
   );
-  for (const doc of rows) await rebuildDocument(doc, doc.extracted, { review: false, after: false });
+  let n = 0;
+  for (const doc of rows) {
+    try {
+      await rebuildDocument(doc, doc.extracted, { review: false, after: false });
+      n++;
+    } catch (err) {
+      if (err.code !== 'P0001') throw err; // nouvelle date dans un exercice clôturé : document laissé tel quel
+    }
+  }
   if (rows.length) await afterChange(companyId);
-  return rows.length;
+  return n;
 }
 
 // Après chaque changement d'écritures : lettrage et immobilisations automatiques.

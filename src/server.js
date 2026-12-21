@@ -105,6 +105,8 @@ app.get('/{*splat}', (req, res) => res.sendFile(path.join(publicDir, 'index.html
 
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
+  // Exercice clôturé (refus de la base) : message clair, pas une erreur serveur.
+  if (err?.code === 'P0001' && /^Exercice \d{4} clôturé/.test(err.message || '')) return res.status(409).json({ error: err.message });
   console.error('[http]', err);
   res.status(500).json({ error: 'Erreur serveur' });
 });

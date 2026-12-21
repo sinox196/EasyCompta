@@ -906,3 +906,8 @@ b.lettre { color: var(--primary); letter-spacing: .03em; }
 @media (max-width: 760px) { .tpl-chip { min-width: 0; max-width: 100%; flex: 1 1 140px; } .tpl-del { opacity: 1; } }
 .tpl-save-box label { display: inline-flex; align-items: center; gap: 6px; margin: 0; white-space: nowrap; }
 .tpl-save-box input[type=checkbox] { width: auto; min-height: 0; margin: 0; }
+
+/* Exercice clôturé */
+.alert.closed-year { background: var(--surface-2); color: var(--navy-soft); border-color: var(--border); margin-bottom: 14px; }
+.closure-card.is-closed { border-left: 4px solid var(--navy-soft); }
+@media (prefers-color-scheme: dark) { .alert.closed-year { color: var(--text); } .closure-card.is-closed { border-left-color: var(--primary); } }

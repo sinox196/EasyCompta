@@ -25,13 +25,17 @@ export function mainLine(e, lines) {
 
 agentRouter.get('/companies/:companyId/queue', requireAuth, loadCompany, requireCabinet, async (req, res) => {
   const id = req.company.id;
+  // Exercice choisi dans l'application (toutes les années sans paramètre).
+  const y = Number(req.query.year);
+  const year = Number.isInteger(y) && y >= 1990 && y <= 2100 ? y : null;
   const { rows: entries } = await query(
     `SELECT e.id, e.document_id, e.journal, to_char(e.entry_date, 'YYYY-MM-DD') AS date, e.label, e.partner, e.partner_scope,
             e.agent_note, e.agent_suggestions, d.doc_type, d.original_name
        FROM entries e LEFT JOIN documents d ON d.id = e.document_id
       WHERE e.company_id = $1 AND e.status = 'draft' AND e.opening IS NULL
+        AND ($2::int IS NULL OR date_part('year', e.entry_date) = $2)
       ORDER BY e.entry_date, e.id LIMIT 1000`,
-    [id]
+    [id, year]
   );
   const { rows: lines } = entries.length
     ? await query(
@@ -65,17 +69,19 @@ agentRouter.get('/companies/:companyId/queue', requireAuth, loadCompany, require
   const { rows: dossiers } = await query(
     `SELECT c.id, c.name, count(e.id)::int AS n FROM companies c
        JOIN entries e ON e.company_id = c.id AND e.status = 'draft' AND e.opening IS NULL
+                     AND ($2::int IS NULL OR date_part('year', e.entry_date) = $2)
       WHERE ${a.where} AND ${a.role} <> 'client'
       GROUP BY c.id, c.name ORDER BY n DESC, c.name LIMIT 100`,
-    [req.user.id]
+    [req.user.id, year]
   );
-  // Ce que l'agent a fait ce mois-ci sur ce dossier.
+  // Ce que l'agent a fait sur les écritures de l'exercice (ce mois-ci sans exercice).
   const { rows: stats } = await query(
     `SELECT count(*) FILTER (WHERE status = 'validated' AND validated_by IS NULL)::int AS agent,
             count(*) FILTER (WHERE status = 'validated' AND validated_by IS NOT NULL)::int AS human,
             count(*) FILTER (WHERE status = 'draft')::int AS draft
-       FROM entries WHERE company_id = $1 AND document_id IS NOT NULL AND created_at >= date_trunc('month', now())`,
-    [id]
+       FROM entries WHERE company_id = $1 AND document_id IS NOT NULL
+        AND (CASE WHEN $2::int IS NULL THEN created_at >= date_trunc('month', now()) ELSE date_part('year', entry_date) = $2 END)`,
+    [id, year]
   );
   res.json({ items, dossiers, stats: stats[0] });
 });

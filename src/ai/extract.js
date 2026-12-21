@@ -257,6 +257,8 @@ export class PermanentError extends Error {}
 
 export function isRetryable(err) {
   if (err instanceof PermanentError) return false;
+  // Refus de la base (ex. exercice clôturé) : un nouvel essai donnerait la même erreur.
+  if (err?.code === 'P0001') return false;
   if (err instanceof GeminiError) return err.status === 429 || err.status >= 500;
   if (err?.name === 'TimeoutError' || err?.name === 'AbortError' || err instanceof TypeError) return true;
   if (err instanceof Anthropic.RateLimitError) return true;

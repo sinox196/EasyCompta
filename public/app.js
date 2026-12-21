@@ -562,7 +562,7 @@ const NAV = [
   ['echeancier', 'Échéancier & lettrage'],
   ['balance', 'Balance & grand livre'],
   ['plan', 'Plan comptable'],
-  ['ouverture', 'Ouverture d\'exercice'],
+  ['ouverture', 'Ouverture & clôture'],
   ['etats', 'États financiers'],
   ['immobilisations', 'Immobilisations'],
   ['controles', 'Contrôles'],
@@ -648,6 +648,14 @@ function yearOptions() {
   const ys = new Set([now + 1, now, now - 1, now - 2, now - 3, now - 4, now - 5, state.year]);
   return [...ys].sort((a, b) => b - a);
 }
+// Exercice clôturé : plus aucune écriture ne peut y être ajoutée, modifiée ou supprimée.
+function isClosedYear(y = state.year, c = company()) {
+  return Boolean(c?.closed_years?.includes(Number(y)));
+}
+function closedBanner(what = 'Aucune écriture ne peut plus y être ajoutée, modifiée ni supprimée') {
+  if (!isClosedYear()) return '';
+  return `<div class="alert closed-year">🔒 <b>Exercice ${state.year} clôturé.</b> ${what}.${isClient() ? '' : ' <a href="#/ouverture">Clôture et ouverture</a>'}</div>`;
+}
 function setYear(y, rerender = true) {
   if (!y || y === state.year) return;
   state.year = y;
@@ -677,7 +685,7 @@ function renderSidebar() {
   const c = company();
   const ys = root.querySelector('#year-select');
   if (ys) {
-    ys.innerHTML = yearOptions().map((y) => `<option value="${y}" ${y === state.year ? 'selected' : ''}>${y}</option>`).join('');
+    ys.innerHTML = yearOptions().map((y) => `<option value="${y}" ${y === state.year ? 'selected' : ''}>${y}${isClosedYear(y, c) ? ' 🔒' : ''}</option>`).join('');
     ys.classList.toggle('hidden', !c);
   }
   cur.innerHTML = c
@@ -1097,6 +1105,7 @@ async function viewDocuments(seq = routeSeq) {
     <div class="page-head"><h1>Documents</h1><span class="spacer"></span>
       ${isClient() ? '' : '<button id="docs-rebuild" title="Recalcule les écritures des documents déjà lus avec les règles actuelles (libellé unique, retenues à la source, devises…), sans relancer l\'IA. Les écritures validées par le cabinet ne sont pas touchées.">↻ Appliquer les règles actuelles</button>'}
       <button id="docs-export">⬇ Exporter la liste</button></div>
+    ${closedBanner('Les documents datés de cette année ne seront plus passés en écriture')}
     ${docCounters(counts)}
     ${uploadCard()}
     <div class="card" style="margin-top:16px">
@@ -2334,13 +2343,14 @@ async function viewJournal() {
       return `<tr class="${isHumanValidated(e) ? 'human' : ''}"><td></td><td class="mono">${esc(l.account)}</td><td>${esc(l.label)}<div class="small muted">${esc(l.account_label)}${l.third_party ? ` · ${esc(l.third_party)}` : ''}</div></td><td class="num">${Number(l.debit) ? money(l.debit) : ''}</td><td class="num">${Number(l.credit) ? money(l.credit) : ''}</td></tr>`;
     }).join('');
     return `<tr class="entry-head ${isHumanValidated(e) ? 'human' : ''}"><td>${canBulk ? `<input type="checkbox" class="j-pick" data-pick="${e.id}" aria-label="Choisir cette écriture"${journalPick.has(e.id) ? ' checked' : ''}> ` : ''}${fmtDate(e.entry_date)}</td><td>${e.journal}${e.mvt ? `<div class="small muted">Mvt ${e.mvt}</div>` : ''}</td><td>${esc(e.label)}${e.piece_ref ? ` <span class="muted small">· Réf. ${esc(e.piece_ref)}</span>` : ''} ${e.document_id ? `<a href="#/documents/${e.document_id}" class="small">pièce</a>` : '<span class="small muted">· saisie manuelle</span>'}</td>
-      <td colspan="2" style="text-align:right">${entryBadge(e)} <button class="ghost small" data-edit="${e.id}" title="Modifier">✎ Modifier</button></td></tr>${lines}`;
+      <td colspan="2" style="text-align:right">${entryBadge(e)} ${isClosedYear(String(e.entry_date).slice(0, 4)) ? '<span class="small muted" title="Exercice clôturé : écriture non modifiable">🔒</span>' : `<button class="ghost small" data-edit="${e.id}" title="Modifier">✎ Modifier</button>`}</td></tr>${lines}`;
   }).join('');
   main().innerHTML = `
     <div class="page-head"><h1>Écritures comptables</h1><span class="spacer"></span>
       ${!isClient() ? '<button id="gl-undo" class="ghost" hidden></button><button id="gl-import" title="Reprise : importe un grand livre Excel ou CSV (Axeane, EasyCompta…) en écritures validées">⬆ Importer un grand livre</button><input type="file" id="gl-file" accept=".xlsx,.xls,.csv,.txt" hidden>' : ''}
-      <button class="primary" id="new-entry">＋ Nouvelle écriture</button>
+      <button class="primary" id="new-entry" ${isClosedYear() ? 'disabled title="Exercice clôturé"' : ''}>＋ Nouvelle écriture</button>
       <a class="btn" href="/api/companies/${c.id}/export.xlsx?${qs}" download>⬇ Exporter (Excel)</a></div>
+    ${closedBanner()}
     <div class="card" style="margin-bottom:14px"><div class="filters">${periodForm(true)}
       <div><label for="j-search">Rechercher</label><input type="search" id="j-search" placeholder="Libellé, compte, tiers, pièce…" value="${esc(journalSearch)}"></div></div></div>
     ${otherPeriodsHint(totalAll, shown.length, viewJournal)}
@@ -3803,7 +3813,13 @@ let yearImportNotes = null; // { companyId, year, html } : compte rendu du derni
 async function viewOuverture() {
   await loadPlan();
   const c = company();
-  const d = await api(`/companies/${c.id}/openings?year=${state.year}`);
+  const [d, cl] = await Promise.all([
+    api(`/companies/${c.id}/openings?year=${state.year}`),
+    isClient() ? null : api(`/companies/${c.id}/closures`).catch(() => null),
+  ]);
+  if (cl) { c.closed_years = cl.closures.map((x) => x.year); renderSidebar(); }
+  const closure = cl?.closures.find((x) => x.year === state.year);
+  const closedHere = isClosedYear();
   const total = (k) => d.lines.reduce((s, l) => s + Number(l[k] || 0), 0);
   const years = yearOptions();
   const status = d.kind === 'manual'
@@ -3816,18 +3832,28 @@ async function viewOuverture() {
             <div class="row" style="margin-top:8px"><button class="primary small" id="an-generate">Passer les à-nouveaux ${state.year}</button></div></div>`
         : `<div class="alert warn"><b>Première année suivie dans EasyCompta ?</b> Importez ci-dessous la balance de clôture de chaque exercice de l'ancien logiciel, le plus ancien d'abord : l'ouverture de l'exercice suivant se fait toute seule.</div>`;
   main().innerHTML = `
-    <div class="page-head"><h1>Ouverture d'exercice</h1>
+    <div class="page-head"><h1>Ouverture et clôture d'exercice</h1>
       <select id="an-year" style="width:auto">${years.map((y) => `<option ${y === state.year ? 'selected' : ''}>${y}</option>`).join('')}</select>
       <span class="spacer"></span>${d.lines.length && !d.preview ? '<button id="an-export">⬇ Exporter (Excel)</button>' : ''}</div>
     <p class="muted">Au 1er janvier, les soldes des comptes de bilan (banque, caisse, clients, fournisseurs, TVA, capital, immobilisations…) de l'année précédente sont repris : ce sont les <b>à-nouveaux</b> (journal AN). Les charges et produits repartent de zéro ; le résultat de l'année passe en capitaux propres.</p>
     ${status}
+    ${cl ? `<div class="card closure-card ${closedHere ? 'is-closed' : ''}" style="margin-bottom:16px">
+      <h2>${closedHere ? `🔒 Exercice ${state.year} clôturé` : `Clôture de l'exercice ${state.year}`}</h2>
+      ${closedHere
+        ? `<p class="small">Clôturé le ${fmtDateTime(closure.closed_at)}${closure.closed_by ? ` par ${esc(closure.closed_by)}` : ''}. Aucune écriture datée de ${state.year} ne peut plus être ajoutée, modifiée ni supprimée (saisie, documents scannés, imports), et ses à-nouveaux ne bougent plus. Lettrage et consultation restent possibles.</p>
+           <div class="row"><a class="btn small ghost" href="#/ouverture" id="cl-next">Voir les à-nouveaux ${state.year + 1}</a>
+             <button class="small" id="cl-reopen">🔓 Rouvrir l'exercice ${state.year}</button></div>`
+        : `<p class="small muted">La clôture fige l'exercice : plus aucune écriture de ${state.year} ne peut être ajoutée, modifiée ni supprimée, et aucun document daté de ${state.year} n'est plus passé en écriture. Les soldes au 31/12/${state.year} sont repris aussitôt en <b>à-nouveaux ${state.year + 1}</b>. Toutes les écritures « À vérifier » de ${state.year} doivent être validées avant. L'exercice peut être rouvert si besoin.</p>
+           <div class="row"><button class="primary" id="cl-close">🔒 Clôturer l'exercice ${state.year}</button></div>`}
+      <div id="cl-result"></div>
+    </div>` : ''}
     <div class="card" style="margin-bottom:16px">
       <h2>Balance de l'exercice ${state.year} (ancien logiciel)</h2>
       <p class="small muted">Importez la balance de <b>clôture ${state.year}</b> (au 31/12/${state.year}) de l'ancien logiciel : fichier .xlsx ou CSV avec <b>Compte</b>, <b>Intitulé</b> (facultatif), <b>Débit</b> et <b>Crédit</b> (ou <b>Solde</b>), ou le modèle au format écriture. EasyCompta passe une écriture <b>OD du 31/12/${state.year}</b> égale à « balance du fichier − soldes déjà dans EasyCompta » : bilan et résultat ${state.year} identiques au fichier, et <b>flux de trésorerie</b>, variations des capitaux propres, des immobilisations et des emprunts calculés. L'ouverture ${state.year + 1} se fait toute seule.</p>
       <p class="small muted"><b>Importez chaque exercice de l'ancien logiciel</b> (ex. 2023 et 2024, dans n'importe quel ordre) : le plus ancien part de zéro, ses flux de trésorerie ne sont donc pas significatifs ; ceux des exercices suivants sont exacts.</p>
       ${d.exercice ? `<div class="alert info"><b>Balance ${state.year} importée</b> : écriture BAL-${state.year} du 31/12/${state.year}, ${d.exercice.lines} comptes, ${money(d.exercice.total)} DT de mouvements. Un nouvel import la remplace.
         <div class="row" style="margin-top:8px"><a class="btn small ghost" href="#/journal">Voir dans le journal</a><button class="small danger" id="ex-delete">Supprimer</button></div></div>` : ''}
-      <div class="row"><label class="btn ${d.exercice ? '' : 'primary'}" style="margin:0;${d.exercice ? '' : 'color:#fff'}">⬆ Importer la balance ${state.year}<input type="file" id="ex-file" accept=".xlsx,.csv" class="hidden"></label>
+      <div class="row ${closedHere ? 'hidden' : ''}"><label class="btn ${d.exercice ? '' : 'primary'}" style="margin:0;${d.exercice ? '' : 'color:#fff'}">⬆ Importer la balance ${state.year}<input type="file" id="ex-file" accept=".xlsx,.csv" class="hidden"></label>
         <button class="ghost small" id="ex-template">⬇ Modèle à remplir</button>
         <button class="ghost small" id="an-manual">＋ Saisir la balance d'ouverture à la main</button></div>
       <div id="ex-result">${yearImportNotes && yearImportNotes.companyId === c.id && yearImportNotes.year === state.year ? yearImportNotes.html : ''}</div>
@@ -3842,6 +3868,41 @@ async function viewOuverture() {
       </table></div>
     </div>`;
   main().querySelector('#an-year').addEventListener('change', (e) => { setYear(Number(e.target.value)); viewOuverture(); });
+  main().querySelector('#cl-next')?.addEventListener('click', (e) => { e.preventDefault(); setYear(state.year + 1, false); viewOuverture(); });
+  main().querySelector('#cl-close')?.addEventListener('click', async (e) => {
+    const y = state.year;
+    if (!confirm(`Clôturer l'exercice ${y} ?\n\nPlus aucune écriture de ${y} ne pourra être ajoutée, modifiée ni supprimée, et les à-nouveaux ${y + 1} seront passés.`)) return;
+    const btn = e.currentTarget;
+    const box = main().querySelector('#cl-result');
+    btn.disabled = true;
+    const close = (force) => api(`/companies/${c.id}/closures/${y}`, { method: 'POST', body: { force } });
+    try {
+      let r;
+      try { r = await close(false); } catch (err) {
+        if (!err.data?.pending_documents || !confirm(`${err.message}\n\nClôturer quand même ?`)) throw err;
+        r = await close(true);
+      }
+      c.closed_years = [...new Set([...(c.closed_years || []), y])];
+      const an = r.opening?.skipped === 'manual'
+        ? `la balance d'ouverture ${y + 1} saisie à la main est gardée telle quelle`
+        : r.opening?.skipped ? `les à-nouveaux ${y + 1} n'ont pas été modifiés` : `à-nouveaux ${y + 1} passés (${r.opening?.lines || 0} comptes)`;
+      toast(`Exercice ${y} clôturé : ${an}`);
+      viewOuverture();
+    } catch (err) {
+      btn.disabled = false;
+      box.innerHTML = `<div class="alert error" style="margin-top:10px">${esc(err.message)}${err.data?.drafts ? ' <a href="#/agent">Ouvrir « À vérifier »</a>' : ''}</div>`;
+    }
+  });
+  main().querySelector('#cl-reopen')?.addEventListener('click', async () => {
+    const y = state.year;
+    if (!confirm(`Rouvrir l'exercice ${y} ?\n\nSes écritures redeviennent modifiables et les à-nouveaux ${y + 1} suivront de nouveau les changements.`)) return;
+    try {
+      await api(`/companies/${c.id}/closures/${y}`, { method: 'DELETE' });
+      c.closed_years = (c.closed_years || []).filter((x) => x !== y);
+      toast(`Exercice ${y} rouvert`);
+      viewOuverture();
+    } catch (err) { toast(err.message, 'error'); }
+  });
   main().querySelector('#an-generate')?.addEventListener('click', async () => {
     await api(`/companies/${c.id}/openings/${state.year}/generate`, { method: 'POST' });
     toast(`À-nouveaux ${state.year} passés`);
@@ -4965,43 +5026,29 @@ let agentFilter = '';
 async function viewAgent() {
   if (isClient()) { location.hash = '#/dashboard'; return; }
   const seq = routeSeq;
-  const admin = state.user.cabinet_role === 'admin' && state.user.kind !== 'client';
-  const [q] = await Promise.all([api(`/companies/${state.companyId}/queue`), loadPlan()]);
-  const settings = state.user.cabinet_id ? await api('/cabinet').catch(() => null) : null;
-  const levels = settings ? (await api('/agent/levels')).levels : null;
+  const year = state.year;
+  const [q] = await Promise.all([api(`/companies/${state.companyId}/queue?year=${year}`), loadPlan()]);
   if (seq !== routeSeq) return;
   const { items, dossiers, stats } = q;
   const c = company();
   if (c) { c.to_check = items.length; renderSidebar(); }
-  const totalMonth = stats.agent + stats.human + stats.draft;
-  const pct = totalMonth ? Math.round((stats.agent / totalMonth) * 100) : 0;
-  const level = settings?.cabinet?.agent_level || 'auto';
+  const totalYear = stats.agent + stats.human + stats.draft;
+  const pct = totalYear ? Math.round((stats.agent / totalYear) * 100) : 0;
   const groups = new Map();
   for (const it of items) if (it.group) groups.set(it.group, (groups.get(it.group) || 0) + 1);
 
   main().innerHTML = `
-    <div class="page-head"><h1>🤖 À vérifier</h1><span class="spacer"></span><span class="muted">${esc(c?.name || '')}</span></div>
+    <div class="page-head"><h1>🤖 À vérifier</h1><span class="spacer"></span><span class="muted">${esc(c?.name || '')} · exercice ${year}</span></div>
     <p class="muted" style="margin-top:-6px">L'agent valide seul ce qui est sûr. Ici, seulement ce qui demande votre avis : répondez une fois, il s'en souviendra pour les prochains documents.</p>
     <div class="kpis" style="margin-bottom:16px">
-      <div class="card kpi"><div class="label">Validées par l'agent ce mois</div><div class="value">${stats.agent}</div><div class="small muted">${pct} % des écritures du mois</div></div>
-      <div class="card kpi"><div class="label">Validées par l'équipe</div><div class="value">${stats.human}</div></div>
-      <div class="card kpi"><div class="label">À vérifier dans ce dossier</div><div class="value">${items.length}</div></div>
-      <div class="card kpi"><div class="label">Niveau de l'agent</div><div class="value" style="font-size:1.05rem">${esc(levels?.[level]?.label || 'Valider tout ce qui est sûr')}</div></div>
+      <div class="card kpi"><div class="label">Validées par l'agent en ${year}</div><div class="value">${stats.agent}</div><div class="small muted">${pct} % des écritures des documents</div></div>
+      <div class="card kpi"><div class="label">Validées par l'équipe en ${year}</div><div class="value">${stats.human}</div></div>
+      <div class="card kpi"><div class="label">À vérifier en ${year}</div><div class="value">${items.length}</div></div>
     </div>
     ${dossiers.filter((d) => d.id !== state.companyId).length ? `<div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:6px">
-      <span class="small muted">Autres dossiers à vérifier :</span>
+      <span class="small muted">Autres dossiers à vérifier en ${year} :</span>
       ${dossiers.filter((d) => d.id !== state.companyId).map((d) => `<button class="small" data-dossier="${d.id}">${esc(d.name)} <span class="count-chip">${d.n}</span></button>`).join('')}
     </div>` : ''}
-    ${admin && levels ? `<details class="card" style="margin-bottom:16px" ${items.length ? '' : 'open'}>
-      <summary><b>⚙️ Réglages de l'agent</b> <span class="small muted">(pour tous les dossiers du cabinet)</span></summary>
-      <div style="margin-top:12px">
-        ${Object.entries(levels).map(([k, l]) => `<label class="agent-level"><input type="radio" name="agent-level" value="${k}" ${k === level ? 'checked' : ''}>
-          <span><b>${esc(l.label)}</b><br><span class="small muted">${esc(l.help)}</span></span></label>`).join('')}
-        <label class="agent-level"><input type="checkbox" id="agent-ai" ${settings.cabinet.agent_ai !== false ? 'checked' : ''}>
-          <span><b>Suggestions de l'IA pour les mouvements inconnus</b><br><span class="small muted">Un court appel à l'IA par relevé, seulement s'il reste des mouvements sans piste. Toujours une simple proposition.</span></span></label>
-        <button class="primary" id="agent-save" style="margin-top:8px">Enregistrer</button>
-      </div>
-    </details>` : ''}
     ${items.length ? `<div class="card">
       <div class="row bank-actions">
         <label class="small" style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="aq-all"> Tout sélectionner</label>
@@ -5016,8 +5063,8 @@ async function viewAgent() {
         <tbody>${items.map((it) => agentRowHtml(it, groups)).join('')}</tbody>
       </table></div>
     </div>` : `<div class="card empty-state" style="text-align:center;padding:40px">
-      <div style="font-size:42px">✅</div><h2>Rien à vérifier</h2>
-      <p class="muted">L'agent a tout traité dans ce dossier. Les nouveaux documents passeront ici seulement s'ils posent une question.</p></div>`}
+      <div style="font-size:42px">✅</div><h2>Rien à vérifier en ${year}</h2>
+      <p class="muted">L'agent a tout traité dans cet exercice. Les nouveaux documents passeront ici seulement s'ils posent une question.</p></div>`}
     `;
 
 
@@ -5026,13 +5073,6 @@ async function viewAgent() {
     store('ec_company', String(state.companyId));
     viewAgent();
   }));
-  main().querySelector('#agent-save')?.addEventListener('click', async () => {
-    try {
-      await api('/cabinet/agent', { method: 'PUT', body: { level: main().querySelector('input[name=agent-level]:checked')?.value, ai: main().querySelector('#agent-ai').checked } });
-      toast('Réglages de l\'agent enregistrés : ils s\'appliquent aux prochains documents');
-      viewAgent();
-    } catch (err) { toast(err.message, 'error'); }
-  });
   if (items.length) bindAgentTable(items);
 }
 
@@ -5164,12 +5204,15 @@ function activityText(a) {
 async function viewCabinet() {
   if (state.user.kind === 'client') { location.hash = '#/dashboard'; return; }
   const seq = routeSeq;
-  const [data, act] = await Promise.all([
+  const [data, act, lv] = await Promise.all([
     api('/cabinet'),
     api(`/cabinet/activity?limit=80${cabinetActivityUser ? `&user=${cabinetActivityUser}` : ''}`),
+    api('/agent/levels').catch(() => null),
   ]);
   if (seq !== routeSeq) return;
   const { cabinet, me, members, invitations, seats } = data;
+  const levels = lv?.levels;
+  const level = cabinet.agent_level || 'auto';
   const full = seats?.limit && seats.used >= seats.limit;
   const admin = me.role === 'admin';
   const sum = (k) => members.reduce((a, m) => a + (m[k] || 0), 0);
@@ -5205,6 +5248,16 @@ async function viewCabinet() {
         </tr>`).join('')}</tbody>
       </table></div>
     </div>
+    ${admin && levels ? `<details class="card" style="margin-bottom:16px">
+      <summary><b>⚙️ Réglages de l'agent IA</b> <span class="small muted">(pour tous les dossiers du cabinet) · ${esc(levels[level]?.label || '')}</span></summary>
+      <div style="margin-top:12px">
+        ${Object.entries(levels).map(([k, l]) => `<label class="agent-level"><input type="radio" name="agent-level" value="${k}" ${k === level ? 'checked' : ''}>
+          <span><b>${esc(l.label)}</b><br><span class="small muted">${esc(l.help)}</span></span></label>`).join('')}
+        <label class="agent-level"><input type="checkbox" id="agent-ai" ${cabinet.agent_ai !== false ? 'checked' : ''}>
+          <span><b>Suggestions de l'IA pour les mouvements inconnus</b><br><span class="small muted">Un court appel à l'IA par relevé, seulement s'il reste des mouvements sans piste. Toujours une simple proposition.</span></span></label>
+        <button class="primary" id="agent-save" style="margin-top:8px">Enregistrer</button>
+      </div>
+    </details>` : ''}
     ${admin ? `<div class="card" style="margin-bottom:16px">
       <h2>Créer le compte d'un collaborateur</h2>
       ${full ? `<div class="alert warn">Votre licence comprend ${seats.limit} utilisateur${seats.limit > 1 ? 's' : ''}, tous créés. Pour en ajouter, contactez l'éditeur d'EasyCompta.</div>` : `
@@ -5245,6 +5298,13 @@ async function viewCabinet() {
         </tr>`).join('')}</tbody></table></div>` : '<p class="muted">Aucune activité sur les 90 derniers jours.</p>'}
     </div>`;
 
+  main().querySelector('#agent-save')?.addEventListener('click', async () => {
+    try {
+      await api('/cabinet/agent', { method: 'PUT', body: { level: main().querySelector('input[name=agent-level]:checked')?.value, ai: main().querySelector('#agent-ai').checked } });
+      toast('Réglages de l\'agent enregistrés : ils s\'appliquent aux prochains documents');
+      viewCabinet();
+    } catch (err) { toast(err.message, 'error'); }
+  });
   main().querySelector('#cab-rename')?.addEventListener('click', async () => {
     const name = prompt('Nom du cabinet :', cabinet.name);
     if (!name || !name.trim()) return;

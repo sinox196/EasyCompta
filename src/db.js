@@ -432,6 +432,47 @@ MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS entry_templates (
  )`);
 MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS entry_templates_company_idx ON entry_templates(company_id)`);
 MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS entry_templates_cabinet_idx ON entry_templates(cabinet_id)`);
+// Clôture manuelle d'un exercice : plus aucune écriture ne peut y être ajoutée, modifiée ou
+// supprimée (saisie, documents lus par l'IA, imports…). Contrôlé par la base elle-même ; le
+// lettrage, la numérotation et les intitulés de comptes restent possibles.
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS closed_years (
+   company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+   year       INTEGER NOT NULL,
+   closed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+   closed_by  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+   PRIMARY KEY (company_id, year)
+ )`);
+MIGRATIONS.push(`CREATE OR REPLACE FUNCTION ec_year_closed(cid INTEGER, d DATE) RETURNS BOOLEAN AS $$
+  SELECT EXISTS (SELECT 1 FROM closed_years WHERE company_id = cid AND year = date_part('year', d)::int)
+     AND EXISTS (SELECT 1 FROM companies WHERE id = cid)
+$$ LANGUAGE sql STABLE`);
+MIGRATIONS.push(`CREATE OR REPLACE FUNCTION ec_guard_entry() RETURNS trigger AS $$
+BEGIN
+  IF TG_OP IN ('UPDATE', 'DELETE') AND ec_year_closed(OLD.company_id, OLD.entry_date) THEN
+    RAISE EXCEPTION 'Exercice % clôturé : ses écritures ne peuvent plus être ajoutées, modifiées ni supprimées.', date_part('year', OLD.entry_date)::int;
+  END IF;
+  IF TG_OP IN ('INSERT', 'UPDATE') AND ec_year_closed(NEW.company_id, NEW.entry_date) THEN
+    RAISE EXCEPTION 'Exercice % clôturé : aucune écriture ne peut y être ajoutée (document ou saisie datés de %).', date_part('year', NEW.entry_date)::int, date_part('year', NEW.entry_date)::int;
+  END IF;
+  IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql`);
+MIGRATIONS.push(`DROP TRIGGER IF EXISTS entries_closed_year ON entries`);
+MIGRATIONS.push(`CREATE TRIGGER entries_closed_year BEFORE INSERT OR DELETE OR UPDATE OF entry_date, journal, status, label, company_id
+  ON entries FOR EACH ROW EXECUTE FUNCTION ec_guard_entry()`);
+MIGRATIONS.push(`CREATE OR REPLACE FUNCTION ec_guard_line() RETURNS trigger AS $$
+DECLARE e RECORD;
+BEGIN
+  SELECT company_id, entry_date INTO e FROM entries WHERE id = CASE WHEN TG_OP = 'DELETE' THEN OLD.entry_id ELSE NEW.entry_id END;
+  IF FOUND AND ec_year_closed(e.company_id, e.entry_date) THEN
+    RAISE EXCEPTION 'Exercice % clôturé : ses écritures ne peuvent plus être modifiées.', date_part('year', e.entry_date)::int;
+  END IF;
+  IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql`);
+MIGRATIONS.push(`DROP TRIGGER IF EXISTS entry_lines_closed_year ON entry_lines`);
+MIGRATIONS.push(`CREATE TRIGGER entry_lines_closed_year BEFORE INSERT OR DELETE OR UPDATE OF account, debit, credit, entry_id
+  ON entry_lines FOR EACH ROW EXECUTE FUNCTION ec_guard_line()`);
 MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS license_ai_usage (
    id            SERIAL PRIMARY KEY,
    license_id    TEXT NOT NULL REFERENCES licenses(id) ON DELETE CASCADE,
