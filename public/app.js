@@ -3230,7 +3230,11 @@ const prevMonthOf = (m) => { const [y, mo] = m.split('-').map(Number); return mo
 let declAll = false;
 // Panneau « Configuration DM » (rubriques, comptes repris, vérification) ouvert ou fermé.
 let declConfig = false;
-const DECL_NAV = { rs: 'Retenues à la source', tfp: 'TFP', foprolos: 'FOPROLOS', dc: 'Droit de consommation', tva: 'TVA', autres: 'Autres taxes', timbre: 'Timbre', cl: 'TCL' };
+const DECL_NAV = { rs: 'Retenues à la source', tfp: 'TFP', foprolos: 'FOPROLOS', dc: 'Droit de consommation', tva: 'TVA', infos: 'Autres informations', autres: 'Autres taxes', timbre: 'Timbre', hotel: 'Taxe hôtelière', cl: 'TCL', licence: 'Droit de licence' };
+// Taux d'une rubrique : « 19 % », ou « 0,100 DT / kg » pour un taux par unité.
+const declRateTxt = (x) => (x.rate === null || x.rate === undefined ? '—' : x.perUnit ? `${String(x.rate).replace('.', ',')} DT / ${x.unit === 'watts' ? 'W' : x.unit}` : `${String(x.rate).replace('.', ',')} %`);
+// Base d'une rubrique par unité : une quantité (kg, locaux…), pas un montant.
+const declQty = (x) => `${Number(x.base).toLocaleString('fr-FR', { maximumFractionDigits: 3 })} ${x.unit}`;
 const declOpen = new Set();
 
 async function viewDeclaration() {
@@ -3248,7 +3252,7 @@ async function viewDeclaration() {
   const checked = (id) => Boolean(d.checks?.[id]);
   const nCheck = d.to_check.length;
   const nDone = d.to_check.filter(checked).length;
-  const rateTxt = (x) => (x.rate === null || x.rate === undefined ? '—' : `${String(x.rate).replace('.', ',')} %`);
+  const rateTxt = declRateTxt;
   const chips = (list) => (list.length ? list.map((a) => `<span class="acc-chip${a.startsWith('-') ? ' excl' : ''}">${esc(a)}</span>`).join('') : '<span class="muted small">aucun compte</span>');
   const amt = (v) => (v === null || v === undefined ? '' : money(v));
   const hint = d.sales_vat_by_rate.filter((v) => [7, 13].includes(v.rate) && Number(v.vat) && !d.rubriques.find((x) => x.id === `tva${v.rate}`)?.amount);
@@ -3270,7 +3274,7 @@ async function viewDeclaration() {
         <p class="small" style="margin:8px 0 0">Comptes repris par cette rubrique : <a href="#/declaration-config">modifier dans ⚙ Configuration DM</a> (pour ce client, tous les mois).</p>
         ${editable ? `<div class="small" style="font-weight:600;margin-top:10px">Montant saisi pour ${esc(monthLabel)} (remplace le calcul)</div>
         <div class="row" style="gap:8px;align-items:flex-end">
-          <label class="small">Base<input class="o-base" type="number" step="0.001" value="${x.manual?.base ? x.base : ''}" style="width:140px"></label>
+          <label class="small">${x.perUnit ? `Quantité (${esc(x.unit)})` : 'Base'}<input class="o-base" type="number" step="0.001" value="${x.manual?.base ? x.base : ''}" style="width:140px"></label>
           <label class="small">Montant<input class="o-amount" type="number" step="0.001" value="${x.manual?.amount ? x.amount : ''}" style="width:140px"></label>
           <button class="small o-save" data-id="${x.id}">Appliquer</button>
           ${x.manual?.base || x.manual?.amount ? `<button class="small ghost o-clear" data-id="${x.id}">Revenir au calcul</button>` : ''}
@@ -3287,7 +3291,7 @@ async function viewDeclaration() {
       <td class="muted">${esc(x.n)}</td>
       <td>${esc(x.fr)}<div class="small muted" dir="rtl" lang="ar">${esc(x.ar)}</div>${(d.stale || []).includes(x.id) && !validated ? '<div class="small" style="color:var(--warn)">⚠ Montant modifié depuis la vérification : à revérifier</div>' : ''}</td>
       <td>${chips(x.accounts.amount)}${x.accounts.base.length ? `<div class="small muted" style="margin-top:2px">base : ${chips(x.accounts.base)}</div>` : ''}</td>
-      <td class="num">${amt(x.base)}${x.manual?.base ? ' ✎' : ''}</td>
+      <td class="num">${x.perUnit && x.base !== null && x.base !== undefined ? esc(declQty(x)) : amt(x.base)}${x.manual?.base ? ' ✎' : ''}</td>
       <td class="num">${rateTxt(x)}</td>
       <td class="num"><b>${amt(x.amount)}</b>${x.manual?.amount ? ' ✎' : ''}${x.negative ? ' <span title="Montant négatif : vérifiez les écritures">⚠</span>' : ''}${x.baseNegative ? ' <span title="Base négative : montant à zéro, vérifiez les comptes de la base">⚠</span>' : ''}</td>
       <td><button class="small r-open${open ? ' open' : ''}" data-id="${x.id}" aria-expanded="${open}">${open ? '▾' : '▸'} Détail</button></td>
@@ -3524,11 +3528,11 @@ async function viewDeclaration() {
   q('#decl-print').addEventListener('click', printPdf);
   q('#decl-print2').addEventListener('click', printPdf);
   q('#decl-export').addEventListener('click', (ev) => {
-    const row = (x) => [x.n, x.fr, x.accounts.amount.join(', '), x.base === null ? null : Number(x.base), x.rate, Number(x.amount)];
+    const row = (x) => [x.n, x.perUnit ? `${x.fr} (quantité : ${declQty(x)})` : x.fr, x.accounts.amount.join(', '), x.base === null || x.perUnit ? null : Number(x.base), x.rate === null ? null : declRateTxt(x), Number(x.amount)];
     downloadExcel(c.id, {
       filename: `declaration-${c.name}-${d.month}`, title: `Déclaration mensuelle — ${monthLabel}`,
       subtitle: `${validated ? 'Validée' : 'Brouillon'} · date limite de dépôt : ${fmtDate(d.deadline)} · montants en dinars`,
-      columns: [{ header: 'N°', width: 6 }, { header: 'Rubrique', width: 56 }, { header: 'Comptes', width: 18 }, { header: 'Base', type: 'money' }, { header: 'Taux %', width: 8 }, { header: 'Montant', type: 'money' }],
+      columns: [{ header: 'N°', width: 6 }, { header: 'Rubrique', width: 56 }, { header: 'Comptes', width: 18 }, { header: 'Base', type: 'money' }, { header: 'Taux', width: 12 }, { header: 'Montant', type: 'money' }],
       rows: [
         ...d.sections.flatMap((s) => {
           const rows = d.rubriques.filter((x) => x.section === s.id && (Number(x.amount) || Number(x.base)));
@@ -4094,17 +4098,20 @@ async function viewDeclarationConfig() {
       <td><input class="mono c-amount c-accs" value="${esc(x.amount.join(', '))}" placeholder="aucun compte" aria-label="Comptes du montant"><div class="cfg-names">${cfgAccountNames(x.amount.join(','))}</div></td>
       <td><input class="mono c-base c-accs" value="${esc(x.base.join(', '))}" placeholder="—" aria-label="Comptes de la base"><div class="cfg-names">${cfgAccountNames(x.base.join(','))}</div></td>
       <td><select class="c-calc" aria-label="Calcul"><option value="comptes"${x.calc === 'comptes' ? ' selected' : ''}>Lu sur les comptes</option><option value="taux"${x.calc === 'taux' ? ' selected' : ''}>Base × taux</option><option value="perso"${x.calc === 'perso' ? ' selected' : ''}>Personnalisé (comptes × %)</option></select></td>
-      <td><input class="c-rate" type="number" step="0.01" min="0" max="100" value="${x.rate ?? ''}" aria-label="Taux %"></td>
+      <td><input class="c-rate" type="number" step="0.001" min="0" max="${x.perUnit ? 100000 : 100}" value="${x.rate ?? ''}" aria-label="${x.perUnit ? `Taux en DT par ${esc(x.unit)}` : 'Taux %'}">${x.perUnit ? `<div class="small muted">DT / ${esc(x.unit)}</div>` : ''}</td>
       <td class="c-state">${x.custom ? '<span class="badge review">modifiée</span> <button class="ghost small c-reset" title="Revenir aux comptes par défaut">↺ Défaut</button>' : '<span class="small muted">par défaut</span>'}</td>
     </tr>
     <tr class="cfg-perso${used(x) ? '' : ' cfg-empty'}" data-for="${x.id}"${x.calc === 'perso' ? '' : ' hidden'}><td></td><td colspan="6" class="cfg-perso-cell">${persoEditor(x.amount, x.base, x.weights)}</td></tr>`;
   const sections = cfg.sections.map((sec) => {
     const rows = cfg.rubriques.filter((x) => x.section === sec.id);
     if (!rows.length) return '';
-    return `<div class="card decl-anchor" id="cfg-sec-${sec.id}">
-      <div class="row"><h3 style="margin:0">${esc(sec.fr)}</h3><span class="small muted" dir="rtl" lang="ar">${esc(sec.ar)}</span></div>
+    // Section sans aucun compte affecté : toutes ses rubriques sont affichées d'office.
+    const empty = rows.filter((x) => !used(x)).length;
+    return `<div class="card decl-anchor${empty === rows.length ? ' open-all' : ''}" id="cfg-sec-${sec.id}">
+      <div class="row"><h3 style="margin:0">${esc(sec.fr)}</h3><span class="small muted" dir="rtl" lang="ar">${esc(sec.ar)}</span><span class="spacer"></span>
+        ${empty && empty < rows.length ? `<button class="ghost small cfg-open-all" type="button">＋ ${empty} rubrique(s) sans compte</button>` : ''}</div>
       <div class="table-wrap"><table class="decl-table cfg-table">
-        <thead><tr><th>N°</th><th>Rubrique</th><th>Comptes du montant</th><th>Comptes de la base</th><th>Calcul</th><th>Taux %</th><th></th></tr></thead>
+        <thead><tr><th>N°</th><th>Rubrique</th><th>Comptes du montant</th><th>Comptes de la base</th><th>Calcul</th><th>Taux</th><th></th></tr></thead>
         <tbody>${rows.map(row).join('')}</tbody></table></div></div>`;
   }).join('');
   const nCustom = cfg.rubriques.filter((x) => x.custom).length;
@@ -4201,6 +4208,12 @@ async function viewDeclarationConfig() {
   };
   q('#cfg-newacc').addEventListener('click', () => newAccount());
   q('.cfg-wrap').addEventListener('click', (e) => { const b = e.target.closest('.cfg-new'); if (b) newAccount(b.dataset.code); });
+  main().querySelectorAll('.cfg-open-all').forEach((b) => b.addEventListener('click', () => {
+    const card = b.closest('.card');
+    card.classList.toggle('open-all');
+    b.textContent = card.classList.contains('open-all') ? '− Masquer les rubriques sans compte' : b.dataset.label || b.textContent;
+  }));
+  main().querySelectorAll('.cfg-open-all').forEach((b) => { b.dataset.label = b.textContent; });
   q('#cfg-all').addEventListener('change', (e) => { declAll = e.target.checked; q('.cfg-wrap').classList.toggle('show-all', declAll); });
   main().querySelectorAll('.c-reset').forEach((b) => b.addEventListener('click', () => {
     const tr = b.closest('tr');

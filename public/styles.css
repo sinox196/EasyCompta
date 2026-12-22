@@ -831,7 +831,7 @@ body.embed .decl-sticky { top: 0; margin: -16px -18px 16px; padding: 10px 18px; 
 #decl-config-panel .decl-nav { margin: 0 0 12px; }
 .decl-config-row a.decl-config-btn { text-decoration: none; display: inline-block; }
 .cfg-wrap .cfg-empty { display: none; }
-.cfg-wrap.show-all .cfg-empty { display: table-row; }
+.cfg-wrap.show-all .cfg-empty:not([hidden]), .cfg-wrap .open-all .cfg-empty:not([hidden]) { display: table-row; }
 .cfg-table input.c-amount, .cfg-table input.c-base { width: 100%; min-width: 130px; }
 .cfg-table input.c-rate { width: 76px; }
 .cfg-table td { vertical-align: middle; }

@@ -333,7 +333,7 @@ function mappingConfig(body) {
     config.weights = { amount: cleanWeights(body?.weights?.amount, config.amount), base: cleanWeights(body?.weights?.base, config.base) };
   }
   const rate = Number(body?.rate);
-  if (body?.rate !== undefined && body?.rate !== null && body?.rate !== '' && Number.isFinite(rate) && rate >= 0 && rate <= 100) config.rate = rate;
+  if (body?.rate !== undefined && body?.rate !== null && body?.rate !== '' && Number.isFinite(rate) && rate >= 0 && rate <= 100000) config.rate = rate;
   return config;
 }
 

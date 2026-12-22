@@ -33,8 +33,30 @@ const TVA_LINES = {
   ded_autres_local: 449.6, ded_autres_import: 463.0, ded_rs: 489.7, ded_regul: 610.0,
 };
 
+// Autres taxes (pages 6 et 7) : [page, ligne, base imprimée ?].
+const AUTRES_LINES = {
+  fodec: [5, 467.1], fodec_conserves: [5, 480], agri_peche: [5, 507], agri_legumineuses: [5, 521], agri_legumes: [5, 534],
+  agri_viandes: [5, 547], tour_etab: [5, 574], tour_vols1: [5, 600], tour_vols2: [5, 614], tic: [5, 629],
+  emploi_the: [5, 656], emploi_ciment_comp: [5, 669], emploi_ciment: [5, 682],
+  tomates_prod: [6, 41], tomates_transf: [6, 54], environnement: [6, 70], energie_clim: [6, 99], energie_lampes: [6, 112],
+  energie_produits: [6, 125, false], jeux: [6, 146, false], creation: [6, 168], repos_bio: [6, 186],
+  soutien_hebergement: [6, 235], soutien_nuit: [6, 274], calam_legumes: [6, 321], calam_cereales: [6, 334],
+  calam_olives: [6, 347], calam_peche: [6, 361], sejour: [6, 374], sante: [6, 388], sucre: [6, 402],
+  lait1: [6, 429], lait2: [6, 442], lait3: [6, 455], social_recharge: [6, 489, false], social_voitures: [6, 515, false], handicapes: [6, 536],
+};
+const AUTRES_COLS = { 5: { base: [182.5, 230.1], amount: [39.2, 101.7] }, 6: { base: [183.9, 241.1], amount: [43.1, 95.4] } };
+
+// Autres informations (page 6) : montant hors taxes.
+const INFO_LINES = {
+  info_susp: 232.6, info_susp_marches: 258.0, info_exoneres: 283.6, info_non_assujettis: 297.5, info_non_deductible: 317.3,
+  info_export: 337.0, info_ventes_susp: 351.1, info_ca_exonere: 365.1, info_quai: 379.0,
+};
+
+// Droit de consommation (page 5) : chiffre d'affaires (dû) et achats (déductible).
+const DC_LINES = { dc_ca1: 55.3, dc_ca2: 66.2, dc_ca3: 77.3, dc_local: 103.0, dc_import: 113.9 };
+
 // Récapitulatif (page 9) : ligne de chaque section.
-const SUMMARY_LINES = { rs: 519.7, tfp: 536.4, foprolos: 559.3, dc: 582.3, tva: 598.9, autres: 615.6, timbre: 632.3, cl: 689.7 };
+const SUMMARY_LINES = { rs: 519.7, tfp: 536.4, foprolos: 559.3, dc: 582.3, tva: 598.9, autres: 615.6, timbre: 632.3, hotel: 666.0, cl: 689.7, licence: 714.0 };
 const SUM_COLS = { principal: [323.2, 378.2], due: [174.4, 229.3], total: [36.2, 91.2] };
 
 // Cases « nature de l'impôt payé » (page 1), centre x de chaque colonne.
@@ -152,6 +174,33 @@ export async function declarationPdf(d) {
     amount(3, fop.amount, [49.8, 192.9], 622.3);
   }
 
+  // Base d'une rubrique : quantité (taux par unité) ou montant.
+  const qty = (v) => {
+    const val = n(v);
+    return Number.isInteger(val) ? String(val) : String(val).replace('.', ',');
+  };
+  const baseAt = (page, x, cols, y) => {
+    if (x.base === null || x.base === undefined || !n(x.base)) return;
+    if (!x.perUnit) { amount(page, x.base, cols, y); return; }
+    const s = qty(x.base);
+    text(page, s, cols[1] - font.widthOfTextAtSize(s, 9) - 1, y);
+  };
+  const rateTxt = (x) => (x.rate === null || x.rate === undefined ? '' : `${String(x.rate).replace('.', ',')}${x.perUnit ? '' : ' %'}`);
+
+  // --- Droit de consommation (page 5) ------------------------------------------------------
+  for (const [id, y] of Object.entries(DC_LINES)) {
+    const x = byId[id];
+    if (!x || !n(x.amount)) continue;
+    baseAt(4, x, [312.2, 380.9], y);
+    const r = rateTxt(x);
+    if (r) text(4, r, 291.2 - font.widthOfTextAtSize(r, 9) - 1, y);
+    amount(4, x.amount, x.deduct ? [43.0, 133.7] : [167.3, 236.1], y);
+  }
+  if (sum.dc) {
+    amount(4, sum.dc, [44.2, 126.7], 148.2);
+    amount(4, sum.dc, [44.2, 126.7], 190.9);
+  }
+
   // --- TVA (page 5) ----------------------------------------------------------------------
   const tva = d.tva || {};
   for (const [id, y] of Object.entries(TVA_LINES)) {
@@ -172,11 +221,18 @@ export async function declarationPdf(d) {
     balance(5, n(tva.aPayer) > 0 ? n(tva.aPayer) : -n(tva.creditAReporter), 232, [109.0, 185.0], 117.9);
   }
 
-  // --- Autres taxes : FODEC (page 6) et total (page 7) --------------------------------------
-  const fodec = byId.fodec;
-  if (fodec && n(fodec.amount)) {
-    amount(5, fodec.base, [182.5, 230.1], 467.1);
-    amount(5, fodec.amount, [39.2, 101.7], 467.1);
+  // --- Autres informations (page 6) ----------------------------------------------------------
+  for (const [id, y] of Object.entries(INFO_LINES)) {
+    const x = byId[id];
+    if (x && n(x.amount)) amount(5, x.amount, [220.0, 289.7], y);
+  }
+
+  // --- Autres taxes (pages 6 et 7) et total (page 7) ------------------------------------------
+  for (const [id, [page, y, withBase = true]] of Object.entries(AUTRES_LINES)) {
+    const x = byId[id];
+    if (!x || !n(x.amount)) continue;
+    if (withBase) baseAt(page, x, AUTRES_COLS[page].base, y);
+    amount(page, x.amount, AUTRES_COLS[page].amount, y);
   }
   amount(6, sum.autres, [43.1, 95.4], 548.4);
 
@@ -184,6 +240,23 @@ export async function declarationPdf(d) {
   const timbre = byId.timbre;
   if (timbre && n(timbre.amount)) amount(7, timbre.amount, [34.2, 130.6], 49.6);
   amount(7, sum.timbre, [59.5, 202.5], 357.9);
+
+  // --- Taxe hôtelière (page 8) ----------------------------------------------------------------
+  const hotel = byId.hotel;
+  if (hotel && n(hotel.amount)) {
+    amount(7, hotel.base, [302.1, 406.7], 434);
+    amount(7, hotel.amount, [37.8, 153.4], 434);
+  }
+
+  // --- Droit de licence (page 9) : 1re ligne du tableau, nombre de locaux et total par catégorie --
+  const licCols = { licence1: { nb: [400.1, 422.1], tot: [348.6, 381.5] }, licence2: { nb: [272.4, 294.4], tot: [220.7, 253.7] }, licence3: { nb: [144.7, 166.7], tot: [92.1, 125.1] } };
+  for (const [id, cols] of Object.entries(licCols)) {
+    const x = byId[id];
+    if (!x || !n(x.amount)) continue;
+    if (n(x.base)) { const s = qty(x.base); text(8, s, cols.nb[1] - font.widthOfTextAtSize(s, 9) - 1, 367); }
+    amount(8, x.amount, cols.tot, 367);
+  }
+  if (sum.licence) amount(8, sum.licence, [34.7, 76.0], 367);
 
   // --- TCL (page 9, « autres entreprises » : 0,2 % local, 0,1 % export) ----------------------
   for (const [id, y] of [['tcl_local', 47.6], ['tcl_export', 71.2]]) {

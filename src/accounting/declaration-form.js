@@ -8,6 +8,9 @@
 //
 // Comptes : liste de préfixes ; un préfixe précédé de « - » exclut les comptes qui commencent par lui.
 // Sens : 'C' = crédit − débit (dettes envers l'Etat, ventes), 'D' = débit − crédit (charges, TVA déductible).
+// Taux « par unité » (perUnit) : montant = quantité × taux en dinars (ex. 0,100 DT / kg) ; la base
+// est alors une quantité (unit : kg, passagers, locaux…), saisie ou lue sur les comptes de la base.
+// deduct : rubrique déduite du total de sa section (droit de consommation déductible).
 // Calcul : 'comptes' = montant lu sur les comptes (la base vient des comptes base, sinon montant ÷ taux) ;
 //          'taux'    = montant = base × taux (les comptes montant servent alors de contrôle) ;
 //          'perso'   = comme 'comptes', mais chaque compte (préfixe) est retenu à un pourcentage
@@ -23,10 +26,17 @@ export const SECTIONS = [
   { id: 'foprolos', ar: 'المساهمة في صندوق النهوض بالمسكن لفائدة الأجراء', fr: 'FOPROLOS' },
   { id: 'dc', ar: 'المعلوم على الاستهلاك', fr: 'Droit de consommation' },
   { id: 'tva', ar: 'الأداء على القيمة المضافة', fr: 'TVA' },
+  // Informations sans impôt à payer : hors récapitulatif et hors total.
+  { id: 'infos', ar: 'إرشادات أخرى', fr: 'Autres informations (TVA)', info: true },
   { id: 'autres', ar: 'معاليم أخرى', fr: 'Autres taxes (FODEC…)' },
   { id: 'timbre', ar: 'معلوم الطابع الجبائي', fr: 'Droit de timbre' },
+  { id: 'hotel', ar: 'المعلوم على النزل', fr: 'Taxe hôtelière' },
   { id: 'cl', ar: 'المعلوم على المؤسسات ذات الصبغة الصناعية أو التجارية أو المهنية', fr: 'Taxe sur les établissements (TCL)' },
+  { id: 'licence', ar: 'معلوم الإجازة', fr: 'Droit de licence (débits de boissons)' },
 ];
+
+// Taux par unité : montant = quantité × taux (dinars par unité).
+const unit = (u) => ({ perUnit: true, unit: u, calc: 'taux' });
 
 const r = (id, section, n, ar, fr, rate, amount = [], extra = {}) => ({
   id, section, n, ar, fr, rate,
@@ -79,6 +89,13 @@ export const RUBRIQUES = [
   r('tfp2', 'tfp', '', 'الأنشطة الأخرى', 'TFP — autres activités', 2, ['6611'], { sense: 'D', calc: 'taux', base: SAL, baseSense: 'D' }),
   r('fop', 'foprolos', '', 'المساهمة في صندوق النهوض بالمسكن لفائدة الأجراء', 'FOPROLOS', 1, ['6612'], { sense: 'D', calc: 'taux', base: SAL, baseSense: 'D' }),
 
+  // --- Droit de consommation : dû sur le chiffre d'affaires, déductible sur les achats ----------
+  r('dc_ca1', 'dc', '1', 'رقم المعاملات دون اعتبار المعلوم على الاستهلاك والأداء على القيمة المضافة', 'Chiffre d\'affaires HT hors droit de consommation — taux 1', null, [], { calc: 'taux' }),
+  r('dc_ca2', 'dc', '1', 'رقم المعاملات دون اعتبار المعلوم على الاستهلاك والأداء على القيمة المضافة', 'Chiffre d\'affaires HT hors droit de consommation — taux 2', null, [], { calc: 'taux' }),
+  r('dc_ca3', 'dc', '1', 'رقم المعاملات دون اعتبار المعلوم على الاستهلاك والأداء على القيمة المضافة', 'Chiffre d\'affaires HT hors droit de consommation — taux 3', null, [], { calc: 'taux' }),
+  r('dc_local', 'dc', '2', 'الشراءات — شراءات محلية', 'Droit de consommation déductible — achats locaux', null, [], { calc: 'taux', sense: 'D', baseSense: 'D', deduct: true }),
+  r('dc_import', 'dc', '2', 'الشراءات — شراءات موردة', 'Droit de consommation déductible — achats importés', null, [], { calc: 'taux', sense: 'D', baseSense: 'D', deduct: true }),
+
   // --- TVA ---------------------------------------------------------------------------------
   r('tva7', 'tva', '1', 'رقم المعاملات الخاضع للأداء على القيمة المضافة — 7%', 'Chiffre d\'affaires taxable à 7 %', 7, [], { kind: 'collectee' }),
   r('tva13', 'tva', '1', 'رقم المعاملات الخاضع للأداء على القيمة المضافة — 13%', 'Chiffre d\'affaires taxable à 13 %', 13, [], { kind: 'collectee' }),
@@ -92,12 +109,71 @@ export const RUBRIQUES = [
     'Autres déductions : TVA retenue à la source par les clients', null, [], { sense: 'D', kind: 'deductible' }),
   r('ded_regul', 'tva', '4', 'التعديلات: طرح إضافي بعنوان عمليات الفسخ والإلغاء وعمليات أخرى', 'Régularisations (résiliations, annulations…)', null, [], { sense: 'D', kind: 'deductible' }),
 
-  // --- Autres taxes, timbre, TCL -----------------------------------------------------------------
-  r('fodec', 'autres', '1', 'استخلاصات لفائدة صندوق تنمية القدرة التنافسية في قطاعات الصناعة والخدمات والصناعات التقليدية',
-    'FODEC (1 %)', 1, ['4468']),
+  // --- Autres informations (montants hors taxes, sans impôt à payer) -------------------------------
+  r('info_susp', 'infos', '', 'شراءات بتوقيف العمل بالأداء على القيمة المضافة', 'Achats en suspension de TVA', null, [], { kind: 'info', sense: 'D' }),
+  r('info_susp_marches', 'infos', '', 'شراءات بتوقيف العمل بالأداء على القيمة المضافة بعنوان المواد والتجهيزات التي تدخل ضمن مكونات إنجاز صفقات بالخارج تساوي أو تفوق 3 مليون دينار',
+    'Achats en suspension de TVA — biens et équipements des marchés à l\'étranger (≥ 3 MD)', null, [], { kind: 'info', sense: 'D' }),
+  r('info_exoneres', 'infos', '', 'شراءات معفاة', 'Achats exonérés', null, [], { kind: 'info', sense: 'D' }),
+  r('info_non_assujettis', 'infos', '', 'شراءات لدى غير الخاضعين للأداء على القيمة المضافة', 'Achats auprès de non assujettis à la TVA', null, [], { kind: 'info', sense: 'D' }),
+  r('info_non_deductible', 'infos', '', 'شراءات أخرى خاضعة للأداء على القيمة المضافة دون اعتبار الأداء ولا تنتفع بحق الطرح',
+    'Autres achats HT soumis à la TVA sans droit à déduction', null, [], { kind: 'info', sense: 'D' }),
+  r('info_export', 'infos', '', 'تصدير بضائع وخدمات', 'Exportations de marchandises et de services', null, [], { kind: 'info' }),
+  r('info_ventes_susp', 'infos', '', 'بيوعات بتوقيف العمل بالأداء على القيمة المضافة', 'Ventes en suspension de TVA', null, [], { kind: 'info' }),
+  r('info_ca_exonere', 'infos', '', 'رقم المعاملات المعفى من الأداء على القيمة المضافة', 'Chiffre d\'affaires exonéré de TVA', null, [], { kind: 'info' }),
+  r('info_quai', 'infos', '', 'التفويت على الرصيف', 'Cessions à quai', null, [], { kind: 'info' }),
+
+  // --- Autres taxes (ordre du formulaire), timbre, taxe hôtelière, TCL, licence -------------------
+  r('fodec', 'autres', '1', 'استخلاصات لفائدة صندوق تنمية القدرة التنافسية في قطاعات الصناعة والخدمات والصناعات التقليدية — المعلوم المهني',
+    'FODEC — redevance professionnelle (1 %)', 1, ['4468']),
+  r('fodec_conserves', 'autres', '1', 'المعلوم على المصبرات الغذائية', 'FODEC — conserves alimentaires', 1),
+  r('agri_peche', 'autres', '2', 'صندوق تنمية القدرة التنافسية في القطاع الفلاحي والصيد البحري — المعلوم الموظف على منتجات الصيد البحري',
+    'Fonds compétitivité agriculture et pêche — produits de la pêche', 2),
+  r('agri_legumineuses', 'autres', '2', 'المعلوم على القطانية والصوجا', 'Fonds compétitivité agriculture — légumineuses et soja', 2.5),
+  r('agri_legumes', 'autres', '2', 'المعلوم على الخضر والغلال', 'Fonds compétitivité agriculture — légumes et fruits', 2),
+  r('agri_viandes', 'autres', '2', 'المعلوم على اللحوم', 'Fonds compétitivité agriculture — viandes', 0.05, [], unit('kg')),
+  r('tour_etab', 'autres', '3', 'صندوق تنمية القدرة التنافسية في قطاع السياحة — المعلوم الموظف على مستغلي المؤسسات السياحية والمطاعم السياحية المصنفة',
+    'Fonds compétitivité tourisme — établissements et restaurants touristiques classés', 1),
+  r('tour_vols1', 'autres', '3', 'الرحلات الجوية والبحرية من صنف الدرجة الأولى أو صنف الأعمال', 'Fonds tourisme — voyages 1re classe ou classe affaires', 60, [], unit('passagers')),
+  r('tour_vols2', 'autres', '3', 'الرحلات الأخرى', 'Fonds tourisme — autres voyages', 40, [], unit('passagers')),
+  r('tic', 'autres', '4', 'الأتاوة لفائدة صندوق تنمية المواصلات وتكنولوجيات المعلومات والاتصال', 'Redevance au fonds des télécommunications et TIC', 5),
+  r('emploi_the', 'autres', '5', 'الصندوق الوطني للتشغيل — المعلوم على البيوعات المحلية للشاي والقهوة', 'Fonds national de l\'emploi — ventes locales de thé et café', 0.15, [], unit('kg')),
+  r('emploi_ciment_comp', 'autres', '5', 'المعلوم التعويضي على الإسمنت', 'Fonds national de l\'emploi — droit compensatoire sur le ciment', 2, [], unit('tonnes')),
+  r('emploi_ciment', 'autres', '5', 'المعلوم على بيع الإسمنت', 'Fonds national de l\'emploi — vente de ciment', 1, [], unit('tonnes')),
+  r('tomates_prod', 'autres', '6', 'المعلوم الموظف على الطماطم المعدة للتحويل — مساهمة منتجي الطماطم', 'Tomates destinées à la transformation — producteurs', 0.005, [], unit('kg')),
+  r('tomates_transf', 'autres', '6', 'مساهمة مستغلي وحدات التحويل', 'Tomates destinées à la transformation — unités de transformation', 0.028, [], unit('kg')),
+  r('environnement', 'autres', '7', 'المعلوم للمحافظة على البيئة لفائدة صندوق مقاومة التلوث', 'Taxe pour la protection de l\'environnement (fonds de dépollution)', 7),
+  r('energie_clim', 'autres', '8', 'صندوق الانتقال الطاقي — معلوم على أجهزة تكييف الهواء', 'Fonds de transition énergétique — climatiseurs (10 DT / 1000 W)', 0.01, [], unit('watts')),
+  r('energie_lampes', 'autres', '8', 'معلوم على المصابيح والأنابيب', 'Fonds de transition énergétique — lampes et tubes', 60),
+  r('energie_produits', 'autres', '8', 'معلوم على المنتجات الطاقية المستهلكة', 'Fonds de transition énergétique — produits énergétiques consommés', null),
+  r('jeux', 'autres', '9', 'معلوم على الألعاب والمسابقات التي تتم المشاركة فيها من خلال مختلف وسائل تكنولوجيات الاتصال', 'Jeux et concours par les moyens de communication', 40),
+  r('creation', 'autres', '10', 'معلوم لفائدة صندوق التشجيع على الإبداع الأدبي والفني', 'Fonds d\'encouragement à la création littéraire et artistique', 1),
+  r('repos_bio', 'autres', '11', 'معلوم لفائدة صندوق تمويل الراحة البيولوجية في قطاع الصيد البحري', 'Fonds de financement du repos biologique (pêche)', 1),
+  r('soutien_hebergement', 'autres', '12', 'أتاوة الدعم لفائدة الصندوق العام للتعويض — المؤسسات السياحية التي تقدم خدمات إيواء والحانات والمطاعم والمقاهي',
+    'Redevance de soutien (fonds de compensation) — hébergement, bars, restaurants, cafés', 3),
+  r('soutien_nuit', 'autres', '12', 'الأتاوة الموظفة على الملاهي والنوادي الليلية والكباريهات ومحلات صنع المرطبات',
+    'Redevance de soutien — discothèques, cabarets, pâtisseries', 5),
+  r('calam_legumes', 'autres', '13', 'معلوم تضامني لفائدة صندوق تعويض الأضرار الفلاحية الناجمة عن الجوائح الطبيعية — الخضر والغلال',
+    'Fonds d\'indemnisation des dommages agricoles — légumes et fruits', 1),
+  r('calam_cereales', 'autres', '13', 'الحبوب المجمعة من قبل ديوان الحبوب', 'Fonds d\'indemnisation agricole — céréales collectées par l\'Office des céréales', 1),
+  r('calam_olives', 'autres', '13', 'الزيتون', 'Fonds d\'indemnisation agricole — olives', 1),
+  r('calam_peche', 'autres', '13', 'منتجات الصيد البحري', 'Fonds d\'indemnisation agricole — produits de la pêche maritime', 1),
+  r('sejour', 'autres', '14', 'معلوم الإقامة بالمؤسسات السياحية', 'Taxe de séjour dans les établissements touristiques', null),
+  r('sante', 'autres', '15', 'معلوم لفائدة صندوق دعم الصحة العمومية', 'Fonds de soutien à la santé publique', 1),
+  r('sucre', 'autres', '16', 'المعلوم على السكر', 'Droit sur le sucre', 0.1, [], unit('kg')),
+  r('lait1', 'autres', '17', 'المعلوم على مشتقات الحليب — القوتة', 'Dérivés du lait — « القوتة »', 1.5, [], unit('kg')),
+  r('lait2', 'autres', '17', 'القشدة', 'Dérivés du lait — crème', 2, [], unit('kg')),
+  r('lait3', 'autres', '17', 'الأجبان الأخرى والأجبان المبشورة وغيرها باستثناء المطبوخة والطازجة', 'Dérivés du lait — autres fromages et fromages râpés (hors fondus et frais)', 3, [], unit('kg')),
+  r('social_recharge', 'autres', '18', 'حساب تنويع مصادر الضمان الاجتماعي — 0,100 دينار على كل عملية شحن لرصيد الهاتف الجوال تساوي أو تفوق 5 دنانير',
+    'Diversification des ressources sociales — 0,100 DT par recharge mobile ≥ 5 DT', 0.1, [], unit('recharges')),
+  r('social_voitures', 'autres', '18', 'اقتطاع دينارين من السعر اليومي لكراء السيارات عن كل سيارة', 'Diversification des ressources sociales — 2 DT par jour de location de voiture', 2, [], unit('jours')),
+  r('handicapes', 'autres', '19', 'اقتطاع لفائدة صندوق النهوض بالأشخاص ذوي الإعاقة', 'Fonds de promotion des personnes handicapées', 1),
   r('timbre', 'timbre', '1', 'المعلوم المستوجب على المبالغ المفوترة والمبالغ المستخلصة', 'Droit de timbre sur les factures', null, ['43678']),
   r('tcl_local', 'cl', '', 'رقم المعاملات المحلي الخام المحقق', 'TCL — chiffre d\'affaires local brut (TTC)', 0.2, ['6652'], { calc: 'taux', sense: 'D', base: ['70', '43671'], baseSense: 'C' }),
   r('tcl_export', 'cl', '', 'رقم المعاملات المتأتي من التصدير', 'TCL — chiffre d\'affaires à l\'export', 0.1, [], { calc: 'taux', baseSense: 'C' }),
+  r('hotel', 'hotel', '', 'رقم المعاملات الخام', 'Taxe hôtelière — chiffre d\'affaires brut', 2, [], { calc: 'taux', baseSense: 'C' }),
+  r('licence1', 'licence', '1', 'معلوم الإجازة الموظف على محلات بيع المشروبات — صنف 1', 'Droit de licence — catégorie 1 (25 DT par local)', 25, [], unit('locaux')),
+  r('licence2', 'licence', '2', 'معلوم الإجازة الموظف على محلات بيع المشروبات — صنف 2', 'Droit de licence — catégorie 2 (150 DT par local)', 150, [], unit('locaux')),
+  r('licence3', 'licence', '3', 'معلوم الإجازة الموظف على محلات بيع المشروبات — صنف 3', 'Droit de licence — catégorie 3 (300 DT par local)', 300, [], unit('locaux')),
 ];
 
 export const RUBRIQUE_IDS = new Set(RUBRIQUES.map((x) => x.id));
@@ -184,6 +260,9 @@ function baseSenseOf(d) {
 }
 
 const pct = (v, rate) => Math.round((v * rate) / 100);
+// Montant d'une base : base × taux %, ou quantité × dinars par unité (base en millimes d'unité).
+const applyRate = (d, v) => (d.perUnit ? Math.round(v * d.rate) : pct(v, d.rate));
+const baseOf = (d, amount) => (d.perUnit ? Math.round(amount / d.rate) : Math.round((amount * 100) / d.rate));
 
 /**
  * Calcule la déclaration.
@@ -201,19 +280,20 @@ export function computeForm({ balances, custom = {}, overrides = {}, creditRepor
     let amount;
     let booked = null;
     if (d.calc === 'taux' && d.rate) {
-      amount = base === null ? 0 : pct(Math.max(0, base), d.rate);
+      amount = base === null ? 0 : applyRate(d, Math.max(0, base));
       booked = d.amount.length ? amt.total : null;
     } else {
       amount = amt.total;
-      if (base === null && d.rate && amount) base = Math.round((amount * 100) / d.rate);
+      if (base === null && d.rate && amount) base = baseOf(d, amount);
     }
     const o = overrides[d.id] || {};
     const manual = {};
-    if (Number.isFinite(o.base)) { base = o.base; manual.base = true; if (d.calc === 'taux' && d.rate && !Number.isFinite(o.amount)) amount = pct(Math.max(0, base), d.rate); }
+    if (Number.isFinite(o.base)) { base = o.base; manual.base = true; if ((d.calc === 'taux' || !d.amount.length) && d.rate && !Number.isFinite(o.amount)) amount = applyRate(d, Math.max(0, base)); }
     if (Number.isFinite(o.amount)) { amount = o.amount; manual.amount = true; }
     const used = d.amount.length || d.base.length;
     return {
       id: d.id, section: d.section, n: d.n, ar: d.ar, fr: d.fr, rate: d.rate, kind: d.kind || null,
+      perUnit: Boolean(d.perUnit), unit: d.unit || null, deduct: Boolean(d.deduct),
       calc: d.calc, sense: d.sense, accounts: { amount: d.amount, base: d.base }, weights: d.weights || null, custom: d.custom,
       base, amount, booked, manual,
       detail: { amount: amt.detail, base: bas.detail },
@@ -225,7 +305,9 @@ export function computeForm({ balances, custom = {}, overrides = {}, creditRepor
   });
 
   const byId = Object.fromEntries(rubriques.map((x) => [x.id, x]));
-  const sectionTotal = (id) => rubriques.filter((x) => x.section === id && x.kind === null).reduce((s, x) => s + Math.max(0, x.amount), 0);
+  // Total d'une section : rubriques dues moins rubriques déductibles (droit de consommation), jamais négatif.
+  const sectionTotal = (id) => Math.max(0, rubriques.filter((x) => x.section === id && x.kind === null)
+    .reduce((s, x) => s + (x.deduct ? -1 : 1) * Math.max(0, x.amount), 0));
 
   // TVA : collectée − déductible − crédit du mois précédent.
   const collectee = rubriques.filter((x) => x.kind === 'collectee').reduce((s, x) => s + x.amount, 0);
@@ -237,7 +319,7 @@ export function computeForm({ balances, custom = {}, overrides = {}, creditRepor
     aPayer: Math.max(0, net), creditAReporter: Math.max(0, -net),
   };
 
-  const summary = SECTIONS.map((s) => ({
+  const summary = SECTIONS.filter((s) => !s.info).map((s) => ({
     section: s.id, ar: s.ar, fr: s.fr,
     amount: s.id === 'tva' ? tva.aPayer : sectionTotal(s.id),
   }));
