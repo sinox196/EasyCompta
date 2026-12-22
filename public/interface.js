@@ -1,5 +1,8 @@
 // Pictogrammes du site. Les libellés accessibles restent sur les commandes.
 const paths = {
+  bell: "M4 17h16l-2-4V9a6 6 0 1 0-12 0v4z M10 20q2 3 4 0",
+  star: "M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z",
+  refresh: "M20 10a8 8 0 1 0 0 5 M20 4v6h-6",
   clients: 'M16 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M17 4a4 4 0 0 1 0 7.5 M22 21v-2a5 5 0 0 0-4-5',
   agent: 'M9 5H5a2 2 0 0 0-2 2v13h16v-4 M8 12l3 3L21 5',
   dashboard: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',

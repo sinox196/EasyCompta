@@ -236,7 +236,7 @@ export function autocomplete(input, { source, onPick, minChars = 2, fill = 'valu
   let box = null;
   let items = [];
   let active = -1;
-  const close = () => { box?.remove(); box = null; active = -1; input.setAttribute('aria-expanded', 'false'); };
+  const close = () => { window.removeEventListener('scroll', place, true); box?.remove(); box = null; active = -1; input.setAttribute('aria-expanded', 'false'); };
   const place = () => {
     if (!box) return;
     const r = input.getBoundingClientRect();
@@ -274,6 +274,7 @@ export function autocomplete(input, { source, onPick, minChars = 2, fill = 'valu
     if (!box) {
       box = document.createElement('div');
       box.className = 'ac-box';
+      window.addEventListener('scroll', place, true);
       box.setAttribute('role', 'listbox');
       document.body.appendChild(box);
       input.setAttribute('aria-expanded', 'true');
@@ -296,7 +297,6 @@ export function autocomplete(input, { source, onPick, minChars = 2, fill = 'valu
     else if (e.key === 'ArrowUp') { e.preventDefault(); active = (active - 1 + items.length) % items.length; render(); }
     else if (e.key === 'Enter' && e.shiftKey && secondary && (!secondary.show || secondary.show())) { e.preventDefault(); pickSecondary(items[Math.max(active, 0)]); }
     else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); pick(items[active]); }
-    else if (e.key === 'Escape') close();
+    else if (e.key === 'Escape') { e.preventDefault(); close(); }
   });
-  window.addEventListener('scroll', place, true);
 }

@@ -1,3 +1,6 @@
+import { amountText, bindGrid } from './grid.js';
+import { portfolioModes, portfolioToolbar, portfolioView, cardProgress } from './portfolio.js';
+import { createDesk, deskHeader, applyTheme } from './desk.js';
 import { icon, invoicePreview } from './interface.js';
 import { api, esc, money, fmtDate, fmtDateTime, badge, toast, compressImage, uploadWithProgress, DOC_TYPE_LABELS, STATUS_LABELS as STATUS_TEXT, logo, countUp, downloadExcel, autocomplete } from './common.js';
 
@@ -8,6 +11,27 @@ const state = { user: null, companies: [], companyId: null, plan: null, year: ne
 const embedParams = new URLSearchParams(location.search);
 state.embed = embedParams.get('embed') === '1';
 let pollTimer = null;
+let desk;
+const tabFrame = window.frameElement?.classList.contains('desk-frame') ? window.frameElement : null;
+const emitTab = (name, detail) => tabFrame?.dispatchEvent(new CustomEvent('ec-' + name, { detail }));
+const theme = () => applyTheme(store('ec_theme') || 'auto');
+theme();
+const frameLifetime = new AbortController();
+window.addEventListener('pagehide', () => frameLifetime.abort(), { once: true });
+window.frameElement?.addEventListener('ec-theme', theme, { signal: frameLifetime.signal });
+window.addEventListener('keydown', (event) => {
+  if (!state.user || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
+  event.preventDefault();
+  if (tabFrame) emitTab('search');
+  else desk?.palette();
+});
+if (tabFrame) {
+  document.addEventListener('pointerdown', () => emitTab('content'));
+  document.addEventListener('input', (e) => {
+    if (!e.target.closest('.entry-modal') && e.target.closest('.entry-card, .modal, .decl-form')) e.target.dataset.unsaved = 'true';
+  });
+}
+
 
 function store(key, value) {
   try { if (value === undefined) return localStorage.getItem(key); localStorage.setItem(key, value); } catch { return null; }
@@ -32,18 +56,46 @@ async function boot() {
     state.user = user;
     await loadCompanies();
     renderShell();
-    route();
-  } catch {
-    renderAuth();
+    if (tabFrame) {
+      const month = embedParams.get('month');
+      const monthly = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && Number(month.slice(0,4)) === state.year;
+      if (monthly) {
+        declMonth = month;
+        Object.assign(period, { preset: 'custom', from: month + '-01', to: month + '-' + daysIn(month),
+          journal: ({ bank: 'BQ', saisie: 'saisie' })[embedParams.get('action')] || '' });
+      } else {
+        Object.assign(period, { preset: 'year', from: `${state.year}-01-01`, to: `${state.year}-12-31` });
+      }
+      const status = embedParams.get('status');
+      if (['review', 'error', 'pending', 'done', 'processing'].includes(status)) docFilter = status;
+    }
+    await route();
+    if (tabFrame) {
+      const buttons = { entry: '#new-entry', client: '#new-client', import: '#choose-files' };
+      const action = embedParams.get('action');
+      const button = main()?.querySelector(buttons[action] || '.no-action');
+      if (action === 'import') button?.focus();
+      else button?.click();
+      tabFrame.addEventListener('ec-active', () => {
+        if (document.querySelector('.modal-backdrop, .inline-grid')) return;
+        const page = pageKey(location.hash);
+        if (['clients','dossiers'].includes(page)) softRefresh(viewClients, routeSeq);
+        else if (page === 'dashboard') softRefresh(viewDashboard, routeSeq);
+      }, { signal: frameLifetime.signal });
+    }
+  } catch (err) {
+    if (err.status === 401) return renderAuth();
+    root.innerHTML = '<div class="card" role="alert">Chargement impossible. <button>Réessayer</button></div>';
+    root.querySelector('button').onclick = () => location.reload();
   }
 }
 
 async function loadCompanies() {
   const { companies } = await api('/companies');
   state.companies = companies;
-  state.year = Number(store('ec_year')) || state.year;
-  const saved = state.embed ? Number(embedParams.get('company')) : Number(store('ec_company'));
-  state.companyId = companies.find((c) => c.id === saved)?.id || (state.embed ? null : companies[0]?.id) || null;
+  state.year = (tabFrame && Number(embedParams.get('year'))) || Number(store('ec_year')) || state.year;
+  const saved = state.embed || tabFrame ? Number(embedParams.get('company')) : Number(store('ec_company'));
+  state.companyId = companies.find((c) => c.id === saved)?.id || (state.embed || (tabFrame && saved) ? null : companies[0]?.id) || null;
 }
 
 // Plan comptable : journaux et types (communs) + comptes de la société courante.
@@ -176,7 +228,10 @@ window.addEventListener('hashchange', () => state.user && route());
 // Pas d'inscription libre : le compte administrateur est créé par l'éditeur (fichier licence
 // ou page /licences), les autres par l'administrateur du cabinet.
 function renderAuth() {
-  document.body.classList.remove('peek-open');
+  if (tabFrame) return emitTab('logout');
+  desk = null;
+  state.user = null;
+  document.body.classList.remove('peek-open', 'compact-nav');
   if (state.embed) {
     root.innerHTML = '<p class="muted" style="padding:20px">Session expirée : rechargez la page.</p>';
     return;
@@ -607,17 +662,12 @@ function toggleMenu(open) {
 }
 
 function renderShell() {
-  if (state.embed) {
-    document.body.classList.add('embed');
+  if (state.embed || tabFrame) {
+    document.body.classList.add(state.embed ? 'embed' : 'tab-view');
     root.innerHTML = '<div class="top-loader" id="top-loader"></div><main class="main" id="main"></main>';
     return;
   }
   root.innerHTML = `
-  <div class="mobile-bar">
-    <button class="ghost" id="menu-btn" aria-label="Menu" aria-controls="sidebar" aria-expanded="false">${icon('menu')}</button>
-    ${logo()}
-  </div>
-  <div class="top-loader" id="top-loader"></div>
   <div class="layout">
     <button class="menu-shade" tabindex="-1" aria-label="Fermer le menu"></button>
     <aside class="sidebar" id="sidebar">
@@ -628,7 +678,7 @@ function renderShell() {
       <div class="folder-select">
         <label for="company-search">${state.user.kind === 'client' ? 'Ma société' : 'Dossier client'}</label>
         <div class="company-head"><div class="company-current" id="company-current"></div>
-          <select id="year-select" class="year-select" aria-label="Exercice comptable" title="Exercice comptable"></select></div>
+</div>
         <input type="search" id="company-search" class="company-search" placeholder="Rechercher un dossier…" aria-label="Rechercher un dossier client">
       </div>
       <nav class="nav" id="nav" aria-label="Navigation principale"></nav>
@@ -636,27 +686,27 @@ function renderShell() {
       ${isLocal() && state.config.update && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="${esc(state.config.update.url)}" title="Télécharger l'installateur de la nouvelle version, puis le lancer sur l'ordinateur où EasyCompta est installé">⬆ Nouvelle version ${esc(state.config.update.version)} <span class="count">!</span></a>` : ''}
       ${isLocal() && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="#/licence" title="Licence de la version installée au cabinet">🔑 Licence${localLicense().ok ? '' : ' <span class="count">!</span>'}</a>` : ''}
       ${isLocal() && state.config.backups && state.user.kind !== 'client' ? '<a class="small cabinet-link" href="#/sauvegardes" title="Sauvegardes de la comptabilité">💾 Sauvegardes</a>' : ''}
-      <details class="profile">
-        <summary><span>${esc(state.user.email)}</span></summary>
-        <button class="ghost small" id="side-password">${icon('lock')} Mon mot de passe</button>
-        <button class="ghost small" id="logout">${icon('logout')} Se déconnecter</button>
-      </details>
     </aside>
-    <main class="main" id="main"></main>
+    <div class="desk">${deskHeader(state.user)}</div>
   </div>
   <aside class="peek hidden" id="peek" aria-label="Autre dossier affiché à côté"></aside>
   <button class="peek-handle hidden" id="peek-handle"></button>`;
+  desk = createDesk({ state, items: navItems, company, can, isClient, store, redraw: renderSidebar,
+    openPeek, logout: renderAuth, menu: toggleMenu, home: homePage });
   loadPeekState();
   bindPeekShell();
   root.querySelector('#menu-btn').onclick = () => toggleMenu(!root.querySelector('#sidebar').classList.contains('open'));
-  root.querySelectorAll('#close-menu, .menu-shade, #nav, .sidebar-brand a').forEach((el) => {
+  root.querySelectorAll('#close-menu, .menu-shade, .sidebar-brand a').forEach((el) => {
     el.onclick = (event) => { if (el.id !== 'nav' || event.target.closest('a')) toggleMenu(false); };
   });
   root.querySelector('#side-password')?.addEventListener('click', openPasswordModal);
   root.querySelector('#logout').addEventListener('click', async () => {
     await api('/auth/logout', { method: 'POST' });
-    try { localStorage.removeItem('ec_peek'); } catch { /* stockage indisponible */ }
-    location.hash = '';
+    try {
+      for (const key of Object.keys(sessionStorage)) if (key.startsWith('ec_draft_')) sessionStorage.removeItem(key);
+      localStorage.removeItem('ec_peek');
+    } catch { /* stockage indisponible */ }
+    history.replaceState(null, '', '/');
     renderAuth();
   });
   // Choix du dossier : 2 lettres (nom, matricule fiscal, activité) et les clients
@@ -678,7 +728,10 @@ function renderShell() {
       onPick: (it) => { toggleMenu(false); openPeek({ companyId: it.id }); },
     },
   });
-  root.querySelector('#year-select').addEventListener('change', (e) => setYear(Number(e.target.value)));
+  root.querySelector('#year-select').addEventListener('change', (e) => {
+    const hash = pageKey(location.hash) === 'ledger' ? location.hash : location.hash.split('/').slice(0,2).join('/');
+    desk.open(hash, { year: Number(e.target.value) });
+  });
   renderSidebar();
 }
 
@@ -708,6 +761,8 @@ function setYear(y, rerender = true) {
 
 function switchCompany(id) {
   if (!id || id === state.companyId) return;
+  if (desk) return desk.open(['clients', 'dossiers', 'ledger'].includes(pageKey(location.hash)) ? '#/dashboard' :
+    location.hash.split('/').slice(0, 2).join('/'), { id });
   state.companyId = id;
   store('ec_company', String(id));
   const page = location.hash.replace(/^#\/?/, '').split('/')[0];
@@ -724,6 +779,11 @@ window.addEventListener('keydown', (event) => {
 matchMedia('(max-width: 900px)').addEventListener('change', () => toggleMenu(false));
 
 function renderSidebar() {
+  if (tabFrame) {
+    emitTab('context', { id: state.companyId, year: state.year, hash: location.hash || '#/' + homePage(),
+      user: state.user.id, companies: state.companies });
+    return;
+  }
   const cur = root.querySelector('#company-current');
   if (!cur) return;
   syncPeek();
@@ -740,11 +800,7 @@ function renderSidebar() {
   const page = location.hash.replace(/^#\/?/, '').split('/')[0] || homePage();
   const current = ({ ledger: 'balance', dossiers: 'clients' })[page] || page;
   const counts = { documents: c?.to_review, agent: c?.to_check };
-  root.querySelector('#nav').innerHTML = navItems().map(([id, label]) => {
-    const heading = !isClient() && navSections[id] ? `<span class="nav-section">${navSections[id]}</span>` : '';
-    const counter = counts[id] ? `<span class="count">${Number(counts[id])}</span>` : '';
-    return `${heading}<a href="#/${id}" ${current === id ? 'class="active" aria-current="page"' : ''}>${icon(id)}<span>${label}</span>${counter}</a>`;
-  }).join('');
+  desk?.nav(current, counts, navSections);
 }
 
 function main() {
@@ -754,6 +810,7 @@ function main() {
 let routeSeq = 0; // incrémenté à chaque changement de page
 
 async function route() {
+  if (desk) return desk.open(location.hash || '#/' + homePage());
   routeSeq++;
   clearInterval(pollTimer);
   if (uploadReport && uploadReport.at !== location.hash) uploadReport = null;
@@ -779,7 +836,9 @@ async function route() {
     loader?.classList.remove('on');
   }
   animatePage();
-  window.scrollTo({ top: 0 });
+  const target = main()?.querySelector('.search-target');
+  if (target) target.scrollIntoView({block:'center'});
+  else window.scrollTo({ top: 0 });
 }
 
 // Entrée de page : les blocs apparaissent les uns après les autres, puis les
@@ -919,7 +978,7 @@ function stopPolling() {
   clearInterval(pollTimer);
 }
 async function softRefresh(view, seq) {
-  if (document.hidden || refreshing) return;
+  if (document.hidden || tabFrame?.hidden || refreshing) return;
   refreshing = true;
   const y = window.scrollY;
   try {
@@ -931,7 +990,7 @@ async function softRefresh(view, seq) {
   }
   if (seq !== routeSeq) return;
   window.scrollTo(0, y);
-  refreshCompanyCounts().catch(() => {});
+  if (view !== viewClients) refreshCompanyCounts().catch(() => {});
 }
 
 // Comptes bancaires du plan comptable (532… à 539…) : relevés passés sur le compte choisi.
@@ -1896,6 +1955,7 @@ function setPeekCompany(id) {
 }
 
 function openPeek({ companyId, page } = {}) {
+  if (tabFrame) return emitTab('peek', { companyId, page });
   if (!peekAvailable()) return;
   if (companyId !== undefined) setPeekCompany(companyId);
   if (page) peek.page = safePage(page);
@@ -2031,7 +2091,7 @@ function swapPeek() {
   setPeekCompany(state.companies.some((x) => x.id === leftCompany) ? leftCompany : null);
   peek.page = leftPage;
   savePeek();
-  if (location.hash === target) route(); else location.hash = target;
+  desk.open(target, { id: c.id });
   renderPeek();
   toast(`Vous travaillez maintenant sur ${c.name}`);
 }
@@ -2371,7 +2431,7 @@ function periodForm(withJournal) {
     <div><label for="p-preset">Période</label><select id="p-preset">${PRESETS.map(([k, l]) => `<option value="${k}" ${period.preset === k ? 'selected' : ''}>${k === 'year' ? `Exercice ${state.year}` : l}</option>`).join('')}</select></div>
     <div><label for="p-from">Du</label><input type="date" id="p-from" value="${period.from}"></div>
     <div><label for="p-to">Au</label><input type="date" id="p-to" value="${period.to}"></div>
-    ${withJournal ? `<div><label for="p-journal">Journal</label><select id="p-journal"><option value="">Tous</option>${Object.entries(state.plan.journals).map(([k, l]) => `<option value="${k}" ${period.journal === k ? 'selected' : ''}>${k} — ${esc(l)}</option>`).join('')}</select></div>` : ''}
+    ${withJournal ? `<div><label for="p-journal">Journal</label><select id="p-journal"><option value="">Tous</option><option value="saisie" ${period.journal === 'saisie' ? 'selected' : ''}>Saisie hors banque et à-nouveaux</option>${Object.entries(state.plan.journals).map(([k, l]) => `<option value="${k}" ${period.journal === k ? 'selected' : ''}>${k} — ${esc(l)}</option>`).join('')}</select></div>` : ''}
   </div>`;
 }
 
@@ -2410,17 +2470,19 @@ async function viewJournal() {
   const q = (journalSearch || '').toLowerCase();
   const canBulk = !isClient();
   // Sélection pour la modification en masse : seulement les écritures encore affichées.
-  for (const id of [...journalPick]) if (!entries.some((e) => e.id === id)) journalPick.delete(id);
+  const byId = new Map(entries.map((e) => [e.id, e]));
+  for (const id of [...journalPick]) if (!byId.has(id)) journalPick.delete(id);
+  const targetId = Number(location.hash.split('/')[2]);
   const shown = q
     ? entries.filter((e) => [e.label, e.piece_ref, ...e.lines.flatMap((l) => [l.account, l.label, l.third_party])].join(' ').toLowerCase().includes(q))
     : entries;
   let td = 0, tc = 0;
   const rows = shown.map((e) => {
-    const lines = e.lines.map((l) => {
+    const lines = e.lines.map((l, index) => {
       td += Number(l.debit); tc += Number(l.credit);
-      return `<tr class="${isHumanValidated(e) ? 'human' : ''}"><td></td><td class="mono">${esc(l.account)}</td><td>${esc(l.label)}<div class="small muted">${esc(l.account_label)}${l.third_party ? ` · ${esc(l.third_party)}` : ''}</div></td><td class="num">${Number(l.debit) ? money(l.debit) : ''}</td><td class="num">${Number(l.credit) ? money(l.credit) : ''}</td></tr>`;
+      return `<tr data-line="${index}" data-owner="${e.id}" class="${isHumanValidated(e) ? 'human' : ''}"><td></td><td class="mono">${esc(l.account)}</td><td>${esc(l.label)}<div class="small muted">${esc(l.account_label)}${l.third_party ? ` · ${esc(l.third_party)}` : ''}</div></td><td class="num">${Number(l.debit) ? money(l.debit) : ''}</td><td class="num">${Number(l.credit) ? money(l.credit) : ''}</td></tr>`;
     }).join('');
-    return `<tr class="entry-head ${isHumanValidated(e) ? 'human' : ''}"><td>${canBulk ? `<input type="checkbox" class="j-pick" data-pick="${e.id}" aria-label="Choisir cette écriture"${journalPick.has(e.id) ? ' checked' : ''}> ` : ''}${fmtDate(e.entry_date)}</td><td>${e.journal}${e.mvt ? `<div class="small muted">Mvt ${e.mvt}</div>` : ''}</td><td>${esc(e.label)}${e.piece_ref ? ` <span class="muted small">· Réf. ${esc(e.piece_ref)}</span>` : ''} ${e.document_id ? `<a href="#/documents/${e.document_id}" class="small">pièce</a>` : '<span class="small muted">· saisie manuelle</span>'}</td>
+    return `<tr data-entry-id="${e.id}" class="entry-head ${targetId === e.id ? 'search-target' : ''} ${isHumanValidated(e) ? 'human' : ''}"><td>${canBulk ? `<input type="checkbox" class="j-pick" data-pick="${e.id}" aria-label="Choisir cette écriture"${journalPick.has(e.id) ? ' checked' : ''}> ` : ''}${fmtDate(e.entry_date)}</td><td>${e.journal}${e.mvt ? `<div class="small muted">Mvt ${e.mvt}</div>` : ''}</td><td>${esc(e.label)}${e.piece_ref ? ` <span class="muted small">· Réf. ${esc(e.piece_ref)}</span>` : ''} ${e.document_id ? `<a href="#/documents/${e.document_id}" class="small">pièce</a>` : '<span class="small muted">· saisie manuelle</span>'}</td>
       <td colspan="2" style="text-align:right">${entryBadge(e)} ${isClosedYear(String(e.entry_date).slice(0, 4)) ? '<span class="small muted" title="Exercice clôturé : écriture non modifiable">🔒</span>' : `<button class="ghost small" data-edit="${e.id}" title="Modifier">✎ Modifier</button>`}</td></tr>${lines}`;
   }).join('');
   main().innerHTML = `
@@ -2429,16 +2491,17 @@ async function viewJournal() {
       <button class="primary" id="new-entry" ${isClosedYear() ? 'disabled title="Exercice clôturé"' : ''}>＋ Nouvelle écriture</button>
       <a class="btn" href="/api/companies/${c.id}/export.xlsx?${qs}" download>⬇ Exporter (Excel)</a></div>
     ${closedBanner()}
-    <div class="card" style="margin-bottom:14px"><div class="filters">${periodForm(true)}
+    <div class="card" style="margin-bottom:14px"><div class="filters journal-filters">${periodForm(true)}
       <div><label for="j-search">Rechercher</label><input type="search" id="j-search" placeholder="Libellé, compte, tiers, pièce…" value="${esc(journalSearch)}"></div></div></div>
     ${otherPeriodsHint(totalAll, shown.length, viewJournal)}
-    <div class="card"><div class="table-wrap"><table>
+    <div class="card journal-card"><div class="journal-tip">${icon('edit')} Double-cliquez sur une ligne pour la modifier dans la grille.</div><div class="table-wrap table-scroll"><table>
       <thead><tr><th>${canBulk ? '<input type="checkbox" id="j-all" aria-label="Tout choisir" title="Choisir toutes les écritures affichées"> ' : ''}Date</th><th>Compte</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th></tr></thead>
       <tbody>${rows || `<tr><td colspan="5" class="muted">Aucune écriture${journalSearch ? ` pour « ${esc(journalSearch)} »` : ''} sur la période.</td></tr>`}</tbody>
       <tfoot><tr><td colspan="3">Total (${shown.length} écritures)</td><td class="num">${money(td)}</td><td class="num">${money(tc)}</td></tr></tfoot>
     </table></div></div>
     ${canBulk ? `<div class="let-bar" id="j-bar" hidden><span class="j-info"></span><span class="spacer"></span>
       <button class="small" id="j-replace">⇄ Remplacer un compte</button><button class="small" id="j-addline">＋ Ajouter une ligne</button><button class="ghost small" id="j-none">Désélectionner</button></div>` : ''}`;
+  if (targetId) main().querySelector('.search-target')?.scrollIntoView({block:'center'});
   bindPeriod(viewJournal);
   bindOtherPeriods(viewJournal);
   const search = main().querySelector('#j-search');
@@ -2448,8 +2511,17 @@ async function viewJournal() {
   main().querySelector('#new-entry').addEventListener('click', () => openEntryModal(null, viewJournal));
   bindLedgerImport(c);
   main().querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
-    openEntryModal(entries.find((e) => e.id === Number(b.dataset.edit)), viewJournal);
+    openEntryModal(byId.get(Number(b.dataset.edit)), viewJournal, {}, { row: 0, key: 'account' });
   }));
+  main().querySelectorAll('tr[data-owner]').forEach((row) => {
+    const entry = byId.get(Number(row.dataset.owner));
+    if (isClosedYear(String(entry.entry_date).slice(0,4))) return;
+    row.classList.add('editable-line');
+    row.ondblclick = (event) => {
+      const key = ['account','account','label','debit','credit'][event.target.closest('td')?.cellIndex] || 'account';
+      openEntryModal(entry, viewJournal, {}, { row: Number(row.dataset.line), key });
+    };
+  });
   if (canBulk) bindJournalBulk(c, entries, shown);
 }
 let journalSearch = '';
@@ -2779,7 +2851,11 @@ function bindLedgerImport(c) {
 }
 
 // Saisie manuelle (ou modification) d'une écriture, dans une fenêtre.
-function openEntryModal(entry, onSaved, defaults = {}) {
+function openEntryModal(entry, onSaved, defaults = {}, inline = null) {
+  if (inline && main().querySelector('.inline-grid')) {
+    main().querySelector('.inline-grid').scrollIntoView({block:'start'});
+    return toast('Terminez la modification en cours avant de changer de ligne.');
+  }
   const isNew = !entry;
   const e = entry || {
     journal: 'OD', entry_date: new Date().toISOString().slice(0, 10), label: '', piece_ref: '', status: 'draft',
@@ -2789,7 +2865,7 @@ function openEntryModal(entry, onSaved, defaults = {}) {
   // Ligne d'un modèle : le sens attendu (débit ou crédit) est signalé, le montant reste à saisir.
   const amountIn = (l, k) => `<input class="num${l.side === (k === 'debit' ? 'D' : 'C') ? ' want' : ''}" name="${k}" inputmode="decimal" value="${Number(l[k]) ? Number(l[k]).toFixed(3) : ''}"${l.side === (k === 'debit' ? 'D' : 'C') ? ' placeholder="montant"' : ''} aria-label="${k === 'debit' ? 'Débit' : 'Crédit'}">`;
   const lineRow = (l = {}) => `
-    <tr${l.side ? ` data-side="${l.side}"` : ''}>
+    <tr${l.side ? ` data-side="${esc(l.side)}"` : ''}>
       <td class="e-acc"><input class="mono" name="account" value="${esc(l.account)}" placeholder="ex. 626" aria-label="Compte"></td>
       <td>${accLabelInput(l)}<input name="label" value="${esc(l.label)}" placeholder="Libellé" aria-label="Libellé"><input type="hidden" name="third_party" value="${esc(l.third_party || '')}"></td>
       <td class="e-amt">${amountIn(l, 'debit')}</td>
@@ -2826,7 +2902,15 @@ function openEntryModal(entry, onSaved, defaults = {}) {
         </div>
       </div>
     </div>`;
-  document.body.appendChild(wrap);
+  if (inline) {
+    wrap.className = 'inline-grid';
+    wrap.firstElementChild.removeAttribute('aria-modal');
+    main().querySelector('.journal-card').before(wrap);
+    wrap.scrollIntoView({block:'start'});
+    main().querySelectorAll('#new-entry,[data-edit],#gl-import,.filters input,.filters select,.j-pick,#j-all,#j-bar button,#gl-undo').forEach((el) => {
+      if (!el.disabled) { el.disabled = true; el.dataset.gridDisabled = '1'; }
+    });
+  } else document.body.appendChild(wrap);
   const tbody = wrap.querySelector('tbody');
   const parse = (v) => Math.round(parseFloat(String(v || '0').replace(/\s/g, '').replace(',', '.')) * 1000) || 0;
   const totals = () => {
@@ -2871,15 +2955,40 @@ function openEntryModal(entry, onSaved, defaults = {}) {
   };
   lineLabels().forEach(bindLabel);
   head.addEventListener('input', () => { headSource = null; syncLines(); });
-  const close = () => wrap.remove();
+  const makeRow = (row) => {
+    tbody.insertAdjacentHTML('beforeend',lineRow(row));
+    const tr = tbody.lastElementChild;
+    bindRow(tr);
+    bindLabel(tr.querySelector('[name=label]'));
+    return tr;
+  };
+  const grid = bindGrid(wrap, {
+    makeRow, recompute, setAccount: setAccLabel,
+    sync: () => {
+      headSource = null;
+      lineLabels().forEach((input) => { input.dataset.sync = !input.value || input.value === head.value ? '1' : '0'; });
+    },
+    draftKey: isNew && !Object.keys(defaults).length ? `ec_draft_${state.user.id}_${state.companyId}_${state.year}` : null,
+  });
+  const escapeEditor = (ev) => {
+    if (ev.key === 'Escape' && !ev.defaultPrevented && wrap.isConnected) close();
+  };
+  const close = (saved = false) => {
+    if (saved !== true && wrap.dataset.unsaved === 'true' && !confirm('Abandonner les modifications de cette écriture ?')) return;
+    grid.discard();
+    document.removeEventListener('keydown', escapeEditor);
+    wrap.remove();
+    if (inline) main().querySelectorAll('[data-grid-disabled]').forEach((el) => {
+      el.disabled = false;
+      delete el.dataset.gridDisabled;
+    });
+  };
   wrap.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', close));
   wrap.addEventListener('click', (ev) => { if (ev.target === wrap) close(); });
-  document.addEventListener('keydown', function esc(ev) { if (ev.key === 'Escape') { close(); document.removeEventListener('keydown', esc); } });
+  document.addEventListener('keydown', escapeEditor);
   const addLine = () => {
     const prev = lineLabels().pop();
-    tbody.insertAdjacentHTML('beforeend', lineRow({ label: head.value || prev?.value || '' }));
-    bindRow(tbody.lastElementChild);
-    bindLabel(tbody.lastElementChild.querySelector('[name=label]'));
+    makeRow({ label: head.value || prev?.value || '' });
     tbody.lastElementChild.querySelector('[name=account]').focus();
   };
   wrap.querySelector('[data-add]').addEventListener('click', addLine);
@@ -2893,7 +3002,7 @@ function openEntryModal(entry, onSaved, defaults = {}) {
     const tr = ev.target.closest('tr');
     const next = tr.nextElementSibling;
     if (next) next.querySelector('[name=account]').focus();
-    else addLine();
+    else wrap.querySelector('[data-add]').click();
   });
 
   // --- Écritures modèles : comptes et libellés enregistrés, on ne saisit que les montants. ---
@@ -3026,17 +3135,21 @@ function openEntryModal(entry, onSaved, defaults = {}) {
     if (!confirm('Supprimer cette écriture ?')) return;
     await api(`/entries/${e.id}`, { method: 'DELETE' });
     toast('Écriture supprimée');
-    close();
+    close(true);
     onSaved?.();
   });
-  wrap.querySelector('[data-save]').addEventListener('click', async () => {
+  wrap.querySelector('[data-save]').addEventListener('click', async (event) => {
+    if (!grid.validate()) return;
+    const { d, c } = totals();
+    if (!d || d !== c) return toast('Vérifiez les totaux débit et crédit avant de valider.', 'error');
+    const submit = event.currentTarget;
     const lines = [...tbody.querySelectorAll('tr')].map((tr) => ({
       account: tr.querySelector('[name=account]').value.trim(),
       label: tr.querySelector('[name=label]').value,
       third_party: tr.querySelector('[name=third_party]').value,
       account_label: tr.querySelector('.acc-label').value.trim(),
-      debit: tr.querySelector('[name=debit]').value.replace(',', '.'),
-      credit: tr.querySelector('[name=credit]').value.replace(',', '.'),
+      debit: amountText(tr.querySelector('[name=debit]').value),
+      credit: amountText(tr.querySelector('[name=credit]').value),
     })).filter((l) => l.account || Number(l.debit) || Number(l.credit));
     const body = {
       journal: wrap.querySelector('[name=journal]').value,
@@ -3049,20 +3162,27 @@ function openEntryModal(entry, onSaved, defaults = {}) {
     };
     if (!headCtl.check()) return;
     if (!confirmNewAccounts(lines)) return;
+    submit.disabled = true;
     try {
       const r = isNew
         ? await api(`/companies/${state.companyId}/entries`, { method: 'POST', body })
         : await api(`/entries/${e.id}`, { method: 'PUT', body });
       toast(isNew ? 'Écriture enregistrée' : 'Écriture modifiée');
       await afterAccountsSync(r);
-      close();
+      close(true);
       onSaved?.();
       if (!isNew) proposeSimilarChanges({ before: e.lines || [], entry: { ...e, ...(r.entry || {}), id: e.id, lines: r.entry?.lines || lines }, onApplied: () => onSaved?.() });
     } catch (err) {
       toast(err.message, 'error');
-    }
+    } finally { submit.disabled = false; }
   });
   recompute();
+  if (inline) {
+    const target = tbody.rows[inline.row]?.querySelector(`[name="${inline.key}"]`);
+    target?.focus();
+    target?.select();
+    return;
+  }
   wrap.querySelector(isNew ? (wrap.querySelector('[name=e_day]').value ? '.head [name=label]' : '[name=e_day]') : '[data-save]').focus();
 }
 
@@ -3728,7 +3848,7 @@ function updateBanner() {
 // La version publiée est apprise par le serveur toutes les 10 minutes : relue ici
 // régulièrement (pages ouvertes toute la journée).
 setInterval(async () => {
-  if (!isLocal() || !state.user) return;
+  if (!isLocal() || !state.user || desk) return;
   const had = state.config?.update?.version;
   const cfg = await api('/config').catch(() => null);
   if (!cfg) return;
@@ -4890,8 +5010,21 @@ function sinceText(date) {
   return `Dernier document il y a ${days} j`;
 }
 
+let portfolioMonth = '';
+let portfolioSeq = 0;
 async function viewClients() {
-  await refreshCompanyCounts();
+  const seq = ++portfolioSeq;
+  if (!portfolioMonth.startsWith(state.year + '-')) {
+    const now = new Date();
+    portfolioMonth = state.year + '-' + (state.year === now.getFullYear() ? String(now.getMonth()+1).padStart(2,'0') : state.year < now.getFullYear() ? '12' : '01');
+  }
+  const modeKey = 'ec_portfolio_' + state.user.id;
+  let mode = portfolioModes.includes(store(modeKey)) ? store(modeKey) : 'cards';
+  const month = portfolioMonth;
+  const [, data] = await Promise.all([refreshCompanyCounts(), api('/portfolio?month=' + month).catch(() => null)]);
+  if (seq !== portfolioSeq || !['clients','dossiers'].includes(pageKey(location.hash))) return;
+  const monthly = new Map(data?.rows.map((r) => [r.id, r]));
+  if (!data) mode = 'cards';
   const list = state.companies;
   const cabinet = list.filter((c) => c.role !== 'client');
   const total = (k) => cabinet.reduce((sum, c) => sum + (c[k] || 0), 0);
@@ -4902,7 +5035,9 @@ async function viewClients() {
       .filter((c) => !q || [c.name, c.matricule_fiscal, c.activity].join(' ').toLowerCase().includes(q))
       .filter((c) => !clientsFilter.only || (clientsFilter.only === 'todo' ? c.to_review || c.errors : !c.last_30_days))
       .sort((a, b) => (b.to_review + b.errors) - (a.to_review + a.errors) || a.name.localeCompare(b.name));
-    main().querySelector('#client-grid').innerHTML = shown.map((c) => `
+    const grid = main().querySelector('#client-grid');
+    grid.className = mode === 'cards' ? 'client-grid' : 'tracking';
+    grid.innerHTML = shown.length && mode !== 'cards' ? portfolioView(shown, monthly, mode) : shown.map((c) => `
       <div class="card client-card hoverable ${c.id === state.companyId ? 'current' : ''}">
         <div class="row" style="align-items:flex-start;flex-wrap:nowrap">
           <div class="client-avatar" aria-hidden="true">${esc(c.name.trim().slice(0, 2).toUpperCase())}</div>
@@ -4921,6 +5056,7 @@ async function viewClients() {
           <span class="muted">${c.documents} document${c.documents > 1 ? 's' : ''}</span>
         </div>
         <div class="small muted">${sinceText(c.last_document)} · ${c.client_users ? `${c.client_users} accès client` : 'Client pas encore invité'}</div>
+        ${data ? cardProgress(c, monthly.get(c.id)) : ''}
         <div class="client-actions">
           <button class="primary small" data-open="${c.id}">Ouvrir ${icon('arrow')}</button>
           <button class="small" data-side="${c.id}" title="Ouvrir à côté du dossier actuel">${icon('split')} À côté</button>
@@ -4932,7 +5068,13 @@ async function viewClients() {
       b.classList.toggle('active', selected);
       b.setAttribute('aria-pressed', String(selected));
     });
+    grid.querySelectorAll('[data-task]').forEach((b) => b.onclick = () => {
+      const task = Number(b.dataset.task);
+      emitTab('open', { id: Number(b.dataset.company), hash: task === 2 ? '#/declaration' : '#/journal',
+        month, action: ['saisie','bank','declaration'][task] });
+    });
     main().querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => {
+      if (tabFrame) return emitTab('open', { id: Number(b.dataset.open), hash: '#/dashboard' });
       state.companyId = Number(b.dataset.open);
       store('ec_company', String(state.companyId));
       location.hash = '#/dashboard';
@@ -4954,7 +5096,22 @@ async function viewClients() {
       <div class="input-icon">${icon('search')}<input aria-label="Rechercher un client" type="search" id="client-q" placeholder="Nom, matricule fiscal ou activité…" value="${esc(clientsFilter.q)}"></div>
       <div class="chip-filter">${[['', 'Tous'], ['todo', 'À traiter'], ['quiet', 'Sans document récent']].map(([k, l]) => `<button class="small" data-only="${k}">${l}</button>`).join('')}</div>
     </div></div>
+    ${data ? portfolioToolbar(state.year,month,mode) : '<p class="alert warn">Suivi mensuel indisponible. <button id="portfolio-refresh">Réessayer</button></p>'}
     <div class="client-grid" id="client-grid"></div>`;
+  main().querySelector('#portfolio-month')?.addEventListener('change', (e) => {
+    portfolioMonth = e.target.value;
+    viewClients();
+  });
+  main().querySelector('#portfolio-refresh').onclick = () => viewClients();
+  main().querySelectorAll('[data-mode]').forEach((button) => button.onclick = () => {
+    mode = button.dataset.mode;
+    store(modeKey, mode);
+    main().querySelectorAll('[data-mode]').forEach((b) => {
+      b.classList.toggle('active', b === button);
+      b.setAttribute('aria-pressed', String(b === button));
+    });
+    render();
+  });
   render();
   const qi = main().querySelector('#client-q');
   qi.addEventListener('input', () => { clientsFilter.q = qi.value; render(); });

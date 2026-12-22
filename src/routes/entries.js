@@ -42,13 +42,18 @@ function periodFilter(req, params, alias = 'e', { opening = false } = {}) {
   return sql;
 }
 
+function journalFilter(req, params) {
+  const where = 'e.company_id = $1' + periodFilter(req, params);
+  const journal = req.query.journal;
+  if (journal === 'saisie') return where + " AND e.journal NOT IN ('BQ','AN') AND e.opening IS NULL";
+  if (!Object.hasOwn(JOURNALS, journal)) return where;
+  params.push(journal);
+  return where + ` AND e.journal = $${params.length}`;
+}
+
 entriesRouter.get('/companies/:companyId/entries', loadCompany, async (req, res) => {
   const params = [req.company.id];
-  let where = 'e.company_id = $1' + periodFilter(req, params);
-  if (JOURNALS[req.query.journal]) {
-    params.push(req.query.journal);
-    where += ` AND e.journal = $${params.length}`;
-  }
+  const where = journalFilter(req, params);
   const { rows: all } = await query('SELECT count(*)::int AS n FROM entries WHERE company_id = $1', [req.company.id]);
   res.json({ entries: await entriesWithLines(where, params), total_all: all[0].n });
 });
@@ -545,7 +550,7 @@ export function companyHeader(company) {
 // Journal des écritures en Excel : une ligne d'en-tête par écriture puis ses lignes, comme à l'écran.
 entriesRouter.get('/companies/:companyId/export.xlsx', loadCompany, async (req, res) => {
   const params = [req.company.id];
-  const where = 'e.company_id = $1' + periodFilter(req, params);
+  const where = journalFilter(req, params);
   const entries = await entriesWithLines(where, params);
   const rows = [];
   let lines = 0;
