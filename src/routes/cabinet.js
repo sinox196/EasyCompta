@@ -2,7 +2,7 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import { query, withTransaction } from '../db.js';
-import { requireAuth } from '../auth.js';
+import { requireAuth, requirePerm, cleanPerms, PERMISSIONS } from '../auth.js';
 import { createPasswordReset } from './auth.js';
 import bcrypt from 'bcryptjs';
 import { AGENT_LEVELS } from '../agent.js';
@@ -38,7 +38,8 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-cabinetRouter.use('/cabinet', requireAuth, requireCabinetUser);
+cabinetRouter.use('/cabinet', requireAuth, requireCabinetUser, requirePerm('cabinet', 'read'));
+const requireWrite = requirePerm('cabinet', 'write');
 
 cabinetRouter.get('/cabinet', async (req, res) => {
   const cab = req.user.cabinet_id;
@@ -50,7 +51,7 @@ cabinetRouter.get('/cabinet', async (req, res) => {
   );
   // Travail de chacun ce mois-ci, sur les dossiers du cabinet.
   const { rows: members } = await query(
-    `SELECT u.id, u.name, u.email, u.cabinet_role AS role, u.created_at,
+    `SELECT u.id, u.name, u.email, u.cabinet_role AS role, u.cabinet_perms, u.created_at,
             (SELECT count(*) FROM documents d JOIN companies c ON c.id = d.company_id
               WHERE d.user_id = u.id AND c.cabinet_id = $1 AND d.parent_id IS NULL
                 AND d.created_at >= date_trunc('month', now()))::int AS documents_month,
@@ -68,8 +69,12 @@ cabinetRouter.get('/cabinet', async (req, res) => {
       ORDER BY u.cabinet_role, u.name, u.email`,
     [cab]
   );
+  for (const m of members) {
+    m.perms = m.role === 'admin' ? null : cleanPerms(m.cabinet_perms);
+    delete m.cabinet_perms;
+  }
   let invitations = [];
-  if (req.user.cabinet_role === 'admin') {
+  if (req.user.perms.cabinet === 'write') {
     const { rows } = await query(
       `SELECT token, role, label, expires_at, created_at FROM cabinet_invitations
         WHERE cabinet_id = $1 AND used_at IS NULL AND expires_at > now() ORDER BY created_at DESC`,
@@ -80,10 +85,11 @@ cabinetRouter.get('/cabinet', async (req, res) => {
   }
   // Version installée : nombre d'utilisateurs permis par la licence.
   const seats = LOCAL ? { limit: licenseSeats(), used: await cabinetUserCount() } : null;
-  res.json({ cabinet: cabinet[0], me: { id: req.user.id, role: req.user.cabinet_role }, members, invitations, seats });
+  const permissions = Object.fromEntries(Object.entries(PERMISSIONS).map(([k, p]) => [k, { label: p.label, values: p.values || null }]));
+  res.json({ cabinet: cabinet[0], me: { id: req.user.id, role: req.user.cabinet_role, perms: req.user.perms }, members, invitations, seats, permissions });
 });
 
-cabinetRouter.put('/cabinet', requireAdmin, async (req, res) => {
+cabinetRouter.put('/cabinet', requireWrite, async (req, res) => {
   const name = String(req.body?.name || '').trim().slice(0, 120);
   if (!name) return res.status(400).json({ error: 'Nom du cabinet obligatoire' });
   await query('UPDATE cabinets SET name = $2 WHERE id = $1', [req.user.cabinet_id, name]);
@@ -125,11 +131,12 @@ cabinetRouter.get('/cabinet/activity', async (req, res) => {
 
 // Compte créé directement par l'administrateur (nom, email, mot de passe à transmettre au
 // collaborateur, qui pourra le changer). Version installée : limite de la licence.
-cabinetRouter.post('/cabinet/members', requireAdmin, async (req, res) => {
+cabinetRouter.post('/cabinet/members', requireWrite, async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const name = String(req.body?.name || '').trim().slice(0, 120);
   const password = String(req.body?.password || '');
-  const role = CABINET_ROLES[req.body?.role] ? req.body.role : 'member';
+  // Seul un administrateur peut créer un autre administrateur.
+  const role = CABINET_ROLES[req.body?.role] && (req.body.role !== 'admin' || req.user.cabinet_role === 'admin') ? req.body.role : 'member';
   if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'Email invalide' });
   if (password.length < 8) return res.status(400).json({ error: 'Mot de passe : 8 caractères minimum' });
   const { rows: exists } = await query('SELECT 1 FROM users WHERE email = $1', [email]);
@@ -147,13 +154,13 @@ cabinetRouter.post('/cabinet/members', requireAdmin, async (req, res) => {
   res.json({ user: rows[0] });
 });
 
-cabinetRouter.post('/cabinet/invitations', requireAdmin, async (req, res) => {
+cabinetRouter.post('/cabinet/invitations', requireWrite, async (req, res) => {
   try {
     await checkSeat();
   } catch (err) {
     return res.status(err.status || 403).json({ error: err.message });
   }
-  const role = CABINET_ROLES[req.body?.role] ? req.body.role : 'member';
+  const role = CABINET_ROLES[req.body?.role] && (req.body.role !== 'admin' || req.user.cabinet_role === 'admin') ? req.body.role : 'member';
   const label = String(req.body?.label || '').trim().slice(0, 120);
   const token = crypto.randomBytes(18).toString('base64url');
   const expires = new Date(Date.now() + INVITE_DAYS * 24 * 3600 * 1000);
@@ -166,7 +173,7 @@ cabinetRouter.post('/cabinet/invitations', requireAdmin, async (req, res) => {
   res.json({ token, url, qr, role, expires_at: expires });
 });
 
-cabinetRouter.delete('/cabinet/invitations/:token', requireAdmin, async (req, res) => {
+cabinetRouter.delete('/cabinet/invitations/:token', requireWrite, async (req, res) => {
   await query('DELETE FROM cabinet_invitations WHERE token = $1 AND cabinet_id = $2', [req.params.token, req.user.cabinet_id]);
   res.json({ ok: true });
 });
@@ -185,8 +192,19 @@ cabinetRouter.put('/cabinet/members/:userId', requireAdmin, async (req, res) => 
   res.json({ ok: true });
 });
 
+// Droits d'un collaborateur (les administrateurs ont tous les droits).
+cabinetRouter.put('/cabinet/members/:userId/permissions', requireAdmin, async (req, res) => {
+  const id = Number(req.params.userId);
+  const { rows } = await query('SELECT id, cabinet_role FROM users WHERE id = $1 AND cabinet_id = $2', [id, req.user.cabinet_id]);
+  if (!rows[0]) return res.status(404).json({ error: 'Utilisateur introuvable dans ce cabinet' });
+  if (rows[0].cabinet_role === 'admin') return res.status(400).json({ error: 'Un administrateur a tous les droits.' });
+  const perms = cleanPerms(req.body?.perms);
+  await query('UPDATE users SET cabinet_perms = $2 WHERE id = $1', [id, JSON.stringify(perms)]);
+  res.json({ ok: true, perms });
+});
+
 // Agent de traitement : niveau d'autonomie et suggestions par l'IA, pour tout le cabinet.
-cabinetRouter.put('/cabinet/agent', requireAdmin, async (req, res) => {
+cabinetRouter.put('/cabinet/agent', requireWrite, async (req, res) => {
   const level = AGENT_LEVELS[req.body?.level] ? req.body.level : null;
   if (!level) return res.status(400).json({ error: 'Niveau inconnu' });
   await query('UPDATE cabinets SET agent_level = $2, agent_ai = $3 WHERE id = $1', [req.user.cabinet_id, level, req.body?.ai !== false]);

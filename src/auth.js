@@ -36,7 +36,7 @@ export async function requireAuth(req, res, next) {
     const payload = jwt.verify(token, secret);
     if ((payload.t || payload.iat * 1000) < notBefore) return res.status(401).json({ error: 'Sauvegarde restaurée : reconnectez-vous' });
     const { rows } = await query(
-      `SELECT u.id, u.email, u.name, u.kind, u.cabinet_id, u.cabinet_role, cb.name AS cabinet_name, u.password_changed_at
+      `SELECT u.id, u.email, u.name, u.kind, u.cabinet_id, u.cabinet_role, u.cabinet_perms, cb.name AS cabinet_name, u.password_changed_at
          FROM users u LEFT JOIN cabinets cb ON cb.id = u.cabinet_id WHERE u.id = $1`,
       [payload.uid]
     );
@@ -45,6 +45,8 @@ export async function requireAuth(req, res, next) {
     const changed = rows[0].password_changed_at;
     delete rows[0].password_changed_at;
     if (changed && Math.floor(changed.getTime() / 1000) > payload.iat) return res.status(401).json({ error: 'Mot de passe modifié : reconnectez-vous' });
+    rows[0].perms = userPerms(rows[0]);
+    delete rows[0].cabinet_perms;
     req.user = rows[0];
     req.device = payload.device;
     next();
@@ -97,6 +99,46 @@ export async function loadCompany(req, res, next) {
   req.role = company.role;
   req.company = company;
   next();
+}
+
+// Droits d'un collaborateur du cabinet, donnés par l'administrateur (qui a tous les droits).
+//  cabinet : page « Mon cabinet » — 'none', 'read' (équipe et activité) ou 'write'
+//            (renommer, réglages de l'agent, créer des comptes et invitations de collaborateurs) ;
+//  clients_create / clients_delete : créer / supprimer des dossiers clients ;
+//  closure : clôturer et rouvrir les exercices.
+export const PERMISSIONS = {
+  cabinet: { label: 'Mon cabinet', values: ['none', 'read', 'write'], default: 'none' },
+  clients_create: { label: 'Créer des dossiers clients', default: true },
+  clients_delete: { label: 'Supprimer des dossiers clients', default: false },
+  closure: { label: 'Clôturer / rouvrir les exercices', default: false },
+};
+export function cleanPerms(raw = {}) {
+  const out = {};
+  for (const [k, p] of Object.entries(PERMISSIONS)) {
+    const v = raw?.[k];
+    out[k] = p.values ? (p.values.includes(v) ? v : p.default) : (typeof v === 'boolean' ? v : p.default);
+  }
+  return out;
+}
+export function userPerms(user) {
+  if (user.kind === 'client') return { cabinet: 'none', clients_create: false, clients_delete: false, closure: false };
+  if (user.cabinet_role === 'admin' || !user.cabinet_id) return { cabinet: 'write', clients_create: true, clients_delete: true, closure: true };
+  return cleanPerms(user.cabinet_perms);
+}
+const PERM_ERRORS = {
+  cabinet: 'Accès à « Mon cabinet » non autorisé : demandez-le à un administrateur du cabinet.',
+  clients_create: 'Création de dossiers clients non autorisée : demandez ce droit à un administrateur du cabinet.',
+  clients_delete: 'Suppression de dossiers clients non autorisée : demandez ce droit à un administrateur du cabinet.',
+  closure: 'Clôture et réouverture des exercices non autorisées : demandez ce droit à un administrateur du cabinet.',
+};
+// requirePerm('closure') ; requirePerm('cabinet', 'write') pour une valeur précise.
+export function requirePerm(name, level = null) {
+  return (req, res, next) => {
+    const v = req.user?.perms?.[name];
+    const ok = level ? (v === level || (level === 'read' && v === 'write')) : (v === true || (typeof v === 'string' && v !== 'none'));
+    if (!ok) return res.status(403).json({ error: level === 'write' ? 'Modification de « Mon cabinet » non autorisée : vous avez un accès en lecture seule.' : PERM_ERRORS[name] });
+    next();
+  };
 }
 
 export function requireCabinet(req, res, next) {

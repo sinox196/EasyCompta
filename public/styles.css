@@ -911,3 +911,8 @@ b.lettre { color: var(--primary); letter-spacing: .03em; }
 .alert.closed-year { background: var(--surface-2); color: var(--navy-soft); border-color: var(--border); margin-bottom: 14px; }
 .closure-card.is-closed { border-left: 4px solid var(--navy-soft); }
 @media (prefers-color-scheme: dark) { .alert.closed-year { color: var(--text); } .closure-card.is-closed { border-left-color: var(--primary); } }
+
+/* Droits des collaborateurs */
+.perm-table th.center, .perm-table td.center { text-align: center; }
+.perm-table select { width: auto; }
+.perm-table input[type=checkbox] { width: 18px; height: 18px; }

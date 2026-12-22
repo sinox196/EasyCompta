@@ -551,7 +551,9 @@ const CLIENT_NAV = [
 ];
 const isClient = () => company()?.role === 'client' || (state.user?.kind === 'client' && !state.companies.some((c) => c.role !== 'client'));
 const isCabinetAdmin = () => state.user?.cabinet_role === 'admin';
-const navItems = () => (isClient() ? CLIENT_NAV : NAV.filter(([id]) => id !== 'cabinet' || isCabinetAdmin()));
+// Droits donnés par l'administrateur du cabinet (un administrateur a tous les droits).
+const can = (perm) => { const v = state.user?.perms?.[perm]; return v === true || (typeof v === 'string' && v !== 'none'); };
+const navItems = () => (isClient() ? CLIENT_NAV : NAV.filter(([id]) => id !== 'cabinet' || can('cabinet')));
 
 const NAV = [
   ['clients', '👥 Mes clients'],
@@ -571,7 +573,7 @@ const NAV = [
   ['tva', 'TVA de l\'année'],
   ['telephone', 'Connecter mon téléphone'],
   ['aide', 'Comment ça marche ?'],
-  ['cabinet', '🏢 Mon cabinet'], // administrateurs seulement (voir navItems)
+  ['cabinet', '🏢 Mon cabinet'], // selon les droits (voir navItems)
 ];
 
 function renderShell() {
@@ -719,7 +721,7 @@ async function route() {
   renderSidebar();
   if (!state.companyId && !['clients', 'dossiers', 'aide', 'cabinet', 'licence', 'sauvegardes'].includes(page)) { await viewNoCompany(); licenseBanner(page); return; }
   if (isClient() && !CLIENT_NAV.some(([id]) => id === page) && page !== 'documents') { location.hash = '#/dashboard'; return; }
-  if (page === 'cabinet' && !isCabinetAdmin()) { location.hash = '#/dashboard'; return; }
+  if (page === 'cabinet' && !can('cabinet')) { location.hash = '#/dashboard'; return; }
   const loader = root.querySelector('#top-loader');
   loader?.classList.add('on');
   const views = { dashboard: viewDashboard, documents: arg ? () => viewDocument(Number(arg)) : viewDocuments, journal: viewJournal, balance: viewBalance, ledger: () => viewLedger(arg), tva: viewTva, declaration: viewDeclaration, 'declaration-config': viewDeclarationConfig, echeancier: viewEcheancier, etats: viewEtats, immobilisations: viewImmobilisations, controles: viewControles, plan: viewPlanComptable, ouverture: viewOuverture, telephone: viewPhone, clients: viewClients, dossiers: viewClients, cabinet: viewCabinet, agent: viewAgent, aide: viewHelp, licence: viewLicence, sauvegardes: viewBackups };
@@ -3842,9 +3844,10 @@ async function viewOuverture() {
       ${closedHere
         ? `<p class="small">Clôturé le ${fmtDateTime(closure.closed_at)}${closure.closed_by ? ` par ${esc(closure.closed_by)}` : ''}. Aucune écriture datée de ${state.year} ne peut plus être ajoutée, modifiée ni supprimée (saisie, documents scannés, imports), et ses à-nouveaux ne bougent plus. Lettrage et consultation restent possibles.</p>
            <div class="row"><a class="btn small ghost" href="#/ouverture" id="cl-next">Voir les à-nouveaux ${state.year + 1}</a>
-             <button class="small" id="cl-reopen">🔓 Rouvrir l'exercice ${state.year}</button></div>`
+             ${can('closure') ? `<button class="small" id="cl-reopen">🔓 Rouvrir l'exercice ${state.year}</button>` : ''}</div>`
         : `<p class="small muted">La clôture fige l'exercice : plus aucune écriture de ${state.year} ne peut être ajoutée, modifiée ni supprimée, et aucun document daté de ${state.year} n'est plus passé en écriture. Les soldes au 31/12/${state.year} sont repris aussitôt en <b>à-nouveaux ${state.year + 1}</b>. Toutes les écritures « À vérifier » de ${state.year} doivent être validées avant. L'exercice peut être rouvert si besoin.</p>
-           <div class="row"><button class="primary" id="cl-close">🔒 Clôturer l'exercice ${state.year}</button></div>`}
+           ${can('closure') ? `<div class="row"><button class="primary" id="cl-close">🔒 Clôturer l'exercice ${state.year}</button></div>`
+             : '<p class="small muted">🔐 La clôture est réservée aux utilisateurs qui en ont le droit : demandez-le à un administrateur du cabinet.</p>'}`}
       <div id="cl-result"></div>
     </div>` : ''}
     <div class="card" style="margin-bottom:16px">
@@ -4803,7 +4806,7 @@ async function viewClients() {
   };
   main().innerHTML = `
     <div class="page-head"><h1>Mes clients</h1><span class="muted">${cabinet.length} dossier(s)</span><span class="spacer"></span>
-      <button class="primary" id="new-client">＋ Nouveau client</button></div>
+      ${can('clients_create') ? '<button class="primary" id="new-client">＋ Nouveau client</button>' : ''}</div>
     <div class="kpis" style="margin-bottom:16px">
       <div class="card kpi hero"><div class="label">Clients</div><div class="value" data-count="${cabinet.length}">${cabinet.length}</div></div>
       <div class="card kpi hoverable"><div class="label">Documents à vérifier</div><div class="value" style="color:var(--warn)" data-count="${total('to_review')}">${total('to_review')}</div></div>
@@ -4820,7 +4823,7 @@ async function viewClients() {
   qi.addEventListener('input', () => { clientsFilter.q = qi.value; render(); });
   autocomplete(qi, { source: () => cabinet.map((c) => ({ value: '', label: c.name, hint: c.matricule_fiscal || '', fill: c.name })) });
   main().querySelectorAll('[data-only]').forEach((b) => b.addEventListener('click', () => { clientsFilter.only = b.dataset.only; render(); }));
-  main().querySelector('#new-client').addEventListener('click', () => openClientModal(null));
+  main().querySelector('#new-client')?.addEventListener('click', () => openClientModal(null));
 }
 
 function openClientModal(c) {
@@ -4836,7 +4839,7 @@ function openClientModal(c) {
       </div>
       <p class="small muted">Chaque client a son propre dossier : ses documents, son plan comptable et sa comptabilité sont séparés des autres.</p>
       <div class="row"><span class="spacer"></span>
-        ${!isNew && c.role === 'owner' ? '<button type="button" class="danger ghost" id="cf-delete">Supprimer le dossier</button>' : ''}
+        ${!isNew && (c.cabinet_id ? can('clients_delete') : c.role === 'owner') ? '<button type="button" class="danger ghost" id="cf-delete">Supprimer le dossier</button>' : ''}
         <button type="button" data-close>Annuler</button><button class="primary">${isNew ? 'Créer le dossier' : 'Enregistrer'}</button></div>
     </form>`, { width: 760 });
   m.el.querySelector('#client-form').addEventListener('submit', async (e) => {
@@ -5206,16 +5209,31 @@ async function viewCabinet() {
     api('/agent/levels').catch(() => null),
   ]);
   if (seq !== routeSeq) return;
-  const { cabinet, me, members, invitations, seats } = data;
+  const { cabinet, me, members, invitations, seats, permissions = {} } = data;
   const levels = lv?.levels;
   const level = cabinet.agent_level || 'auto';
   const full = seats?.limit && seats.used >= seats.limit;
   const admin = me.role === 'admin';
+  const write = me.perms?.cabinet === 'write'; // administrateur, ou collaborateur avec accès en modification
+  const roleChoices = Object.entries(CAB_ROLES).filter(([k]) => admin || k !== 'admin');
   const sum = (k) => members.reduce((a, m) => a + (m[k] || 0), 0);
   const nameOf = (m) => esc(m.name || m.email);
+  const CAB_ACCESS = { none: 'Aucun accès', read: 'Lecture', write: 'Lecture et modification' };
+  const permCols = Object.entries(permissions);
+  const staff = members.filter((m) => m.role !== 'admin');
+  const permCell = (m, k, p) => {
+    const v = m.perms[k];
+    if (p.values) {
+      return admin ? `<select class="cab-perm" data-perm="${k}" aria-label="${esc(p.label)} : ${nameOf(m)}">${p.values.map((x) => `<option value="${x}" ${v === x ? 'selected' : ''}>${CAB_ACCESS[x] || x}</option>`).join('')}</select>`
+        : esc(CAB_ACCESS[v] || v);
+    }
+    return admin ? `<input type="checkbox" class="cab-perm" data-perm="${k}" aria-label="${esc(p.label)} : ${nameOf(m)}" ${v ? 'checked' : ''}>`
+      : (v ? '<span class="pos">✓</span>' : '<span class="muted">—</span>');
+  };
   main().innerHTML = `
     <div class="page-head"><h1>🏢 ${esc(cabinet.name)}</h1><span class="spacer"></span>
-      ${admin ? '<button id="cab-rename">✎ Renommer le cabinet</button>' : ''}</div>
+      ${write ? '<button id="cab-rename">✎ Renommer le cabinet</button>' : ''}</div>
+    ${write ? '' : '<div class="alert info small" style="margin-bottom:12px">👁 Accès en lecture seule à « Mon cabinet ».</div>'}
     <p class="muted" style="margin-top:-6px">Espace privé du cabinet : tous ses utilisateurs voient tous les dossiers et le travail de l'équipe. Aucun autre cabinet n'y a accès.</p>
     <div class="kpis" style="margin-bottom:16px">
       <div class="card kpi"><div class="label">Utilisateurs</div><div class="value">${members.length}${seats?.limit ? ` <span class="small muted">/ ${seats.limit}</span>` : ''}</div>${seats?.limit ? `<div class="small muted">permis par la licence</div>` : ''}</div>
@@ -5244,7 +5262,16 @@ async function viewCabinet() {
         </tr>`).join('')}</tbody>
       </table></div>
     </div>
-    ${admin && levels ? `<details class="card" style="margin-bottom:16px">
+    ${permCols.length ? `<div class="card" style="margin-bottom:16px">
+      <h2>Droits des collaborateurs</h2>
+      <p class="small muted">Les administrateurs ont tous les droits. ${admin ? 'Cochez ce que chaque collaborateur peut faire : c\'est enregistré tout de suite.' : 'Seul un administrateur peut les changer.'}</p>
+      ${staff.length ? `<div class="table-wrap"><table class="perm-table">
+        <thead><tr><th>Collaborateur</th>${permCols.map(([, p]) => `<th class="${p.values ? '' : 'center'}">${esc(p.label)}</th>`).join('')}</tr></thead>
+        <tbody>${staff.map((m) => `<tr data-perm-user="${m.id}"><td><b>${nameOf(m)}</b>${m.id === me.id ? ' <span class="badge auto">vous</span>' : ''}</td>
+          ${permCols.map(([k, p]) => `<td class="${p.values ? '' : 'center'}">${permCell(m, k, p)}</td>`).join('')}</tr>`).join('')}</tbody>
+      </table></div>` : '<p class="small muted">Aucun collaborateur pour l\'instant : seuls des administrateurs dans le cabinet.</p>'}
+    </div>` : ''}
+    ${write && levels ? `<details class="card" style="margin-bottom:16px">
       <summary><b>⚙️ Réglages de l'agent IA</b> <span class="small muted">(pour tous les dossiers du cabinet) · ${esc(levels[level]?.label || '')}</span></summary>
       <div style="margin-top:12px">
         ${Object.entries(levels).map(([k, l]) => `<label class="agent-level"><input type="radio" name="agent-level" value="${k}" ${k === level ? 'checked' : ''}>
@@ -5254,7 +5281,7 @@ async function viewCabinet() {
         <button class="primary" id="agent-save" style="margin-top:8px">Enregistrer</button>
       </div>
     </details>` : ''}
-    ${admin ? `<div class="card" style="margin-bottom:16px">
+    ${write ? `<div class="card" style="margin-bottom:16px">
       <h2>Créer le compte d'un collaborateur</h2>
       ${full ? `<div class="alert warn">Votre licence comprend ${seats.limit} utilisateur${seats.limit > 1 ? 's' : ''}, tous créés. Pour en ajouter, contactez l'éditeur d'EasyCompta.</div>` : `
       <p class="small muted">Donnez-lui ensuite son email et ce mot de passe : il pourra le changer (« 🔑 Mon mot de passe » en bas du menu).${seats?.limit ? ` Encore ${seats.limit - seats.used} compte${seats.limit - seats.used > 1 ? 's' : ''} possible${seats.limit - seats.used > 1 ? 's' : ''} avec votre licence.` : ''}</p>
@@ -5262,7 +5289,7 @@ async function viewCabinet() {
         <input name="name" placeholder="Nom" style="max-width:200px" required>
         <input name="email" type="email" placeholder="Email" style="max-width:240px" required>
         <input name="password" type="text" minlength="8" placeholder="Mot de passe (8 caractères min.)" style="max-width:240px" required autocomplete="off">
-        <select name="role" style="width:auto">${Object.entries(CAB_ROLES).map(([k, l]) => `<option value="${k}" ${k === 'member' ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <select name="role" style="width:auto">${roleChoices.map(([k, l]) => `<option value="${k}" ${k === 'member' ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <button class="primary">Créer le compte</button>
       </form>`}
     </div>
@@ -5271,7 +5298,7 @@ async function viewCabinet() {
       <p class="small muted">Le collaborateur crée son accès avec le lien (ou le QR code) et voit aussitôt tous les dossiers du cabinet.</p>
       <div class="row">
         <input id="cab-inv-label" placeholder="Nom du collaborateur (pour vous repérer)" style="max-width:280px">
-        <select id="cab-inv-role" style="width:auto">${Object.entries(CAB_ROLES).map(([k, l]) => `<option value="${k}" ${k === 'member' ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <select id="cab-inv-role" style="width:auto">${roleChoices.map(([k, l]) => `<option value="${k}" ${k === 'member' ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <button class="primary" id="cab-inv-create">Créer le lien d'invitation</button>
       </div>
       <div id="cab-inv-result"></div>
@@ -5294,6 +5321,15 @@ async function viewCabinet() {
         </tr>`).join('')}</tbody></table></div>` : '<p class="muted">Aucune activité sur les 90 derniers jours.</p>'}
     </div>`;
 
+  main().querySelectorAll('.cab-perm').forEach((el) => el.addEventListener('change', async () => {
+    const tr = el.closest('tr');
+    const perms = {};
+    tr.querySelectorAll('.cab-perm').forEach((x) => { perms[x.dataset.perm] = x.type === 'checkbox' ? x.checked : x.value; });
+    try {
+      await api(`/cabinet/members/${tr.dataset.permUser}/permissions`, { method: 'PUT', body: { perms } });
+      toast(`Droits de ${tr.querySelector('b').textContent} enregistrés`);
+    } catch (err) { toast(err.message, 'error'); viewCabinet(); }
+  }));
   main().querySelector('#agent-save')?.addEventListener('click', async () => {
     try {
       await api('/cabinet/agent', { method: 'PUT', body: { level: main().querySelector('input[name=agent-level]:checked')?.value, ai: main().querySelector('#agent-ai').checked } });

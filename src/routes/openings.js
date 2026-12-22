@@ -2,7 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import ExcelJS from 'exceljs';
 import { query, withTransaction } from '../db.js';
-import { requireAuth, loadCompany, requireCabinet } from '../auth.js';
+import { requireAuth, loadCompany, requireCabinet, requirePerm } from '../auth.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { loadPlan } from '../accounting/plan.js';
 import { generateOpening, syncOpenings, closedYears, openingStatus, previewOpening, saveManualOpening, deleteOpening, prepareOpeningImport, OpeningImportError, importYearBalance, deleteYearBalance, yearBalanceStatus } from '../accounting/opening.js';
@@ -64,7 +64,7 @@ openingsRouter.get('/companies/:companyId/closures', async (req, res) => {
   res.json({ closures: rows });
 });
 
-openingsRouter.post('/companies/:companyId/closures/:year', async (req, res) => {
+openingsRouter.post('/companies/:companyId/closures/:year', requirePerm('closure'), async (req, res) => {
   const year = yearParam(req.params.year);
   const closed = await closedYears(req.company.id);
   if (closed.has(year)) return res.status(409).json({ error: `L'exercice ${year} est déjà clôturé.` });
@@ -92,7 +92,7 @@ openingsRouter.post('/companies/:companyId/closures/:year', async (req, res) => 
   res.json({ ok: true, year, entries: st.n, opening });
 });
 
-openingsRouter.delete('/companies/:companyId/closures/:year', async (req, res) => {
+openingsRouter.delete('/companies/:companyId/closures/:year', requirePerm('closure'), async (req, res) => {
   const year = yearParam(req.params.year);
   const closed = await closedYears(req.company.id);
   if (closed.has(year + 1)) return res.status(409).json({ error: `Rouvrez d'abord l'exercice ${year + 1}, clôturé après ${year}.` });

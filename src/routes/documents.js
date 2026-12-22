@@ -64,6 +64,7 @@ function companyFields(body) {
 
 documentsRouter.post('/companies', async (req, res) => {
   if (req.user.kind === 'client') return res.status(403).json({ error: 'Réservé au cabinet comptable' });
+  if (!req.user.perms.clients_create) return res.status(403).json({ error: 'Création de dossiers clients non autorisée : demandez ce droit à un administrateur du cabinet.' });
   const f = companyFields(req.body);
   if (!f.name) return res.status(400).json({ error: 'Nom de la société obligatoire' });
   const { rows } = await query(
@@ -86,7 +87,9 @@ documentsRouter.put('/companies/:companyId', loadCompany, async (req, res) => {
 });
 
 documentsRouter.delete('/companies/:companyId', loadCompany, async (req, res) => {
-  if (req.role !== 'owner') return res.status(403).json({ error: 'Seuls le créateur du dossier et les administrateurs du cabinet peuvent le supprimer' });
+  // Dossier du cabinet : droit donné par l'administrateur ; ancien dossier sans cabinet : son créateur.
+  const allowed = req.company.cabinet_id ? req.user.perms.clients_delete && req.company.cabinet_id === req.user.cabinet_id : req.role === 'owner';
+  if (!allowed) return res.status(403).json({ error: 'Suppression de dossiers clients non autorisée : demandez ce droit à un administrateur du cabinet.' });
   await query('DELETE FROM companies WHERE id = $1', [req.company.id]);
   res.json({ ok: true });
 });

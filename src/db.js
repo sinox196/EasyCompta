@@ -473,6 +473,8 @@ END $$ LANGUAGE plpgsql`);
 MIGRATIONS.push(`DROP TRIGGER IF EXISTS entry_lines_closed_year ON entry_lines`);
 MIGRATIONS.push(`CREATE TRIGGER entry_lines_closed_year BEFORE INSERT OR DELETE OR UPDATE OF account, debit, credit, entry_id
   ON entry_lines FOR EACH ROW EXECUTE FUNCTION ec_guard_line()`);
+// Droits de chaque collaborateur, donnés par l'administrateur (voir PERMISSIONS dans auth.js).
+MIGRATIONS.push(`ALTER TABLE users ADD COLUMN IF NOT EXISTS cabinet_perms JSONB NOT NULL DEFAULT '{}'::jsonb`);
 // À-nouveaux automatiques seulement après la clôture de l'exercice précédent.
 MIGRATIONS.push(`DELETE FROM entries e WHERE e.journal = 'AN' AND e.opening = 'auto'
   AND NOT EXISTS (SELECT 1 FROM closed_years cy WHERE cy.company_id = e.company_id
