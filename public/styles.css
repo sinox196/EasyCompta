@@ -891,8 +891,16 @@ b.lettre { color: var(--primary); letter-spacing: .03em; }
 /* Écritures modèles */
 .tpl-bar { margin: 4px 0 10px; padding: 10px 12px; border: 1px dashed var(--border, #d8dde6); border-radius: 10px; }
 .tpl-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.tpl-head .tpl-q { margin-left: auto; max-width: 220px; }
-.tpl-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; max-height: 150px; overflow-y: auto; }
+.tpl-filters { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.tpl-filters .tpl-q { width: 230px; min-height: 32px; padding: 4px 10px; }
+.tpl-filters select { width: auto; min-height: 32px; padding: 4px 8px; }
+/* Saisie d'écriture : fenêtre large, peu de marge autour. */
+.entry-backdrop { padding: 16px 12px; }
+.modal.entry-modal { max-width: min(1500px, 98vw); }
+.entry-card td.e-acc { width: 120px; }
+.entry-card td.e-amt { width: 130px; }
+@media (min-width: 1100px) { .entry-modal td.e-acc { width: 170px; } .entry-modal td.e-amt { width: 160px; } }
+.tpl-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; max-height: 190px; overflow-y: auto; }
 .tpl-chip { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 7px 28px 7px 12px; border: 1px solid var(--border, #d8dde6); border-radius: 10px; background: var(--card, #fff); cursor: pointer; min-width: 150px; max-width: 260px; transition: border-color .15s, box-shadow .15s; }
 .tpl-chip:hover, .tpl-chip:focus-visible { border-color: var(--primary, #2563eb); box-shadow: 0 2px 8px rgba(37,99,235,.12); outline: none; }
 .tpl-chip.on { border-color: var(--primary, #2563eb); background: color-mix(in srgb, var(--primary, #2563eb) 8%, transparent); }
@@ -903,7 +911,7 @@ b.lettre { color: var(--primary); letter-spacing: .03em; }
 .tpl-del:hover { color: var(--danger, #dc2626); }
 .tpl-save-box { margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: var(--bg-soft, rgba(127,127,127,.06)); }
 .entry-card input.num.want { border-color: var(--primary, #2563eb); background: color-mix(in srgb, var(--primary, #2563eb) 5%, transparent); }
-@media (max-width: 760px) { .tpl-chip { min-width: 0; max-width: 100%; flex: 1 1 140px; } .tpl-del { opacity: 1; } }
+@media (max-width: 760px) { .tpl-chip { min-width: 0; max-width: 100%; flex: 1 1 140px; } .tpl-del { opacity: 1; } .tpl-filters { width: 100%; margin-left: 0; } .tpl-filters .tpl-q { flex: 1; width: auto; } }
 .tpl-save-box label { display: inline-flex; align-items: center; gap: 6px; margin: 0; white-space: nowrap; }
 .tpl-save-box input[type=checkbox] { width: auto; min-height: 0; margin: 0; }
 

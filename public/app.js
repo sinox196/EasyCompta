@@ -2714,16 +2714,16 @@ function openEntryModal(entry, onSaved, defaults = {}) {
   const amountIn = (l, k) => `<input class="num${l.side === (k === 'debit' ? 'D' : 'C') ? ' want' : ''}" name="${k}" inputmode="decimal" value="${Number(l[k]) ? Number(l[k]).toFixed(3) : ''}"${l.side === (k === 'debit' ? 'D' : 'C') ? ' placeholder="montant"' : ''} aria-label="${k === 'debit' ? 'Débit' : 'Crédit'}">`;
   const lineRow = (l = {}) => `
     <tr${l.side ? ` data-side="${l.side}"` : ''}>
-      <td style="width:120px"><input class="mono" name="account" value="${esc(l.account)}" placeholder="ex. 626" aria-label="Compte"></td>
+      <td class="e-acc"><input class="mono" name="account" value="${esc(l.account)}" placeholder="ex. 626" aria-label="Compte"></td>
       <td>${accLabelInput(l)}<input name="label" value="${esc(l.label)}" placeholder="Libellé" aria-label="Libellé"><input type="hidden" name="third_party" value="${esc(l.third_party || '')}"></td>
-      <td style="width:130px">${amountIn(l, 'debit')}</td>
-      <td style="width:130px">${amountIn(l, 'credit')}</td>
+      <td class="e-amt">${amountIn(l, 'debit')}</td>
+      <td class="e-amt">${amountIn(l, 'credit')}</td>
       <td style="width:36px"><button type="button" class="ghost small" data-remove title="Supprimer la ligne" tabindex="-1">✕</button></td>
     </tr>`;
   const wrap = document.createElement('div');
-  wrap.className = 'modal-backdrop';
+  wrap.className = 'modal-backdrop entry-backdrop';
   wrap.innerHTML = `
-    <div class="modal" role="dialog" aria-modal="true" aria-label="${isNew ? 'Nouvelle écriture' : 'Modifier l\'écriture'}">
+    <div class="modal entry-modal" role="dialog" aria-modal="true" aria-label="${isNew ? 'Nouvelle écriture' : 'Modifier l\'écriture'}">
       <header><h2>${isNew ? 'Nouvelle écriture' : 'Modifier l\'écriture'}</h2><span class="spacer"></span><button class="ghost" data-close aria-label="Fermer">✕</button></header>
       <div class="entry-card">
         <div class="head">
@@ -2835,21 +2835,36 @@ function openEntryModal(entry, onSaved, defaults = {}) {
     (tbody.querySelector('input.want') || tbody.querySelector('[name=debit]')).focus();
     api(`/companies/${state.companyId}/entry-templates/${t.id}/used`, { method: 'POST' }).catch(() => {});
   };
-  const renderTemplates = (filter = '') => {
+  // Filtres des modèles : texte (nom, libellé, compte), journal, portée (ce dossier / communs).
+  const tplFilter = { q: '', journal: '', scope: '' };
+  const renderTemplates = () => {
     if (!tplBar) return;
-    const f = filter.trim().toLowerCase();
-    const shown = templates.filter((t) => !f || `${t.name} ${t.label} ${t.lines.map((l) => l.account).join(' ')}`.toLowerCase().includes(f));
+    const f = tplFilter.q.trim().toLowerCase();
+    const shown = templates.filter((t) => (!f || `${t.name} ${t.label} ${t.lines.map((l) => `${l.account} ${l.account_label || ''} ${l.label || ''}`).join(' ')}`.toLowerCase().includes(f))
+      && (!tplFilter.journal || t.journal === tplFilter.journal)
+      && (!tplFilter.scope || (tplFilter.scope === 'shared') === Boolean(t.shared)));
+    const journals = [...new Set(templates.map((t) => t.journal))].sort();
+    const hasShared = templates.some((t) => t.shared) && templates.some((t) => !t.shared);
     tplBar.innerHTML = `
       <div class="tpl-head"><b>📑 Modèles</b>
         <span class="small muted">${templates.length ? 'Cliquez un modèle : comptes et libellés se remplissent, il ne reste que les montants.' : 'Aucun modèle pour l\'instant : saisissez une écriture qui revient chaque mois (loyer, salaires, CNSS…) puis « ☆ Enregistrer comme modèle ».'}</span>
-        ${templates.length > 6 ? `<input type="search" class="tpl-q" placeholder="Rechercher un modèle…" value="${esc(filter)}" aria-label="Rechercher un modèle">` : ''}</div>
+        ${templates.length ? `<span class="tpl-filters">
+          <input type="search" class="tpl-q" placeholder="Filtrer : nom, compte, libellé…" value="${esc(tplFilter.q)}" aria-label="Filtrer les modèles">
+          ${journals.length > 1 ? `<select class="tpl-j" aria-label="Journal du modèle"><option value="">Tous les journaux</option>${journals.map((j) => `<option${j === tplFilter.journal ? ' selected' : ''}>${esc(j)}</option>`).join('')}</select>` : ''}
+          ${hasShared ? `<select class="tpl-s" aria-label="Portée du modèle"><option value="">Tous les modèles</option><option value="company"${tplFilter.scope === 'company' ? ' selected' : ''}>Ce dossier</option><option value="shared"${tplFilter.scope === 'shared' ? ' selected' : ''}>🌐 Communs</option></select>` : ''}
+          ${shown.length !== templates.length ? `<span class="small muted">${shown.length} / ${templates.length}</span>` : ''}
+        </span>` : ''}</div>
       ${templates.length ? `<div class="tpl-chips">${shown.map((t) => `<div class="tpl-chip" data-id="${t.id}" role="button" tabindex="0" title="${esc(t.lines.map((l) => `${l.side === 'C' ? 'C' : 'D'} ${l.account} ${l.account_label || ''}`).join('\n'))}">
           <span class="tpl-name">${t.shared ? '<span title="Commun à tous les dossiers du cabinet">🌐</span> ' : ''}${esc(t.name)}</span>
           <span class="tpl-meta">${esc(t.journal)} · ${t.lines.length} lignes${t.last_used_at ? ` · utilisé le ${fmtDate(t.last_used_at)}` : ''}</span>
           <button type="button" class="tpl-del" data-del="${t.id}" title="Supprimer ce modèle" aria-label="Supprimer le modèle ${esc(t.name)}">✕</button>
         </div>`).join('') || '<span class="small muted">Aucun modèle ne correspond.</span>'}</div>` : ''}`;
     const q = tplBar.querySelector('.tpl-q');
-    q?.addEventListener('input', () => { const pos = q.selectionStart; renderTemplates(q.value); const n = tplBar.querySelector('.tpl-q'); n.focus(); n.setSelectionRange(pos, pos); });
+    q?.addEventListener('input', () => { const pos = q.selectionStart; tplFilter.q = q.value; renderTemplates(); const n = tplBar.querySelector('.tpl-q'); n.focus(); n.setSelectionRange(pos, pos); });
+    // Entrée dans le filtre : un seul modèle affiché → il est appliqué.
+    q?.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); if (shown.length === 1) applyTemplate(shown[0]); } });
+    tplBar.querySelector('.tpl-j')?.addEventListener('change', (ev) => { tplFilter.journal = ev.target.value; renderTemplates(); });
+    tplBar.querySelector('.tpl-s')?.addEventListener('change', (ev) => { tplFilter.scope = ev.target.value; renderTemplates(); });
   };
   const loadTemplates = async () => {
     try {
