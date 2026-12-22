@@ -3364,7 +3364,16 @@ async function viewDeclaration() {
         <div class="table-wrap" style="margin-top:6px"><table class="mini"><thead><tr><th>Compte</th><th>Intitulé</th><th class="num">Débit</th><th class="num">Crédit</th></tr></thead>
         <tbody>${d.unmapped.map((u) => `<tr><td class="mono">${esc(u.account)}</td><td>${esc(u.label)}</td><td class="num">${money(u.debit)}</td><td class="num">${money(u.credit)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
       ${!validated && hint.length ? `<div class="alert info">Les factures de vente lues ce mois contiennent de la TVA à ${hint.map((v) => `<b>${v.rate} %</b> (base ${money(v.base)}, TVA ${money(v.vat)})`).join(' et ')}, mais la rubrique correspondante est vide : toute la TVA collectée est sur la ligne 19 %. Utilisez un sous-compte par taux, ou saisissez le montant de la rubrique.</div>` : ''}
-      ${d.settlements_excluded ? `<p class="small muted">${d.settlements_excluded} écriture(s) de paiement ou de liquidation d'impôts (uniquement des comptes 43…, 4468 et de trésorerie) sont écartées du calcul.</p>` : ''}
+      ${d.settlements_excluded ? (() => {
+        const list = d.settlements_list || [];
+        const vat = list.reduce((t, e) => t + Number(e.vat_collected || 0), 0);
+        return `<details class="small" style="margin:6px 0"${vat ? ' open' : ''}><summary class="muted">${d.settlements_excluded} écriture(s) de paiement ou de liquidation d'impôts écartées du calcul${vat ? ` — <b style="color:var(--warn)">dont ${money(vat)} DT de TVA collectée (4367)</b>` : ''}</summary>
+          <p class="muted" style="margin:6px 0">Écritures sans produit (7…) ni tiers (40… / 41…), qui touchent 437 / 4365 ou seulement des comptes 43…, 4468 et de trésorerie. Leurs lignes d'impôts ne comptent pas, pour que le paiement d'un impôt ne l'annule pas. Si l'une d'elles est une vente ou un achat, corrigez ses comptes.</p>
+          <div class="table-wrap"><table><thead><tr><th>Date</th><th>Écriture</th><th>Lignes d'impôts et de trésorerie</th></tr></thead><tbody>
+          ${list.map((e) => `<tr><td class="nowrap">${fmtDate(e.date)}</td><td>${esc(e.journal)} · ${esc(e.label || '')}${e.piece_ref ? ` <span class="muted">· ${esc(e.piece_ref)}</span>` : ''}</td>
+            <td class="mono">${e.lines.map((l) => `${esc(l.account)} ${Number(l.debit) ? `D ${money(l.debit)}` : `C ${money(l.credit)}`}`).join('<br>')}</td></tr>`).join('')}
+          </tbody></table></div></details>`;
+      })() : ''}
       <div class="decl-config-row">
         <a class="btn decl-config-btn" href="#/declaration-config">⚙ Configuration DM</a>
         <div class="small muted">Comptes repris par chaque rubrique, enregistrés pour ce client · copiables vers d'autres clients</div>

@@ -30,10 +30,14 @@ const prevMonth = (m) => {
 // paiement de la retenue viendrait l'annuler.
 // Exception : une TVA déductible payée (débit 4366…), par ex. la TVA à l'importation réglée en
 // banque (débit 4366 / crédit 532), n'est pas un règlement à l'Etat : elle reste déductible.
-const SETTLEMENT = `(EXISTS (SELECT 1 FROM entry_lines y WHERE y.entry_id = e.id AND (y.account LIKE '437%' OR y.account LIKE '4365%'))
+// Une facture (ligne de produit 7… ou de tiers 40… / 41…) n'est jamais un règlement, même si
+// elle a une ligne sur 437 (ex. droit de timbre) : sa TVA reste dans la déclaration.
+const SETTLEMENT = `(NOT EXISTS (SELECT 1 FROM entry_lines w WHERE w.entry_id = e.id
+                         AND (w.account LIKE '7%' OR w.account LIKE '40%' OR w.account LIKE '41%'))
+                    AND (EXISTS (SELECT 1 FROM entry_lines y WHERE y.entry_id = e.id AND (y.account LIKE '437%' OR y.account LIKE '4365%'))
                     OR (NOT EXISTS (SELECT 1 FROM entry_lines x WHERE x.entry_id = e.id
                          AND NOT (x.account LIKE '43%' OR x.account LIKE '4468%' OR x.account LIKE '5%'))
-                        AND NOT EXISTS (SELECT 1 FROM entry_lines z WHERE z.entry_id = e.id AND z.account LIKE '4366%' AND z.debit > 0)))`;
+                        AND NOT EXISTS (SELECT 1 FROM entry_lines z WHERE z.entry_id = e.id AND z.account LIKE '4366%' AND z.debit > 0))))`;
 const TAX_LINE = `(l.account LIKE '43%' OR l.account LIKE '4468%' OR l.account LIKE '5%')`;
 // Écritures déclarables : ni à-nouveaux (journal AN), ni écritures d'ouverture ou de reprise.
 // La balance d'un exercice importée de l'ancien logiciel est une OD au 31/12 (opening =
@@ -57,10 +61,14 @@ async function monthBalances(companyId, month) {
         GROUP BY l.account ORDER BY l.account`,
       [companyId, start]
     ),
+    // Écritures de règlement écartées, avec leurs lignes d'impôts, pour vérifier.
     query(
-      `SELECT count(*)::int AS n FROM entries e
+      `SELECT e.id, to_char(e.entry_date, 'YYYY-MM-DD') AS date, e.journal, e.piece_ref, e.label,
+              json_agg(json_build_object('account', l.account, 'debit', l.debit, 'credit', l.credit) ORDER BY l.line_no) AS lines
+         FROM entries e JOIN entry_lines l ON l.entry_id = e.id
         WHERE e.company_id = $1 AND ${DECLARABLE}
-          AND ${DM} = $2 AND ${SETTLEMENT}`,
+          AND ${DM} = $2 AND ${SETTLEMENT}
+        GROUP BY e.id ORDER BY e.entry_date, e.id LIMIT 200`,
       [companyId, start]
     ),
     query(
@@ -76,7 +84,12 @@ async function monthBalances(companyId, month) {
     debit: toMillimes(b.debit),
     credit: toMillimes(b.credit),
   }));
-  return { balances, settlements: excl[0].n, drafts: drafts[0].n };
+  const settlementList = excl.map((e) => {
+    const lines = e.lines.filter((l) => /^(43|4468|5)/.test(l.account));
+    const vatOut = lines.filter((l) => l.account.startsWith('4367')).reduce((t, l) => t + toMillimes(l.credit) - toMillimes(l.debit), 0);
+    return { id: e.id, date: e.date, journal: e.journal, piece_ref: e.piece_ref, label: e.label, lines, vat_collected: fromMillimes(vatOut) };
+  });
+  return { balances, settlements: excl.length, settlementList, drafts: drafts[0].n };
 }
 
 async function customMappings(companyId) {
@@ -182,7 +195,7 @@ const overridesToDinars = (o) => Object.fromEntries(Object.entries(o || {}).map(
 export async function computeMonth(company, monthArg, { checkFrom = true } = {}) {
   const month = monthOf(monthArg);
   const [custom, row] = await Promise.all([customMappings(company.id), declRow(company.id, month)]);
-  const [{ balances, settlements, drafts }, { credit, from: creditFrom }] = await Promise.all([
+  const [{ balances, settlements, settlementList, drafts }, { credit, from: creditFrom }] = await Promise.all([
     monthBalances(company.id, month),
     vatCredit(company.id, month, custom),
   ]);
@@ -219,6 +232,7 @@ export async function computeMonth(company, monthArg, { checkFrom = true } = {})
     unchecked: toCheck.filter((id) => !checks[id]),
     drafts,
     settlements_excluded: settlements,
+    settlements_list: settlementList,
     // Crédit reporté repris d'une déclaration validée (sa photo figée), puis des mois suivants.
     credit_from: creditFrom,
     credit_from_outdated: creditFromNow,
