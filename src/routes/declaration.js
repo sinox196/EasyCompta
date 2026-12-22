@@ -135,7 +135,8 @@ async function vatCredit(companyId, month, custom) {
     const f = computeForm({ balances, custom, overrides: overridesOf[m] || {}, creditReporte: credit });
     credit = f.tva.creditAReporter;
   }
-  return credit;
+  // from : dernière déclaration validée dont le crédit à reporter sert de point de départ.
+  return { credit, from };
 }
 
 const dt = (v) => (v === null || v === undefined ? null : fromMillimes(v));
@@ -178,10 +179,10 @@ function parseOverrides(input) {
 const overridesToDinars = (o) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, typeof v === 'number' ? dt(v) : Object.fromEntries(Object.entries(v).map(([a, b]) => [a, dt(b)]))]));
 
 // Calcul complet (brouillon) d'un mois.
-export async function computeMonth(company, monthArg) {
+export async function computeMonth(company, monthArg, { checkFrom = true } = {}) {
   const month = monthOf(monthArg);
   const [custom, row] = await Promise.all([customMappings(company.id), declRow(company.id, month)]);
-  const [{ balances, settlements, drafts }, credit] = await Promise.all([
+  const [{ balances, settlements, drafts }, { credit, from: creditFrom }] = await Promise.all([
     monthBalances(company.id, month),
     vatCredit(company.id, month, custom),
   ]);
@@ -198,6 +199,13 @@ export async function computeMonth(company, monthArg) {
     else stale.push(x.id);
   }
   const toCheck = form.rubriques.filter(needsCheck).map((x) => x.id);
+  // Crédit repris d'une déclaration validée : son crédit à reporter recalculé aujourd'hui.
+  let creditFromNow = null;
+  if (checkFrom && creditFrom) {
+    const prev = await computeMonth(company, creditFrom, { checkFrom: false });
+    const validatedCredit = fromMillimes(toMillimes((await declRow(company.id, creditFrom))?.snapshot?.tva?.creditAReporter || 0));
+    if (Number(prev.tva.creditAReporter) !== Number(validatedCredit)) creditFromNow = { validated: validatedCredit, now: prev.tva.creditAReporter };
+  }
   return {
     month,
     deadline: deadline(month),
@@ -211,6 +219,9 @@ export async function computeMonth(company, monthArg) {
     unchecked: toCheck.filter((id) => !checks[id]),
     drafts,
     settlements_excluded: settlements,
+    // Crédit reporté repris d'une déclaration validée (sa photo figée), puis des mois suivants.
+    credit_from: creditFrom,
+    credit_from_outdated: creditFromNow,
     status: row?.status || 'draft',
   };
 }
@@ -220,7 +231,14 @@ export async function declarationOf(company, monthArg) {
   const month = monthOf(monthArg);
   const row = await declRow(company.id, month);
   if (row?.status === 'validated' && row.snapshot) {
-    return { ...row.snapshot, status: 'validated', validated_at: row.validated_at, validated_by: row.validated_by_name || '' };
+    const snap = row.snapshot;
+    // Écritures ou calcul changés depuis la validation (ex. déclaration validée avant un
+    // correctif) : la photo reste affichée, avec les montants recalculés pour comparer.
+    const now = await computeMonth(company, month, { checkFrom: false });
+    const num = (v) => Number(v || 0);
+    const differs = ['aPayer', 'creditReporte', 'creditAReporter'].some((k) => num(snap.tva?.[k]) !== num(now.tva?.[k])) || num(snap.total) !== num(now.total);
+    const outdated = differs ? { total: now.total, tva: now.tva } : null;
+    return { ...snap, status: 'validated', validated_at: row.validated_at, validated_by: row.validated_by_name || '', outdated };
   }
   return computeMonth(company, month);
 }

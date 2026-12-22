@@ -3225,6 +3225,8 @@ function previousMonth() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 let declMonth = previousMonth();
+const fmtMonth = (m) => new Date(`${m}-01T00:00:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+const prevMonthOf = (m) => { const [y, mo] = m.split('-').map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`; };
 let declAll = false;
 // Panneau « Configuration DM » (rubriques, comptes repris, vérification) ouvert ou fermé.
 let declConfig = false;
@@ -3304,13 +3306,21 @@ async function viewDeclaration() {
       ${s.id === 'tva' ? `<div class="table-wrap" style="max-width:520px;margin-left:auto"><table><tbody>
         <tr><td>TVA collectée</td><td class="num">${money(d.tva.collectee)}</td></tr>
         <tr><td>− TVA déductible</td><td class="num">${money(d.tva.deductible)}</td></tr>
-        <tr><td>− Crédit de TVA du mois précédent ${editable ? `<input id="tva-credit" type="number" step="0.001" value="${d.tva.creditManual ? d.tva.creditReporte : ''}" placeholder="${d.tva.creditReporte}" style="width:120px" title="Laissez vide pour le calcul automatique">` : ''}${d.tva.creditManual ? ' ✎' : ''}</td><td class="num">${money(d.tva.creditReporte)}</td></tr>
+        <tr><td>− Crédit de TVA du mois précédent${d.credit_from && !d.tva.creditManual ? ` <div class="small muted">repris de la déclaration <a href="#/declaration" data-goto-month="${esc(d.credit_from)}">${esc(fmtMonth(d.credit_from))}</a> validée${d.credit_from !== prevMonthOf(d.month) ? ', puis recalculé sur les mois suivants' : ''}</div>${d.credit_from_outdated ? `<div class="small" style="color:var(--warn)">⚠ Crédit à reporter validé en ${esc(fmtMonth(d.credit_from))} : ${money(d.credit_from_outdated.validated)} DT ; recalculé aujourd'hui : ${money(d.credit_from_outdated.now)} DT. Rouvrez la déclaration de ${esc(fmtMonth(d.credit_from))} pour corriger le crédit reporté.</div>` : ''}` : ''} ${editable ? `<input id="tva-credit" type="number" step="0.001" value="${d.tva.creditManual ? d.tva.creditReporte : ''}" placeholder="${d.tva.creditReporte}" style="width:120px" title="Laissez vide pour le calcul automatique">` : ''}${d.tva.creditManual ? ' ✎' : ''}</td><td class="num">${money(d.tva.creditReporte)}</td></tr>
         <tr><td><b>TVA à payer</b></td><td class="num"><b>${money(d.tva.aPayer)}</b></td></tr>
         ${Number(d.tva.creditAReporter) ? `<tr><td>Crédit de TVA à reporter</td><td class="num">${money(d.tva.creditAReporter)}</td></tr>` : ''}
       </tbody></table></div>` : ''}
     </div>`;
   };
 
+  // Détail de la TVA dans le récapitulatif : collectée − déductible − crédit reporté.
+  const tvaHint = () => {
+    const t = d.tva;
+    if (!Number(t.collectee) && !Number(t.deductible) && !Number(t.creditReporte)) return '';
+    const from = d.credit_from && !t.creditManual ? ` (repris de ${esc(fmtMonth(d.credit_from))} validée)` : t.creditManual ? ' (saisi)' : '';
+    return `<div class="small muted">Collectée ${money(t.collectee)} − déductible ${money(t.deductible)}${Number(t.creditReporte) ? ` − crédit reporté ${money(t.creditReporte)}${from}` : ''}${Number(t.creditAReporter) ? ` → crédit à reporter ${money(t.creditAReporter)}` : ''}</div>
+      ${d.credit_from_outdated ? `<div class="small" style="color:var(--warn)">⚠ Le crédit validé en ${esc(fmtMonth(d.credit_from))} (${money(d.credit_from_outdated.validated)}) ne correspond plus au calcul actuel (${money(d.credit_from_outdated.now)}) : <a href="#/declaration" data-goto-month="${esc(d.credit_from)}">rouvrir ${esc(fmtMonth(d.credit_from))}</a></div>` : ''}`;
+  };
   const pdfUrl = `/api/companies/${c.id}/declaration/${d.month}/pdf`;
   main().innerHTML = `
     <div class="decl-sticky no-print">
@@ -3324,6 +3334,14 @@ async function viewDeclaration() {
       </div>
     </div>
     <div class="no-print">
+      ${validated && d.outdated ? `<div class="alert warn" style="margin-bottom:12px">⚠ <b>Montants validés différents du calcul actuel.</b>
+        Cette déclaration a été validée le ${d.validated_at ? fmtDate(String(d.validated_at).slice(0, 10)) : '—'} ; avec les écritures et le calcul d'aujourd'hui :
+        TVA à payer <b>${money(d.outdated.tva.aPayer)}</b> DT (validée : ${money(d.tva.aPayer)}),
+        crédit reporté ${money(d.outdated.tva.creditReporte)} (validé : ${money(d.tva.creditReporte)}),
+        crédit à reporter <b>${money(d.outdated.tva.creditAReporter)}</b> (validé : ${money(d.tva.creditAReporter)}),
+        total <b>${money(d.outdated.total)}</b> DT (validé : ${money(d.total)}).
+        ${d.can_edit ? 'Rouvrez-la pour la recalculer, puis validez-la de nouveau.' : ''}
+        ${d.can_edit ? '<div class="row" style="margin-top:8px"><button class="small primary" id="decl-reopen2">Rouvrir et recalculer</button></div>' : ''}</div>` : ''}
       <div class="card">
         <div class="row" style="align-items:flex-start">
           <div>
@@ -3360,7 +3378,7 @@ async function viewDeclaration() {
         <h3 style="margin-top:0">Récapitulatif à payer</h3>
         <div class="table-wrap"><table>
           <thead><tr><th>Impôt / taxe</th><th class="num">Montant (DT)</th></tr></thead>
-          <tbody>${d.summary.map((s) => `<tr><td>${esc(s.fr)} <span class="small muted" dir="rtl" lang="ar">${esc(s.ar)}</span></td><td class="num">${money(s.amount)}</td></tr>`).join('')}</tbody>
+          <tbody>${d.summary.map((s) => `<tr><td>${esc(s.fr)} <span class="small muted" dir="rtl" lang="ar">${esc(s.ar)}</span>${s.section === 'tva' ? tvaHint() : ''}</td><td class="num">${money(s.amount)}</td></tr>`).join('')}</tbody>
           <tfoot><tr><td>Total à payer</td><td class="num">${money(d.total)}</td></tr></tfoot>
         </table></div>
       </div>
@@ -3384,6 +3402,11 @@ async function viewDeclaration() {
   const saveDraft = (patch) => api(`/companies/${c.id}/declaration/${d.month}`, { method: 'PUT', body: patch });
   const q = (sel) => main().querySelector(sel);
 
+  main().querySelectorAll('[data-goto-month]').forEach((a) => a.addEventListener('click', (e) => {
+    e.preventDefault();
+    declMonth = a.dataset.gotoMonth;
+    if (Number(declMonth.slice(0, 4)) !== state.year) setYear(Number(declMonth.slice(0, 4))); else viewDeclaration();
+  }));
   q('#decl-month').addEventListener('change', (e) => { if (e.target.value) { declMonth = e.target.value; if (Number(declMonth.slice(0, 4)) !== state.year) setYear(Number(declMonth.slice(0, 4))); else viewDeclaration(); } });
   // Barre des rubriques : aller à la section, et suivre la section visible.
   const navBtns = [...main().querySelectorAll('[data-go]')];
@@ -3456,10 +3479,12 @@ async function viewDeclaration() {
     await api(`/companies/${c.id}/declaration/${d.month}/validate`, { method: 'POST' });
     toast('Déclaration validée : le formulaire officiel est prêt en bas de page');
   }));
-  q('#decl-reopen')?.addEventListener('click', () => act(async () => {
+  const reopen = () => act(async () => {
     if (!confirm('Rouvrir la déclaration ? Les montants seront recalculés à partir des écritures actuelles.')) return;
     await api(`/companies/${c.id}/declaration/${d.month}/reopen`, { method: 'POST' });
-  }));
+  });
+  q('#decl-reopen')?.addEventListener('click', reopen);
+  q('#decl-reopen2')?.addEventListener('click', reopen);
   // Formulaire officiel : téléchargement du PDF, ou impression du PDF lui-même (pas de la page).
   const exportPdf = () => {
     const a = document.createElement('a');
