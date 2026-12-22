@@ -1,8 +1,8 @@
 /* Le bureau reste en place pendant que les onglets défilent indépendamment. */
 [hidden] { display: none !important; }
 .layout { height: 100dvh; min-height: 0; grid-template-columns: 260px minmax(0,1fr); }
-.desk { min-width: 0; display: grid; grid-template-rows: auto auto minmax(0,1fr); height: 100dvh; }
-.desk-pages { min-height: 0; }
+.desk { min-width: 0; display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto auto minmax(0,1fr); height: 100dvh; }
+.desk-pages { min-width: 0; min-height: 0; }
 .desk-frame { display: block; width: 100%; height: 100%; border: 0; }
 .desk-head, .tab-strip, #desk-tabs, .desk-tab, .palette-title, .nav-row { display: flex; align-items: center; min-width: 0; }
 .desk-head { padding: 12px 22px; gap: 10px; background: var(--surface); border-bottom: 1px solid var(--border); }
@@ -57,7 +57,11 @@ kbd { font: 600 .7rem var(--font); padding: 2px 6px; color: var(--muted); border
   .compact-nav .cabinet-link { overflow-wrap: anywhere; }
   .peek-handle:not(.hidden) { padding-inline: 3px; }
 }
-.tab-view .main { padding: clamp(14px,2.2vw,32px) clamp(16px,2.4vw,36px) 72px; }
+/* Le bureau gère déjà la place du menu et du panneau latéral. */
+.tab-view .main { max-width: none; padding: clamp(14px,2.2vw,32px) 20px 72px; }
+@media (max-width: 560px) {
+  .tab-view .main { padding-inline: 14px; }
+}
 .tab-view .main h1 { font-size: 1.5rem; }
 .tab-view .doc-head { top: 0; }
 @media (max-width: 1020px) {
@@ -149,7 +153,8 @@ tr.search-target td { background: var(--warn-soft) !important; color: var(--text
 .journal-card .table-scroll { max-height: max(300px,calc(100dvh - 265px)); }
 .editable-line:hover td { background: var(--primary-soft); cursor: cell; }
 .inline-grid { margin-bottom: 14px; scroll-margin-top: 8px; }
-.inline-grid .entry-modal { max-width: 100%; }
+.inline-grid .entry-modal, .tab-view .entry-backdrop .entry-modal { max-width: 100%; min-width: 0; }
+.tab-view .entry-backdrop { grid-template-columns: minmax(0,1fr); }
 .grid-tools { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 10px 12px; background: var(--surface); }
 .grid-tools .small, .grid-tools summary { font-size: .78rem; }
 .grid-tools summary { padding: 6px; cursor: pointer; }

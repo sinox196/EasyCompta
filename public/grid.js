@@ -150,12 +150,19 @@ export function bindGrid(wrap, { makeRow, recompute, setAccount, sync, draftKey 
     handle.onpointerdown = (e) => {
       e.preventDefault();
       const x = e.clientX, width = th.offsetWidth;
-      const widths = [...th.parentElement.cells].map((el) => el.offsetWidth);
+      const headers = [...th.parentElement.cells];
+      const actionsWidth = headers.pop().offsetWidth;
+      const widths = headers.map((el) => el.offsetWidth);
       handle.setPointerCapture(e.pointerId);
       handle.onpointermove = (event) => {
         widths[i] = Math.max(90,width+event.clientX-x);
-        widths.forEach((w,j) => { if (w) th.parentElement.cells[j].style.width = w+'px'; });
-        table.style.width = widths.reduce((a,b)=>a+b,0)+'px';
+        // Garder les proportions quand le menu change la largeur disponible.
+        const total = widths.reduce((a,b) => a+b, 0);
+        widths.forEach((w,j) => {
+          if (!w) return;
+          const ratio = w / total;
+          headers[j].style.width = `max(90px, calc(${100*ratio}% - ${actionsWidth*ratio}px))`;
+        });
       };
       handle.onlostpointercapture = () => { handle.onpointermove = null; };
     };
