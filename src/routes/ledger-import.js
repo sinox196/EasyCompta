@@ -131,7 +131,7 @@ export function parseLedger(matrix) {
     const mvt = Number.parseInt(text(row, 'mvt', 12), 10);
     lines.push({
       date,
-      journal: JOURNALS[journalRaw] ? journalRaw : (journalRaw.startsWith('AC') ? 'ACH' : journalRaw.startsWith('V') ? 'VTE' : journalRaw.startsWith('B') ? 'BQ' : journalRaw.startsWith('CA') ? 'CAI' : journalRaw.startsWith('AN') || journalRaw === 'RAN' ? 'AN' : 'OD'),
+      journal: JOURNALS[journalRaw] ? journalRaw : (journalRaw.startsWith('AC') ? 'ACH' : journalRaw.startsWith('V') ? 'VTE' : journalRaw.startsWith('B') ? 'BQ' : journalRaw.startsWith('CA') ? 'CAI' : /^(PA|SAL)/.test(journalRaw) ? 'PAIE' : journalRaw.startsWith('AN') || journalRaw === 'RAN' ? 'AN' : 'OD'),
       mvt: mvt > 0 ? mvt : null,
       piece: text(row, 'piece', 100),
       account,

@@ -2741,7 +2741,7 @@ function openEntryModal(entry, onSaved, defaults = {}) {
         <div class="tpl-save" hidden></div>
         <div class="foot">
           <button type="button" class="ghost" data-add title="Ou touche Entrée sur la dernière ligne">＋ Ligne</button>
-          <button type="button" class="ghost" data-balance title="Mettre l'écart sur la dernière ligne">⇄ Équilibrer</button>
+          <button type="button" class="ghost" data-balance title="Ajouter une ligne avec l'écart : il reste à saisir le compte">⇄ Équilibrer</button>
           <button type="button" class="ghost" data-tpl-save title="Garder les comptes et libellés (sans les montants) pour les réutiliser">☆ Enregistrer comme modèle</button>
           <span class="spacer"></span>
           ${isNew ? '' : '<button type="button" class="danger ghost" data-delete>Supprimer</button>'}
@@ -2935,28 +2935,16 @@ function openEntryModal(entry, onSaved, defaults = {}) {
   });
   wrap.querySelector('[data-balance]').addEventListener('click', () => {
     const { d, c } = totals();
-    const rows = [...tbody.querySelectorAll('tr')];
-    if (!rows.length || d === c) return;
-    // L'écart va d'abord sur une ligne sans montant (celle qui a un compte de préférence),
-    // sinon sur la dernière ligne.
-    const empty = (tr) => !parse(tr.querySelector('[name=debit]').value) && !parse(tr.querySelector('[name=credit]').value);
-    const target = rows.find((tr) => empty(tr) && tr.querySelector('[name=account]').value.trim()) || rows.find(empty) || rows[rows.length - 1];
-    const gap = Math.abs(d - c);
-    const field = d > c ? 'credit' : 'debit';
-    const other = field === 'debit' ? 'credit' : 'debit';
-    const fIn = target.querySelector(`[name=${field}]`);
-    const oIn = target.querySelector(`[name=${other}]`);
-    const fmt = (v) => (v ? (v / 1000).toFixed(3) : '');
-    // Une ligne déjà de l'autre côté : on réduit ce montant plutôt que de remplir les deux colonnes.
-    const o = parse(oIn.value);
-    if (o) {
-      const rest = o - gap;
-      oIn.value = fmt(Math.max(rest, 0));
-      if (rest < 0) fIn.value = fmt(parse(fIn.value) - rest);
-    } else {
-      fIn.value = fmt(parse(fIn.value) + gap);
-    }
+    if (d === c) return;
+    // L'écart va sur une nouvelle ligne (ou une ligne encore vide : ni compte ni montant) ;
+    // les lignes déjà saisies ne sont jamais modifiées. Il reste à saisir le compte.
+    const blank = (tr) => !tr.querySelector('[name=account]').value.trim()
+      && !parse(tr.querySelector('[name=debit]').value) && !parse(tr.querySelector('[name=credit]').value);
+    let target = [...tbody.querySelectorAll('tr')].find(blank);
+    if (!target) { addLine(); target = tbody.lastElementChild; }
+    target.querySelector(`[name=${d > c ? 'credit' : 'debit'}]`).value = (Math.abs(d - c) / 1000).toFixed(3);
     recompute();
+    target.querySelector('[name=account]').focus();
   });
   wrap.querySelector('[data-delete]')?.addEventListener('click', async () => {
     if (!confirm('Supprimer cette écriture ?')) return;

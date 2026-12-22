@@ -83,6 +83,7 @@ export const JOURNALS = {
   BQ: 'Journal de banque',
   CAI: 'Journal de caisse',
   OD: 'Opérations diverses',
+  PAIE: 'Journal de paie',
   AN: 'À nouveaux (ouverture)',
 };
 
