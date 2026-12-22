@@ -26,13 +26,13 @@ export const SECTIONS = [
   { id: 'foprolos', ar: 'المساهمة في صندوق النهوض بالمسكن لفائدة الأجراء', fr: 'FOPROLOS' },
   { id: 'dc', ar: 'المعلوم على الاستهلاك', fr: 'Droit de consommation' },
   { id: 'tva', ar: 'الأداء على القيمة المضافة', fr: 'TVA' },
-  // Informations sans impôt à payer : hors récapitulatif et hors total.
-  { id: 'infos', ar: 'إرشادات أخرى', fr: 'Autres informations (TVA)', info: true },
   { id: 'autres', ar: 'معاليم أخرى', fr: 'Autres taxes (FODEC…)' },
   { id: 'timbre', ar: 'معلوم الطابع الجبائي', fr: 'Droit de timbre' },
   { id: 'hotel', ar: 'المعلوم على النزل', fr: 'Taxe hôtelière' },
   { id: 'cl', ar: 'المعلوم على المؤسسات ذات الصبغة الصناعية أو التجارية أو المهنية', fr: 'Taxe sur les établissements (TCL)' },
   { id: 'licence', ar: 'معلوم الإجازة', fr: 'Droit de licence (débits de boissons)' },
+  // Informations sans impôt à payer : hors récapitulatif et hors total (en dernier, comme Axeane).
+  { id: 'infos', ar: 'إرشادات أخرى', fr: 'Autres informations (TVA)', info: true },
 ];
 
 // Taux par unité : montant = quantité × taux (dinars par unité).
