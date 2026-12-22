@@ -2,6 +2,7 @@
 //   (sans option)   démarre EasyCompta en arrière-plan si besoin, puis ouvre le navigateur
 //   --arriere-plan  démarre EasyCompta sans ouvrir le navigateur (ouverture de session Windows)
 //   --arret         arrête EasyCompta proprement (désinstallation, mise à jour)
+//   --recuperation  mot de passe oublié : ouvre la page de réinitialisation (cet ordinateur seulement)
 // La configuration (dossiers, port) est écrite par l'installateur dans config.json, à côté
 // du dossier « app ».
 import fs from 'node:fs';
@@ -138,6 +139,13 @@ async function main() {
     if (!state) {
       return alertUser(`EasyCompta n'a pas pu démarrer. Détails dans ${path.join(cfg.dataDir, 'journaux', 'easycompta.log')}`);
     }
+  }
+  if (args.has('--recuperation')) {
+    const key = fs.readFileSync(path.join(cfg.dataDir, '.arret'), 'utf8').trim();
+    const r = await fetch(`http://127.0.0.1:${cfg.port}/api/local/recovery`, { method: 'POST', headers: { 'x-ec-arret': key }, signal: AbortSignal.timeout(5000) });
+    if (!r.ok) return alertUser('EasyCompta : impossible de préparer la réinitialisation du mot de passe. Fermez EasyCompta (« Arrêter EasyCompta ») puis réessayez.');
+    const { ticket } = await r.json();
+    return openBrowser(`${url}/recuperation?t=${encodeURIComponent(ticket)}`);
   }
   if (!args.has('--arriere-plan')) openBrowser(url);
 }

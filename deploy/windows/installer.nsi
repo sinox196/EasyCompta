@@ -316,6 +316,7 @@ Section "EasyCompta" SecMain
   CreateDirectory "$SMPROGRAMS\EasyCompta"
   CreateShortcut "$SMPROGRAMS\EasyCompta\EasyCompta.lnk" "$INSTDIR\EasyCompta.exe" "" "$INSTDIR\easycompta.ico"
   CreateShortcut "$SMPROGRAMS\EasyCompta\Arrêter EasyCompta.lnk" "$INSTDIR\EasyCompta.exe" "--arret" "$INSTDIR\easycompta.ico"
+  CreateShortcut "$SMPROGRAMS\EasyCompta\Mot de passe administrateur oublié.lnk" "$INSTDIR\EasyCompta.exe" "--recuperation" "$INSTDIR\easycompta.ico"
   CreateShortcut "$SMPROGRAMS\EasyCompta\Désinstaller EasyCompta.lnk" "$INSTDIR\Desinstaller.exe"
   CreateShortcut "$SMSTARTUP\EasyCompta.lnk" "$INSTDIR\EasyCompta.exe" "--arriere-plan" "$INSTDIR\easycompta.ico"
 

@@ -48,6 +48,7 @@ async function boot() {
   if (location.pathname === '/invite') return renderInvite(new URLSearchParams(location.search).get('token'));
   if (location.pathname === '/reset') return renderReset(new URLSearchParams(location.search).get('token'));
   if (location.pathname === '/support') return renderSupport();
+  if (location.pathname === '/recuperation') return renderRecovery(new URLSearchParams(location.search).get('t'));
   if (location.pathname === '/licences') return renderLicences();
   // Version installée au cabinet : mode et état de la licence.
   state.config = await api('/config').catch(() => ({ mode: 'cloud' }));
@@ -329,12 +330,44 @@ function renderForgot(email = '') {
         ? `<div class="alert info">Si un compte existe pour cette adresse, un e-mail vient de lui être envoyé avec un lien valable 1 heure. Pensez à regarder dans les spams.</div>
            <p class="small muted">Rien reçu ? L'administrateur de votre cabinet peut aussi vous créer un lien depuis « 🏢 Mon cabinet ».</p>`
         : `<div class="alert warn">L'envoi d'e-mails n'est pas encore activé. Demandez à un administrateur de votre cabinet de vous créer un lien : menu « 🏢 Mon cabinet » → bouton « 🔑 Mot de passe » à côté de votre nom.</div>
-           <p class="small muted"><b>Vous êtes l'administrateur ?</b> Un autre administrateur du cabinet peut vous créer le lien. Seul administrateur : contactez le support EasyCompta.</p>
+           <p class="small muted"><b>Vous êtes l'administrateur ?</b> Un autre administrateur du cabinet peut vous créer le lien.${isLocal()
+             ? ' Sinon, sur l\'ordinateur où EasyCompta est installé : menu Démarrer → EasyCompta → <b>Mot de passe administrateur oublié</b>.'
+             : ' Seul administrateur : contactez le support EasyCompta.'}</p>
            <p class="small muted">Client d'un cabinet ? Contactez votre comptable.</p>`;
     } catch (err) {
       box.innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
     } finally {
       btn.disabled = false;
+    }
+  });
+}
+
+// Version installée : mot de passe oublié, depuis le raccourci du menu Démarrer de l'ordinateur
+// où EasyCompta est installé (ticket de 15 minutes).
+async function renderRecovery(ticket) {
+  const t = encodeURIComponent(ticket || '');
+  let users = [];
+  let error = '';
+  try { ({ users } = await api(`/local/recovery/${t}`)); } catch (err) { error = err.message; }
+  authPage(`
+      <h2 style="text-align:center;margin-top:8px">Mot de passe oublié</h2>
+      ${error ? `<div class="alert error">${esc(error)}</div>` : `
+      <p class="muted small" style="text-align:center">Choisissez le compte : un lien s'ouvre pour lui donner un nouveau mot de passe. Les dossiers et la comptabilité ne changent pas.</p>
+      <form id="rec-form">
+        <div class="field"><label for="rec-user">Compte</label><select id="rec-user" name="user_id" required>
+          ${users.map((u) => `<option value="${u.id}">${esc(u.email)}${u.name ? ` — ${esc(u.name)}` : ''}${u.cabinet_role === 'admin' ? ' (administrateur)' : ''}</option>`).join('')}
+        </select></div>
+        <div id="rec-msg"></div>
+        <button class="primary" style="width:100%;justify-content:center;min-height:46px">Choisir un nouveau mot de passe</button>
+      </form>`}
+      <p class="small" style="text-align:center;margin-top:14px"><a href="/">← Connexion</a></p>`);
+  root.querySelector('#rec-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api(`/local/recovery/${t}`, { method: 'POST', body: { user_id: Number(e.target.user_id.value) } });
+      location.href = r.url;
+    } catch (err) {
+      root.querySelector('#rec-msg').innerHTML = `<div class="alert error">${esc(err.message)}</div>`;
     }
   });
 }

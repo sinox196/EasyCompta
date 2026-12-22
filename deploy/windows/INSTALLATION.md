@@ -24,7 +24,7 @@ Un seul fichier : **EasyCompta-Setup-1.0.29.exe**. Il contient tout le nécessai
 
 L'installation ajoute :
 
-- l'icône **EasyCompta** sur le bureau et dans le menu Démarrer, avec aussi **Arrêter EasyCompta** et **Désinstaller** ;
+- l'icône **EasyCompta** sur le bureau et dans le menu Démarrer, avec aussi **Arrêter EasyCompta**, **Mot de passe administrateur oublié** et **Désinstaller** ;
 - le démarrage automatique d'EasyCompta avec Windows ;
 - une règle du pare-feu pour que les autres postes du réseau du cabinet puissent y accéder.
 
@@ -63,6 +63,7 @@ Utilisez **Paramètres Windows › Applications › EasyCompta › Désinstaller
 
 ## En cas de problème
 
+- **Mot de passe oublié** : un administrateur peut créer un lien pour un collaborateur (**🏢 Mon cabinet** → **🔑 Mot de passe**). Si l'administrateur a lui-même oublié le sien : sur l'ordinateur où EasyCompta est installé, ouvrez **menu Démarrer › EasyCompta › Mot de passe administrateur oublié**, choisissez le compte, puis tapez le nouveau mot de passe. Ce raccourci ne fonctionne que sur cet ordinateur.
 - **EasyCompta ne s'ouvre pas** : lancez **Arrêter EasyCompta**, puis l'icône **EasyCompta**.
 - **Journal du programme** : `<dossier des données>\journaux\easycompta.log`. C'est le fichier à envoyer à l'éditeur en cas de souci.
 - **Port 8080 déjà utilisé** : changez le port dans `C:\Program Files\EasyCompta\config.json`, puis relancez EasyCompta.

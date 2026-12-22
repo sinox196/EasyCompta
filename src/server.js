@@ -15,7 +15,7 @@ import { openingsRouter } from './routes/openings.js';
 import { ledgerImportRouter } from './routes/ledger-import.js';
 import { startWorker, fixForeignWithholding, relettrerTout } from './worker.js';
 import { aiConfigured, aiDescription, checkAI } from './ai/extract.js';
-import { authRouter } from './routes/auth.js';
+import { authRouter, createPasswordReset } from './routes/auth.js';
 import { documentsRouter } from './routes/documents.js';
 import { entriesRouter } from './routes/entries.js';
 import { declarationRouter } from './routes/declaration.js';
@@ -65,6 +65,45 @@ app.post('/api/local/shutdown', (req, res) => {
   if (!ok) return res.status(403).json({ error: 'Interdit' });
   res.json({ ok: true });
   setTimeout(() => stop('lanceur'), 100);
+});
+// Mot de passe administrateur oublié (version installée) : le raccourci « Mot de passe
+// administrateur oublié » du menu Démarrer prouve qu'il tourne sur cet ordinateur (clé du
+// dossier de données) et reçoit un ticket de 15 minutes, à usage unique, pour la page
+// /recuperation : elle crée le lien de réinitialisation d'un compte du cabinet.
+const recoveryTickets = new Map();
+const ticketOf = (t) => {
+  const exp = recoveryTickets.get(String(t || ''));
+  if (exp && exp > Date.now()) return true;
+  recoveryTickets.delete(String(t || ''));
+  return false;
+};
+app.post('/api/local/recovery', (req, res) => {
+  const ok = shutdownKey && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && req.get('x-ec-arret') === shutdownKey;
+  if (!ok) return res.status(403).json({ error: 'Interdit' });
+  const ticket = crypto.randomBytes(24).toString('base64url');
+  recoveryTickets.set(ticket, Date.now() + 15 * 60 * 1000);
+  console.log('[recuperation] ticket créé depuis le raccourci du menu Démarrer');
+  res.json({ ticket });
+});
+app.get('/api/local/recovery/:ticket', async (req, res) => {
+  if (!ticketOf(req.params.ticket)) return res.status(403).json({ error: 'Lien expiré : relancez « Mot de passe administrateur oublié » depuis le menu Démarrer de l\'ordinateur où EasyCompta est installé.' });
+  const { rows } = await query(
+    `SELECT id, email, name, cabinet_role FROM users WHERE kind IS DISTINCT FROM 'client' AND cabinet_id IS NOT NULL
+      ORDER BY cabinet_role = 'admin' DESC, created_at`
+  );
+  res.json({ users: rows });
+});
+app.post('/api/local/recovery/:ticket', express.json(), async (req, res) => {
+  if (!ticketOf(req.params.ticket)) return res.status(403).json({ error: 'Lien expiré : relancez « Mot de passe administrateur oublié » depuis le menu Démarrer de l\'ordinateur où EasyCompta est installé.' });
+  const { rows } = await query(
+    `SELECT id, email, name FROM users WHERE id = $1 AND kind IS DISTINCT FROM 'client' AND cabinet_id IS NOT NULL`,
+    [Number(req.body?.user_id) || 0]
+  );
+  if (!rows[0]) return res.status(404).json({ error: 'Compte introuvable' });
+  recoveryTickets.delete(req.params.ticket);
+  const link = await createPasswordReset(rows[0].id, { req });
+  console.log(`[recuperation] lien de réinitialisation créé pour ${rows[0].email}`);
+  res.json({ ...link, user: rows[0] });
 });
 // Version installée au cabinet : sans licence valide, lecture seule.
 app.use(licenseGuard);
