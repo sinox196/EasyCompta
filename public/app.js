@@ -2893,7 +2893,7 @@ function openEntryModal(entry, onSaved, defaults = {}, inline = null) {
         <div class="tpl-save" hidden></div>
         <div class="foot">
           <button type="button" class="ghost" data-add title="Ou touche Entrée sur la dernière ligne">＋ Ligne</button>
-          <button type="button" class="ghost" data-balance title="Ajouter une ligne avec l'écart : il reste à saisir le compte">⇄ Équilibrer</button>
+          <button type="button" class="ghost" data-balance title="Ajouter une ligne avec l'écart : il reste à saisir le compte (raccourci : touche +)">⇄ Équilibrer <kbd>+</kbd></button>
           <button type="button" class="ghost" data-tpl-save title="Garder les comptes et libellés (sans les montants) pour les réutiliser">☆ Enregistrer comme modèle</button>
           <span class="spacer"></span>
           ${isNew ? '' : '<button type="button" class="danger ghost" data-delete>Supprimer</button>'}
@@ -2973,6 +2973,23 @@ function openEntryModal(entry, onSaved, defaults = {}, inline = null) {
   const escapeEditor = (ev) => {
     if (ev.key === 'Escape' && !ev.defaultPrevented && wrap.isConnected) close();
   };
+  // Tab sur le libellé de l'écriture : directement au compte de la 1re ligne (sans passer par
+  // les modèles et les outils de la grille).
+  head.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Tab' || ev.shiftKey || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    const first = tbody.querySelector('tr [name=account]');
+    if (!first) return;
+    ev.preventDefault();
+    first.focus();
+    first.select?.();
+  });
+  // Touche « + » (clavier ou pavé numérique) dans une case compte ou montant : Équilibrer.
+  wrap.addEventListener('keydown', (ev) => {
+    if (ev.key !== '+' || ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing) return;
+    if (!tbody.contains(ev.target) || !['account', 'debit', 'credit'].includes(ev.target.name)) return;
+    ev.preventDefault();
+    wrap.querySelector('[data-balance]').click();
+  });
   const close = (saved = false) => {
     if (saved !== true && wrap.dataset.unsaved === 'true' && !confirm('Abandonner les modifications de cette écriture ?')) return;
     grid.discard();
