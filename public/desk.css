@@ -202,3 +202,19 @@ tr.search-target td { background: var(--warn-soft) !important; color: var(--text
   .journal-filters .row > div { flex: 1 1 130px; min-width: 0; }
   .journal-filters input, .journal-filters select { min-width: 0; width: 100%; }
 }
+
+/* Garder le sélecteur d'exercice et les commandes d'export regroupés. */
+.financial-head label { margin: 0; gap: 6px; }
+.financial-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-left: auto; }
+.financial-actions button { font-size: .84rem; padding-inline: 11px; }
+#etats-year, #year-select { line-height: normal; font-family: Arial, sans-serif; }
+#etats-year { font-size: .93rem; min-width: 80px; }
+@container (max-width: 965px) {
+  .financial-actions { width: 100%; margin-left: 0; }
+}
+@container (max-width: 650px) {
+  .financial-actions { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .financial-actions button { padding: 7px; white-space: normal; }
+  .financial-actions #etats-pdf, .financial-actions #etats-export { grid-column: 1/-1; }
+  .financial-head { justify-content: space-between; }
+}

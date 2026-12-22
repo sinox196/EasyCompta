@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { query } from '../db.js';
 import { requireAuth, loadCompany, requireCabinet } from '../auth.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
+import { depreciationTable, reportNotes } from '../accounting/etats-annexes.js';
+import { financialPdf, reportName } from '../accounting/etats-pdf.js';
 import { financialStatements } from '../accounting/etats.js';
 import {
   bilanTN, resultatTN, sigTN, fluxTN, fluxDirectTN, treasury, openingBalances, immobilisationsNote, capitauxNote, netResult, detailNotes,
@@ -167,9 +169,8 @@ const amounts = (v) => (v === null ? null : fromMillimes(v));
 // Fusionne les colonnes N et N-1 d'un état (mêmes rubriques, même ordre).
 const twoCols = (cur, prev) => cur.map((l, i) => ({ ...l, amount: amounts(l.amount), prev: prev ? amounts(prev[i].amount) : null }));
 
-analyseRouter.get('/companies/:companyId/etats-financiers', async (req, res) => {
-  const year = yearOf(req);
-  const id = req.company.id;
+async function financialData(company, year, forPdf = false) {
+  const id = company.id;
   const [n, p, plan, drafts] = await Promise.all([
     yearData(id, year),
     yearData(id, year - 1),
@@ -179,7 +180,9 @@ analyseRouter.get('/companies/:companyId/etats-financiers', async (req, res) => 
   const withPrev = p.hasData;
   const bilanN = bilanTN(n.cumul, n.annee);
   const bilanP = withPrev ? bilanTN(p.cumul, p.annee) : null;
-  const fluxN = fluxTN(n.moves, treasury(n.opening));
+  const contributions = [];
+  const collect = (key, account, effect) => contributions.push({key, account, effect});
+  const fluxN = fluxTN(n.moves, treasury(n.opening), forPdf ? collect : undefined);
   const fluxP = withPrev ? fluxTN(p.moves, treasury(p.opening)) : null;
   const directN = fluxDirectTN(n.cashEntries, treasury(n.opening));
   const directP = withPrev ? fluxDirectTN(p.cashEntries, treasury(p.opening)) : null;
@@ -198,10 +201,10 @@ analyseRouter.get('/companies/:companyId/etats-financiers', async (req, res) => 
     sections: nt.sections.map((sec) => ({ ...sec, rows: sec.rows.map((r) => ({ ...r, amount: fromMillimes(r.amount), prev: withPrev ? fromMillimes(r.prev) : null })) })),
   });
   const mapObj = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? fromMillimes(v) : v]));
-  res.json({
+  const report = {
     year,
     with_prev: withPrev,
-    company: { name: req.company.name, matricule_fiscal: req.company.matricule_fiscal, activity: req.company.activity },
+    company: { name: company.name, matricule_fiscal: company.matricule_fiscal, activity: company.activity },
     drafts: drafts.rows[0].n,
     bilan: {
       actif: withNote(twoCols(bilanN.actif, bilanP?.actif), dn.refs.bilan),
@@ -223,7 +226,28 @@ analyseRouter.get('/companies/:companyId/etats-financiers', async (req, res) => 
       capitaux: cp.map(mapObj),
       list: dn.list.map(noteJson),
     },
-  });
+  };
+  if (forPdf) {
+    const { rows } = await query('SELECT year FROM closed_years WHERE company_id = $1 AND year = $2', [id, year]);
+    report.closed = rows.length > 0;
+    reportNotes(n, p, (code) => plan.get(code)?.label || '', report, contributions);
+    report.depreciation = depreciationTable(n.opening, n.moves);
+  }
+  return report;
+}
+
+analyseRouter.get('/companies/:companyId/etats-financiers', async (req, res) => {
+  res.json(await financialData(req.company, yearOf(req)));
+});
+
+analyseRouter.get('/companies/:companyId/etats-financiers.pdf', requireCabinet, async (req, res) => {
+  const year = Number(req.query.year);
+  if (!Number.isInteger(year) || year < 1901 || year > 9999) return res.status(400).json({ error: 'Exercice invalide.' });
+  const data = await financialData(req.company, year, true);
+  const pdf = await financialPdf(data);
+  res.set('Cache-Control', 'private, no-store');
+  res.attachment(reportName(req.company.name, year));
+  res.send(Buffer.from(pdf));
 });
 
 analyseRouter.get('/companies/:companyId/controles', async (req, res) => {

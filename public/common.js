@@ -134,22 +134,25 @@ export function uploadWithProgress(path, form, onProgress) {
 
 // Export Excel (.xlsx) mis en forme par le serveur : en-tête société, colonnes séparées,
 // montants en nombres, totaux. spec = { filename, title, subtitle, columns, rows, totals } ou { ..., sheets: [...] }.
-export async function downloadExcel(companyId, spec, button) {
+export function downloadExcel(companyId, spec, button) {
+  return downloadReport(`/api/companies/${companyId}/export/xlsx`, button, 'export.xlsx', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(spec),
+  });
+}
+
+export async function downloadReport(url, button, fallback, options = {}) {
   if (button) button.disabled = true;
   try {
-    const res = await fetch(`/api/companies/${companyId}/export/xlsx`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(spec),
-    });
+    const res = await fetch(url, { credentials: 'same-origin', ...options });
     if (!res.ok) {
       let msg = `Erreur ${res.status}`;
       try { msg = (await res.json()).error || msg; } catch { /* pas de JSON */ }
       throw new Error(msg);
     }
     const blob = await res.blob();
-    const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1] || 'export.xlsx';
+    const header = res.headers.get('Content-Disposition') || '';
+    const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(header)?.[1];
+    const name = utf8 ? decodeURIComponent(utf8) : /filename="([^"]+)"/.exec(header)?.[1] || fallback;
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = name;

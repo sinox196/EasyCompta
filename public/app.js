@@ -2,7 +2,7 @@ import { amountText, bindGrid } from './grid.js';
 import { portfolioModes, portfolioToolbar, portfolioView, cardProgress } from './portfolio.js';
 import { createDesk, deskHeader, applyTheme } from './desk.js';
 import { icon, invoicePreview } from './interface.js';
-import { api, esc, money, fmtDate, fmtDateTime, badge, toast, compressImage, uploadWithProgress, DOC_TYPE_LABELS, STATUS_LABELS as STATUS_TEXT, logo, countUp, downloadExcel, autocomplete } from './common.js';
+import { api, esc, money, fmtDate, fmtDateTime, badge, toast, compressImage, uploadWithProgress, DOC_TYPE_LABELS, STATUS_LABELS as STATUS_TEXT, logo, countUp, downloadExcel, downloadReport, autocomplete } from './common.js';
 
 const root = document.getElementById('root');
 const state = { user: null, companies: [], companyId: null, plan: null, year: new Date().getFullYear() };
@@ -4693,6 +4693,7 @@ function etatAmount(v) {
 async function viewEtats() {
   const c = company();
   const d = await api(`/companies/${c.id}/etats-financiers?year=${state.year}`);
+  if (d.year !== state.year || c.id !== state.companyId || pageKey(location.hash) !== 'etats') return;
   const N = d.year;
   const P = N - 1;
   const two = d.with_prev;
@@ -4740,8 +4741,10 @@ async function viewEtats() {
   };
 
   main().innerHTML = `
-    <div class="page-head no-print"><h1>États financiers</h1>${yearSelect('etats-year', state.year)}<span class="spacer"></span>
-      <button id="etats-export">⬇ Exporter (Excel)</button><button id="print-one">🖨 Imprimer cet état</button><button id="print-all">🖨 Tout imprimer</button></div>
+    <div class="page-head financial-head no-print"><h1>États financiers</h1><label class="row">Exercice ${yearSelect('etats-year', state.year)}</label>
+      <div class="financial-actions">
+      <button id="etats-pdf" class="primary" title="Bilan, résultat, flux, notes et tableau d’amortissement de ${esc(c.name)} pour ${N}">${icon('documents')} Exporter les états financiers (PDF)</button>
+      <button id="etats-export">Exporter (Excel)</button><button id="print-one">Imprimer cet état</button><button id="print-all">Tout imprimer</button></div></div>
     <p class="muted no-print">Établis automatiquement selon le système comptable des entreprises (NC 01), à partir de toutes les écritures${two ? `, avec l'exercice ${P} en comparaison` : ''}. À relire et compléter par l'expert-comptable avant dépôt (notes détaillées, engagements, événements postérieurs).</p>
     ${d.drafts ? `<p class="alert warn no-print">⚠ ${d.drafts} écriture${d.drafts > 1 ? 's' : ''} de ${N} ${d.drafts > 1 ? 'sont' : 'est'} encore à vérifier : ces états sont provisoires. <a href="#/agent">Voir « À vérifier »</a></p>` : ''}
     <div class="tabs etat-tabs no-print" role="tablist">${ETAT_TABS.map(([k, l]) => `<button role="tab" data-etat="${k}" class="${k === etatTab ? 'active' : ''}">${l}</button>`).join('')}</div>
@@ -4758,7 +4761,18 @@ async function viewEtats() {
     show('notes');
     main().querySelector(`#note-${a.dataset.note}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }));
-  main().querySelector('#etats-year').addEventListener('change', (e) => { setYear(Number(e.target.value)); viewEtats(); });
+  main().querySelector('#etats-year').addEventListener('change', (e) => {
+    main().querySelector('#etats-pdf').disabled = true;
+    setYear(Number(e.target.value));
+  });
+  main().querySelector('#etats-pdf').onclick = async (ev) => {
+    const button = ev.currentTarget;
+    const caption = button.innerHTML;
+    button.textContent = 'Préparation du PDF…';
+    try {
+      await downloadReport(`/api/companies/${c.id}/etats-financiers.pdf?year=${N}`,button,`ETATS FINANCIERS - ${c.name} - ${N}.pdf`);
+    } finally { button.innerHTML = caption; }
+  };
   main().querySelector('#print-one').addEventListener('click', () => window.print());
   main().querySelector('#print-all').addEventListener('click', () => {
     document.body.classList.add('print-all-etats');

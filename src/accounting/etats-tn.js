@@ -327,10 +327,13 @@ function flowGroup(account) {
   return 'autres';
 }
 
-export function fluxTN(moves, cashStart) {
+export function fluxTN(moves, cashStart, onPart) {
   const g = {};
-  const add = (k, v) => { g[k] = (g[k] || 0) + v; };
   for (const a of moves) {
+    const add = (k, v) => {
+      g[k] = (g[k] || 0) + v;
+      onPart?.(k, a.account, v);
+    };
     const k = flowGroup(a.account);
     if (k === 'immo_corp' && !a.account.startsWith('404')) {
       add('acquisitions', -a.debit);
