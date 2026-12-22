@@ -1,3 +1,4 @@
+import { icon, invoicePreview } from './interface.js';
 import { api, esc, money, fmtDate, fmtDateTime, badge, toast, compressImage, uploadWithProgress, DOC_TYPE_LABELS, STATUS_LABELS as STATUS_TEXT, logo, countUp, downloadExcel, autocomplete } from './common.js';
 
 const root = document.getElementById('root');
@@ -181,33 +182,44 @@ function renderAuth() {
     return;
   }
   root.innerHTML = `
-  <div class="auth-wrap">
+  <div class="auth-wrap sign-in">
     <section class="auth-hero">
-      <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
       ${logo('', true)}
-      <h1>Votre comptabilité se fait toute seule.</h1>
-      <p class="lead">Scannez vos factures et relevés bancaires avec le téléphone : l'IA les lit et passe les écritures selon le plan comptable tunisien.</p>
-      <ul>
-        <li><span>📷</span>Scan depuis le téléphone, sans ressaisie</li>
-        <li><span>✨</span>Écritures, lettrage et contrôles automatiques</li>
-        <li><span>🧾</span>Déclaration mensuelle, bilan et TVA prêts</li>
-      </ul>
+      <div class="intro-copy">
+        <h1>De la facture<br><em>à l’écriture.</em></h1>
+        <p>Scannez vos pièces. EasyCompta prépare les écritures selon le plan comptable tunisien. Vous gardez la main sur la validation.</p>
+      </div>
+      ${invoicePreview()}
     </section>
-    <div class="auth-side">
-    <div class="card auth-card">
-      <div style="text-align:center">${logo()}</div>
-      <p class="muted" style="text-align:center">${isLocal() ? 'Connectez-vous avec l\'email et le mot de passe de votre fichier licence, ou ceux que l\'administrateur du cabinet vous a donnés.' : 'Connectez-vous pour accéder à vos dossiers.'}</p>
-      <form id="auth-form">
-        <div class="field"><label for="f-email">Email</label><input id="f-email" name="email" type="email" autocomplete="email" required></div>
-        <div class="field"><label for="f-pass">Mot de passe</label><input id="f-pass" name="password" type="password" minlength="8" autocomplete="current-password" required></div>
-        <p class="small" style="margin:-4px 0 12px;text-align:right"><a href="#" id="forgot-link">Mot de passe oublié ?</a></p>
-        <div id="auth-error" class="alert error hidden"></div>
-        <button class="primary" style="width:100%;justify-content:center;min-height:46px">Se connecter</button>
-      </form>
-      <p class="small muted" style="text-align:center;margin-top:14px">Pas encore de compte ? Demandez-le à l'administrateur de votre cabinet${isLocal() ? '' : ', ou contactez l\'éditeur d\'EasyCompta'}.</p>
-    </div>
-    </div>
+    <main class="auth-side">
+      <div class="auth-card">
+        ${logo()}
+        <h2>Connexion</h2>
+        <p class="muted">${isLocal() ? 'Utilisez les identifiants de votre licence ou ceux fournis par votre cabinet.' : 'Accédez à votre espace EasyCompta.'}</p>
+        <form id="auth-form">
+          <div class="field"><label for="f-email">Adresse e-mail</label>
+            <div class="input-icon">${icon('mail')}<input id="f-email" name="email" type="email" placeholder="vous@cabinet.tn" autocomplete="email" required></div>
+          </div>
+          <div class="field">
+            <div class="pass-line"><label for="f-pass">Mot de passe</label><a href="#" id="forgot-link">Mot de passe oublié ?</a></div>
+            <div class="input-icon">${icon('lock')}<input id="f-pass" name="password" type="password" placeholder="Votre mot de passe" minlength="8" autocomplete="current-password" required>
+              <button type="button" class="ghost" id="show-pass" aria-label="Afficher le mot de passe">${icon('eye')}</button>
+            </div>
+          </div>
+          <div id="auth-error" class="alert error hidden" role="alert"></div>
+          <button class="primary" type="submit">Se connecter ${icon('arrow')}</button>
+        </form>
+        <p class="account-tip">Besoin d’un accès ? Contactez l’administrateur de votre cabinet${isLocal() ? '' : ' ou l’éditeur d’EasyCompta'}.</p>
+      </div>
+    </main>
   </div>`;
+  root.querySelector('#show-pass').addEventListener('click', (event) => {
+    const input = root.querySelector('#f-pass');
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    event.currentTarget.setAttribute('aria-label', show ? 'Masquer le mot de passe' : 'Afficher le mot de passe');
+    event.currentTarget.innerHTML = icon(show ? 'hidden' : 'eye');
+  });
   root.querySelector('#forgot-link')?.addEventListener('click', (e) => { e.preventDefault(); renderForgot(root.querySelector('#f-email').value); });
   root.querySelector('#auth-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -556,8 +568,8 @@ const can = (perm) => { const v = state.user?.perms?.[perm]; return v === true |
 const navItems = () => (isClient() ? CLIENT_NAV : NAV.filter(([id]) => id !== 'cabinet' || can('cabinet')));
 
 const NAV = [
-  ['clients', '👥 Mes clients'],
-  ['agent', '🤖 À vérifier'],
+  ['clients', 'Mes clients'],
+  ['agent', 'À vérifier'],
   ['dashboard', 'Tableau de bord'],
   ['documents', 'Documents'],
   ['journal', 'Écritures'],
@@ -568,13 +580,31 @@ const NAV = [
   ['etats', 'États financiers'],
   ['immobilisations', 'Immobilisations'],
   ['controles', 'Contrôles'],
-  ['declaration-config', '⚙ Configuration DM'],
+  ['declaration-config', 'Configuration DM'],
   ['declaration', 'Déclaration fiscale'],
   ['tva', 'TVA de l\'année'],
   ['telephone', 'Connecter mon téléphone'],
   ['aide', 'Comment ça marche ?'],
-  ['cabinet', '🏢 Mon cabinet'], // selon les droits (voir navItems)
+  ['cabinet', 'Mon cabinet'], // selon les droits (voir navItems)
 ];
+
+const navSections = { clients: 'Espace de travail', journal: 'Comptabilité', 'declaration-config': 'Fiscalité', telephone: 'Outils' };
+
+function homePage() {
+  return !isClient() && state.companies.filter((c) => c.role !== 'client').length > 1 ? 'clients' : 'dashboard';
+}
+
+function toggleMenu(open) {
+  const sidebar = root.querySelector('#sidebar');
+  if (!sidebar) return;
+  const button = root.querySelector('#menu-btn');
+  const wasOpen = sidebar.classList.contains('open');
+  sidebar.classList.toggle('open', open);
+  button.setAttribute('aria-expanded', String(open));
+  main().inert = open;
+  if (open) sidebar.querySelector('#close-menu').focus();
+  else if (wasOpen) button.focus({ preventScroll: true });
+}
 
 function renderShell() {
   if (state.embed) {
@@ -584,27 +614,33 @@ function renderShell() {
   }
   root.innerHTML = `
   <div class="mobile-bar">
-    <button class="ghost" id="menu-btn" aria-label="Menu">☰</button>
+    <button class="ghost" id="menu-btn" aria-label="Menu" aria-controls="sidebar" aria-expanded="false">${icon('menu')}</button>
     ${logo()}
   </div>
   <div class="top-loader" id="top-loader"></div>
   <div class="layout">
-    <aside class="sidebar intro" id="sidebar">
+    <button class="menu-shade" tabindex="-1" aria-label="Fermer le menu"></button>
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-brand">
       <a href="#/dashboard" aria-label="Tableau de bord">${logo('', true)}</a>
-      <div>
+        <button class="ghost" id="close-menu" aria-label="Fermer le menu">${icon('close')}</button>
+      </div>
+      <div class="folder-select">
         <label for="company-search">${state.user.kind === 'client' ? 'Ma société' : 'Dossier client'}</label>
         <div class="company-head"><div class="company-current" id="company-current"></div>
           <select id="year-select" class="year-select" aria-label="Exercice comptable" title="Exercice comptable"></select></div>
-        <input type="search" id="company-search" class="company-search" placeholder="🔍 Rechercher un client…" aria-label="Rechercher un dossier client">
+        <input type="search" id="company-search" class="company-search" placeholder="Rechercher un dossier…" aria-label="Rechercher un dossier client">
       </div>
-      <nav class="nav" id="nav"></nav>
+      <nav class="nav" id="nav" aria-label="Navigation principale"></nav>
       <div class="spacer"></div>
       ${isLocal() && state.config.update && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="${esc(state.config.update.url)}" title="Télécharger l'installateur de la nouvelle version, puis le lancer sur l'ordinateur où EasyCompta est installé">⬆ Nouvelle version ${esc(state.config.update.version)} <span class="count">!</span></a>` : ''}
       ${isLocal() && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="#/licence" title="Licence de la version installée au cabinet">🔑 Licence${localLicense().ok ? '' : ' <span class="count">!</span>'}</a>` : ''}
       ${isLocal() && state.config.backups && state.user.kind !== 'client' ? '<a class="small cabinet-link" href="#/sauvegardes" title="Sauvegardes de la comptabilité">💾 Sauvegardes</a>' : ''}
-      <div class="small muted">${esc(state.user.email)}</div>
-      <button class="ghost small" id="side-password" title="Changer mon mot de passe">🔑 Mon mot de passe</button>
-      <button class="ghost small" id="logout">Se déconnecter</button>
+      <details class="profile">
+        <summary><span>${esc(state.user.email)}</span></summary>
+        <button class="ghost small" id="side-password">${icon('lock')} Mon mot de passe</button>
+        <button class="ghost small" id="logout">${icon('logout')} Se déconnecter</button>
+      </details>
     </aside>
     <main class="main" id="main"></main>
   </div>
@@ -612,8 +648,10 @@ function renderShell() {
   <button class="peek-handle hidden" id="peek-handle"></button>`;
   loadPeekState();
   bindPeekShell();
-  setTimeout(() => root.querySelector('#sidebar')?.classList.remove('intro'), 1200);
-  root.querySelector('#menu-btn').addEventListener('click', () => root.querySelector('#sidebar').classList.toggle('open'));
+  root.querySelector('#menu-btn').onclick = () => toggleMenu(!root.querySelector('#sidebar').classList.contains('open'));
+  root.querySelectorAll('#close-menu, .menu-shade, #nav, .sidebar-brand a').forEach((el) => {
+    el.onclick = (event) => { if (el.id !== 'nav' || event.target.closest('a')) toggleMenu(false); };
+  });
   root.querySelector('#side-password')?.addEventListener('click', openPasswordModal);
   root.querySelector('#logout').addEventListener('click', async () => {
     await api('/auth/logout', { method: 'POST' });
@@ -637,7 +675,7 @@ function renderShell() {
       label: '⧉ À côté',
       title: 'Ouvrir ce dossier à droite, sans quitter le dossier actuel (Maj + Entrée)',
       show: () => peekAvailable(),
-      onPick: (it) => { root.querySelector('#sidebar')?.classList.remove('open'); openPeek({ companyId: it.id }); },
+      onPick: (it) => { toggleMenu(false); openPeek({ companyId: it.id }); },
     },
   });
   root.querySelector('#year-select').addEventListener('change', (e) => setYear(Number(e.target.value)));
@@ -680,6 +718,11 @@ function switchCompany(id) {
   toast(`Dossier ouvert : ${company()?.name || ''}`);
 }
 
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && root.querySelector('#sidebar.open') && !document.querySelector('.modal-backdrop, .ac-box')) toggleMenu(false);
+});
+matchMedia('(max-width: 900px)').addEventListener('change', () => toggleMenu(false));
+
 function renderSidebar() {
   const cur = root.querySelector('#company-current');
   if (!cur) return;
@@ -694,13 +737,14 @@ function renderSidebar() {
     ? `<div class="client-avatar sm" aria-hidden="true">${esc(c.name.trim().slice(0, 2).toUpperCase())}</div><div class="cc-text"><b>${esc(c.name)}</b>${c.matricule_fiscal ? `<span>${esc(c.matricule_fiscal)}</span>` : ''}</div>`
     : '<span class="small">Aucun dossier</span>';
   root.querySelector('#company-search').classList.toggle('hidden', state.companies.length < 2);
-  const page = (location.hash.replace(/^#\/?/, '').split('/')[0]) || 'dashboard';
-  const current = page;
-  const toReview = company()?.to_review || 0;
-  root.querySelector('#nav').innerHTML = navItems().map(
-    ([id, label], i) =>
-      `<a href="#/${id}" style="--i:${i}" class="${current === id ? 'active' : ''}">${label}${id === 'documents' && toReview ? `<span class="count">${toReview}</span>` : ''}${id === 'agent' && company()?.to_check ? `<span class="count">${company().to_check}</span>` : ''}</a>`
-  ).join('');
+  const page = location.hash.replace(/^#\/?/, '').split('/')[0] || homePage();
+  const current = ({ ledger: 'balance', dossiers: 'clients' })[page] || page;
+  const counts = { documents: c?.to_review, agent: c?.to_check };
+  root.querySelector('#nav').innerHTML = navItems().map(([id, label]) => {
+    const heading = !isClient() && navSections[id] ? `<span class="nav-section">${navSections[id]}</span>` : '';
+    const counter = counts[id] ? `<span class="count">${Number(counts[id])}</span>` : '';
+    return `${heading}<a href="#/${id}" ${current === id ? 'class="active" aria-current="page"' : ''}>${icon(id)}<span>${label}</span>${counter}</a>`;
+  }).join('');
 }
 
 function main() {
@@ -713,11 +757,11 @@ async function route() {
   routeSeq++;
   clearInterval(pollTimer);
   if (uploadReport && uploadReport.at !== location.hash) uploadReport = null;
-  root.querySelector('#sidebar')?.classList.remove('open');
+  toggleMenu(false);
   let [page, arg] = location.hash.replace(/^#\/?/, '').split('/');
   if (state.embed && (!page || EMBED_HIDDEN.includes(page))) { location.replace('#/documents'); return; }
   // Page d'accueil : « Mes clients » pour un cabinet qui suit plusieurs dossiers.
-  if (!page) page = !isClient() && state.companies.filter((c) => c.role !== 'client').length > 1 ? 'clients' : 'dashboard';
+  if (!page) page = homePage();
   renderSidebar();
   if (!state.companyId && !['clients', 'dossiers', 'aide', 'cabinet', 'licence', 'sauvegardes'].includes(page)) { await viewNoCompany(); licenseBanner(page); return; }
   if (isClient() && !CLIENT_NAV.some(([id]) => id === page) && page !== 'documents') { location.hash = '#/dashboard'; return; }
@@ -785,48 +829,76 @@ async function viewDashboard(seq = routeSeq) {
   const d = stats.documents;
   const inQueue = (d.pending || 0) + (d.processing || 0);
   if (seq !== routeSeq) return; // l'utilisateur a changé de page entre-temps
+  const metrics = [
+    ['up', 'Chiffre d’affaires', stats.totals.produits],
+    ['down', 'Charges', stats.totals.charges],
+    ['bank', 'Mouvements bancaires', stats.totals.banque],
+  ];
   main().innerHTML = `
-    <div class="page-head"><h1>${esc(c.name)}</h1><span class="muted">Exercice ${year}</span></div>
+    <div class="page-head dash-head">
+      <div><div class="eyebrow">Tableau de bord · Exercice ${year}</div><h1>${esc(c.name)}</h1></div>
+      <div class="row no-print">
+        <button id="dash-scan">${icon('telephone')} Scanner</button>
+        <button class="primary" id="dash-add">${icon('upload')} Importer</button>
+      </div>
+    </div>
     ${ai_ready ? '' : isLocal() ? '<div class="alert warn">La lecture IA est indisponible (licence non valide ou sans IA). Les documents restent en attente.</div>' : '<div class="alert warn">L\'IA n\'est pas encore configurée sur le serveur (variable <b>GEMINI_API_KEY</b> ou <b>ANTHROPIC_API_KEY</b>). Les documents restent en attente.</div>'}
-    <div class="card qr-top">
-      <div id="qr-slot" class="qr-box"><span class="muted small">Génération…</span></div>
-      <div>
-        <h2>📱 Scanner avec le téléphone</h2>
-        <p class="muted small">Scannez ce QR code avec l'appareil photo du téléphone : il s'ouvre directement sur l'application de scan, connecté à ${esc(c.name)}.</p>
-        <p class="small muted">Astuce : sur le téléphone, « Ajouter à l'écran d'accueil » pour l'avoir comme une application.</p>
-      </div>
+    <div class="kpis financials">
+      ${metrics.map(([symbol, label, value]) => `
+        <div class="card kpi ${symbol === 'up' ? 'hero' : ''}">
+          <div class="label"><span class="symbol ${symbol}">${icon(symbol)}</span>${label}</div>
+          <div class="value">${money(value)} <small>DT</small></div>
+        </div>`).join('')}
     </div>
-    <div class="kpis">
-      <div class="card kpi hero"><div class="label">Chiffre d'affaires ${year}</div><div class="value" data-count="${Number(stats.totals.produits)}" data-decimals="3">${money(stats.totals.produits)}</div></div>
-      <div class="card kpi hoverable"><div class="label">Charges ${year}</div><div class="value" data-count="${Number(stats.totals.charges)}" data-decimals="3">${money(stats.totals.charges)}</div></div>
-      <div class="card kpi hoverable"><div class="label">Banque (mouvements)</div><div class="value" data-count="${Number(stats.totals.banque)}" data-decimals="3">${money(stats.totals.banque)}</div></div>
-      <div class="card kpi hoverable"><div class="label">En cours de lecture</div><div class="value" data-count="${inQueue}">${inQueue}</div></div>
-      <a class="card kpi" href="#/documents" style="text-decoration:none;color:inherit"><div class="label">À vérifier</div><div class="value" style="color:var(--warn)" data-count="${d.review || 0}">${d.review || 0}</div></a>
-      <div class="card kpi hoverable"><div class="label">Comptabilisés</div><div class="value" style="color:var(--ok)" data-count="${d.done || 0}">${d.done || 0}</div></div>
-      <a class="card kpi" href="#/echeancier" style="text-decoration:none;color:inherit"><div class="label">Lignes à lettrer</div><div class="value" data-count="${evo.a_lettrer}">${evo.a_lettrer}</div></a>
-    </div>
-    <div class="dash-grid" style="margin-top:16px;align-items:start">
-      <div class="card">
-        <div class="row" style="margin-bottom:6px"><h2 style="margin:0">Chiffre d'affaires et charges ${year}</h2><span class="spacer"></span>
-          <span class="small"><span class="legend-dot" style="background:var(--teal)"></span>CA <span class="legend-dot" style="background:var(--navy-soft);margin-left:10px"></span>Charges</span></div>
+    <div class="summary-grid">
+      <section class="card monthly">
+        <div class="block-heading"><h2>Activité mensuelle</h2><span class="muted small">En DT</span></div>
+        <div class="chart-key"><span>Chiffre d’affaires</span><span>Charges</span></div>
         ${barChart(evo.months)}
-      </div>
-      <div class="card">
-        <div class="row" style="margin-bottom:6px"><h2 style="margin:0">Contrôles automatiques</h2><span class="spacer"></span><a href="#/controles">Détail →</a></div>
+      </section>
+      <section class="card workflow">
+        <div class="block-heading"><h2>Suivi du dossier</h2></div>
+        <a href="#/documents" data-status="review"><span class="symbol review">${icon('agent')}</span>À vérifier <b>${d.review || 0}</b>${icon('arrow')}</a>
+        <a href="#/documents" data-status="pending"><span class="symbol reading">${icon('clock')}</span>En attente <b>${d.pending || 0}</b>${icon('arrow')}</a>
+        ${d.processing ? `<a href="#/documents" data-status="processing"><span class="symbol reading">${icon('documents')}</span>En lecture <b>${d.processing}</b>${icon('arrow')}</a>` : ''}
+        <a href="#/documents" data-status="done"><span class="symbol done">${icon('check')}</span>Comptabilisés <b>${d.done || 0}</b>${icon('arrow')}</a>
+        <a href="#/echeancier"><span class="symbol match">${icon('echeancier')}</span>Lignes à lettrer <b>${Number(evo.a_lettrer)}</b>${icon('arrow')}</a>
+      </section>
+    </div>
+    <div class="summary-grid">
+      <section class="card">
+        <div class="block-heading"><h2>Derniers documents</h2><a href="#/documents" data-status="">Tout voir ${icon('arrow')}</a></div>
+        ${documentsTable(documents)}
+      </section>
+      <section class="card">
+        <div class="block-heading"><h2>Contrôles</h2><a href="#/controles">Détail ${icon('arrow')}</a></div>
         ${issues.length ? `<ul class="checks">${issues.slice(0, 5).map(checkItem).join('')}</ul>` : '<p style="color:var(--ok)">✓ Aucune anomalie détectée.</p>'}
         ${evo.dernier_releve ? '' : '<p class="small muted">Aucun relevé bancaire scanné pour l\'instant.</p>'}
-      </div>
+      </section>
     </div>
-    <div class="dash-grid" style="margin-top:16px;align-items:start">
-      ${uploadCard()}
-      <div class="card">
-        <div class="row" style="margin-bottom:8px"><h2 style="margin:0">Derniers documents</h2><span class="spacer"></span><a href="#/documents">Tout voir →</a></div>
-        ${documentsTable(documents)}
-      </div>
-    </div>`;
+    ${uploadCard()}`;
+  main().querySelector('#dash-add').onclick = () => {
+    main().querySelector('#dropzone').scrollIntoView({ block: 'center' });
+    main().querySelector('#upload-mode').focus({ preventScroll: true });
+  };
+  main().querySelector('#dash-scan').onclick = () => {
+    const modal = openModal('Scanner avec le téléphone', `
+      <div class="modal-pad">
+        <p>Scannez ce code avec l’appareil photo du téléphone pour ouvrir le dossier <b>${esc(c.name)}</b>.</p>
+        <div class="qr-box"><span class="muted">Génération…</span></div>
+        <p class="small muted" style="margin-top:12px">Ce code donne accès au dossier. Gardez-le confidentiel.</p>
+      </div>`, { width: 420 });
+    modal.el.querySelector('[data-close]').focus();
+    generateQr(modal.el.querySelector('.qr-box'), () => {
+      modal.close();
+      toast('Téléphone connecté');
+    }, { force: true });
+  };
+  main().querySelectorAll('[data-status]').forEach((link) => {
+    link.onclick = () => { docFilter = link.dataset.status; };
+  });
   bindUpload(() => viewDashboard());
   bindDocRows();
-  generateQr(main().querySelector('#qr-slot'));
   if (inQueue) startPolling(viewDashboard, 4000);
   else stopPolling();
 }
@@ -913,23 +985,24 @@ function uploadCard() {
   <div class="card">
     <h2>Ajouter des documents</h2>
     <div class="dropzone" id="dropzone">
-      <div class="drop-icon" aria-hidden="true">📄</div>
-      <p><b>Glissez vos factures, tickets ou relevés bancaires ici</b> — autant que vous voulez en une fois<br><span class="muted small">PDF, photos, Excel (.xlsx) ou CSV. L'IA les lit et passe les écritures automatiquement.</span></p>
+      <div class="drop-icon" aria-hidden="true">${icon('upload')}</div>
+      <p><b>Glissez ici vos factures, tickets ou relevés</b><br><span class="muted small">PDF, photos, Excel (.xlsx) ou CSV · Plusieurs fichiers acceptés</span></p>
       <div class="row" style="justify-content:center">
         <select id="upload-mode" style="width:auto" aria-label="Regroupement des fichiers">
           <option value="separate">Chaque fichier = un document</option>
           <option value="single">Tous les fichiers = un seul document (plusieurs pages)</option>
         </select>
-        <select id="type-hint" style="width:auto">
+        <select id="type-hint" aria-label="Type de document" style="width:auto">
           <option value="auto">Type : détection automatique</option>
           <option value="facture_achat">Factures d'achat / tickets</option>
           <option value="facture_vente">Factures de vente</option>
           <option value="releve_bancaire">Relevés bancaires</option>
         </select>
         <select id="bank-account" class="hidden" style="width:auto;max-width:340px" aria-label="Compte bancaire du relevé"></select>
-        <label class="btn primary" style="margin:0;color:#fff">Choisir des fichiers<input type="file" id="file-input" multiple accept="image/*,application/pdf,.xlsx,.csv" class="hidden"></label>
+        <button class="primary" id="choose-files" type="button">${icon('plus')} Choisir des fichiers</button>
+        <input type="file" id="file-input" multiple accept="image/*,application/pdf,.xlsx,.csv" class="hidden">
       </div>
-      <div id="upload-status" class="small muted" style="margin-top:8px">${esc(uploadReport?.status || '')}</div>
+      <div role="status" id="upload-status" class="small muted" style="margin-top:8px">${esc(uploadReport?.status || '')}</div>
       <div class="progress hidden" id="upload-progress"><div></div></div>
       <ul class="upload-list" id="upload-list">${uploadReport?.list || ''}</ul>
     </div>
@@ -1002,6 +1075,7 @@ function bindUpload(after) {
     input.value = '';
     setTimeout(() => { if (seq === routeSeq) after(); }, 1200);
   };
+  zone.querySelector('#choose-files').onclick = () => input.click();
   input.addEventListener('change', () => send(input.files));
   // Relevés bancaires : choix du compte du plan comptable avant l'envoi.
   const typeSel = main().querySelector('#type-hint');
@@ -1064,12 +1138,12 @@ async function generateQr(slot, onPaired, { force = false } = {}) {
 
 function documentsTable(documents) {
   if (!documents.length) return '<p class="muted">Aucun document pour l\'instant.</p>';
-  return `<div class="table-wrap"><table>
+  return `<div class="table-wrap doc-list"><table>
     <thead><tr><th>Reçu le</th><th>Document</th><th>Type</th><th>Statut</th></tr></thead>
     <tbody>${documents.map((d) => `
       <tr class="clickable" data-doc="${d.id}">
-        <td class="small">${fmtDateTime(d.created_at)}<br><span class="muted">${d.source === 'mobile' ? '📱 téléphone' : '💻 web'}${d.user_name ? ` · ${esc(d.user_name)}` : ''}</span></td>
-        <td>${esc(d.summary || d.original_name)}${d.error ? (d.status === 'pending'
+        <td class="small">${fmtDateTime(d.created_at)}<br><span class="muted">${d.source === 'mobile' ? `${icon('telephone')} Téléphone` : `${icon('web')} Web`}${d.user_name ? ` · ${esc(d.user_name)}` : ''}</span></td>
+        <td><a href="#/documents/${d.id}">${esc(d.summary || d.original_name || 'Document')}</a>${d.error ? (d.status === 'pending'
           ? `<div class="small muted">⏳ Nouvel essai automatique dans quelques minutes (${esc(d.error)})</div>`
           : `<div class="small" style="color:var(--danger)">${esc(d.error)}</div>`) : ''}</td>
         <td class="small">${esc(DOC_TYPE_LABELS[d.doc_type] || (d.status === 'pending' || d.status === 'processing' ? '…' : ''))}</td>
@@ -1078,7 +1152,9 @@ function documentsTable(documents) {
 }
 
 function bindDocRows() {
-  main().querySelectorAll('[data-doc]').forEach((tr) => tr.addEventListener('click', () => (location.hash = `#/documents/${tr.dataset.doc}`)));
+  main().querySelectorAll('[data-doc]').forEach((tr) => tr.addEventListener('click', (event) => {
+    if (!event.target.closest('a')) location.hash = `#/documents/${tr.dataset.doc}`;
+  }));
 }
 
 let docFilter = '';
@@ -1113,7 +1189,7 @@ async function viewDocuments(seq = routeSeq) {
     <div class="card" style="margin-top:16px">
       <div class="row" style="margin-bottom:10px">${filters.map(([v, l]) => {
         const n = counts.filter((x) => !v || x.status === v).reduce((a, x) => a + x.n, 0);
-        return `<button class="${docFilter === v ? 'primary' : ''}" data-filter="${v}">${l} <span class="count-chip">${n}</span></button>`;
+        return `<button class="${docFilter === v ? 'primary' : ''}" data-filter="${v}" aria-pressed="${docFilter === v}">${l} <span class="count-chip">${n}</span></button>`;
       }).join('')}
         ${!isClient() && documents.some((d) => d.status === 'error') ? '<span class="spacer"></span><button id="retry-errors">↻ Relancer les documents en erreur</button>' : ''}</div>
       ${documentsTable(documents)}
@@ -4021,19 +4097,26 @@ function barChart(months) {
     const m = months.find((x) => Number(x.month) === i + 1) || {};
     return { p: Number(m.produits || 0), c: Number(m.charges || 0) };
   });
-  const max = Math.max(1, ...data.flatMap((d) => [d.p, d.c]));
-  const W = 600, H = 180, bw = 16, gap = W / 12;
-  const names = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
-  const bars = data.map((d, i) => {
-    const x = i * gap + gap / 2 - bw;
-    const hp = (d.p / max) * (H - 24), hc = (d.c / max) * (H - 24);
-    return `<rect class="bar" style="animation-delay:${i * 50}ms" x="${x}" y="${H - 20 - hp}" width="${bw - 2}" height="${hp}" rx="4" fill="url(#gTeal)"><title>CA ${names[i]} : ${money(d.p)}</title></rect>
-      <rect class="bar" style="animation-delay:${i * 50 + 25}ms" x="${x + bw}" y="${H - 20 - hc}" width="${bw - 2}" height="${hc}" rx="4" fill="url(#gNavy)"><title>Charges : ${money(d.c)}</title></rect>
-      <text x="${i * gap + gap / 2}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--muted)">${names[i]}</text>`;
-  }).join('');
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Chiffre d'affaires et charges par mois">
-    <defs><linearGradient id="gTeal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#14c2b0"/><stop offset="1" stop-color="#02a091"/></linearGradient>
-    <linearGradient id="gNavy" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d5a6d"/><stop offset="1" stop-color="#063643"/></linearGradient></defs><line x1="0" x2="${W}" y1="${H - 20}" y2="${H - 20}" stroke="var(--border)"/>${bars}</svg>`;
+  const values = data.flatMap((d) => [d.p, d.c]);
+  if (values.every((v) => v === 0)) {
+    return `<div class="empty-chart">${icon('etats')}Aucune activité enregistrée pour cet exercice.</div>`;
+  }
+  const min = Math.min(0, ...values);
+  const max = Math.max(0, ...values);
+  const height = (n) => 100 * n / (max - min);
+  const names = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
+  const axis = new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 2 });
+  const ticks = Array.from({ length: 5 }, (_, i) => `<span style="bottom:${i * 25}%">${axis.format(min + (max - min) * i / 4)}</span>`);
+  const bar = (n) => `<i style="height:${height(Math.abs(n))}%;bottom:${height(Math.min(n, 0) - min)}%"></i>`;
+  return `<div class="monthly-chart">
+    <div class="axis">${ticks.join('')}</div>
+    <div class="series" style="--zero:${height(-min)}%">
+      ${data.map(({p, c}, i) => `<div class="month" tabindex="0">
+        ${bar(p)}${bar(c)}<span>${names[i]}</span>
+        <div class="month-detail">${names[i]} · CA ${money(p)} DT<br>Charges ${money(c)} DT</div>
+      </div>`).join('')}
+    </div>
+  </div>`;
 }
 
 const CHECK_ICON = { error: '⛔', warn: '⚠️', info: 'ℹ️', ok: '✅' };
@@ -4827,24 +4910,28 @@ async function viewClients() {
             <h3 style="margin:0">${esc(c.name)}</h3>
             <div class="small muted">${esc(c.matricule_fiscal || 'Matricule fiscal non renseigné')}${c.activity ? ` · ${esc(c.activity)}` : ''}</div>
           </div>
-          ${c.role === 'staff' ? '<span class="badge pending" style="animation:none">collaborateur</span>' : ''}
+          <button class="ghost small client-edit" data-edit="${c.id}" title="Modifier" aria-label="Modifier ${esc(c.name)}">${icon('edit')}</button>
         </div>
         <div class="row small" style="margin:12px 0 4px;gap:6px">
+          ${c.role === 'staff' ? '<span class="badge pending">Collaborateur</span>' : ''}
           ${c.to_review ? `<span class="badge review">${c.to_review} à vérifier</span>` : ''}
           ${c.in_progress ? `<span class="badge processing">${c.in_progress} en cours</span>` : ''}
           ${c.errors ? `<span class="badge error">${c.errors} en erreur</span>` : ''}
           ${!c.to_review && !c.in_progress && !c.errors && c.documents ? '<span class="badge done">À jour</span>' : ''}
-          <span class="muted">${c.documents} document(s)</span>
+          <span class="muted">${c.documents} document${c.documents > 1 ? 's' : ''}</span>
         </div>
-        <div class="small muted">${sinceText(c.last_document)} · ${c.client_users ? `👤 ${c.client_users} accès client` : 'Client pas encore invité'}</div>
-        <div class="row" style="margin-top:12px">
-          <button class="primary small" data-open="${c.id}">Ouvrir le dossier</button>
-          <button class="small" data-side="${c.id}" title="Ouvrir ce dossier à droite, à côté du dossier actuel">⧉ À côté</button>
-          <button class="small" data-invite="${c.id}">👤 Accès client</button>
-          <button class="ghost small" data-edit="${c.id}" title="Modifier">✎</button>
+        <div class="small muted">${sinceText(c.last_document)} · ${c.client_users ? `${c.client_users} accès client` : 'Client pas encore invité'}</div>
+        <div class="client-actions">
+          <button class="primary small" data-open="${c.id}">Ouvrir ${icon('arrow')}</button>
+          <button class="small" data-side="${c.id}" title="Ouvrir à côté du dossier actuel">${icon('split')} À côté</button>
+          <button class="small" data-invite="${c.id}" title="Gérer les accès client">${icon('clients')} Accès</button>
         </div>
       </div>`).join('') || `<div class="card muted">${cabinet.length ? 'Aucun client ne correspond.' : 'Aucun client pour l\'instant : ajoutez le premier.'}</div>`;
-    main().querySelectorAll('[data-only]').forEach((b) => b.classList.toggle('active', b.dataset.only === clientsFilter.only));
+    main().querySelectorAll('[data-only]').forEach((b) => {
+      const selected = b.dataset.only === clientsFilter.only;
+      b.classList.toggle('active', selected);
+      b.setAttribute('aria-pressed', String(selected));
+    });
     main().querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => {
       state.companyId = Number(b.dataset.open);
       store('ec_company', String(state.companyId));
@@ -4855,16 +4942,16 @@ async function viewClients() {
     main().querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => openClientModal(list.find((c) => c.id === Number(b.dataset.edit)))));
   };
   main().innerHTML = `
-    <div class="page-head"><h1>Mes clients</h1><span class="muted">${cabinet.length} dossier(s)</span><span class="spacer"></span>
-      ${can('clients_create') ? '<button class="primary" id="new-client">＋ Nouveau client</button>' : ''}</div>
-    <div class="kpis" style="margin-bottom:16px">
-      <div class="card kpi hero"><div class="label">Clients</div><div class="value" data-count="${cabinet.length}">${cabinet.length}</div></div>
-      <div class="card kpi hoverable"><div class="label">Documents à vérifier</div><div class="value" style="color:var(--warn)" data-count="${total('to_review')}">${total('to_review')}</div></div>
-      <div class="card kpi hoverable"><div class="label">En cours de lecture</div><div class="value" data-count="${total('in_progress')}">${total('in_progress')}</div></div>
-      <div class="card kpi hoverable"><div class="label">Sans document depuis 30 j</div><div class="value" data-count="${quiet}">${quiet}</div></div>
+    <div class="page-head"><h1>Mes clients</h1><span class="spacer"></span>
+      ${can('clients_create') ? `<button class="primary" id="new-client">${icon('plus')} Nouveau client</button>` : ''}</div>
+    <div class="kpis portfolio" style="margin-bottom:16px">
+      <div class="card kpi hero"><div class="label"><span class="symbol clients">${icon('clients')}</span>Clients</div><div class="value" data-count="${cabinet.length}">${cabinet.length}</div></div>
+      <div class="card kpi"><div class="label"><span class="symbol review">${icon('agent')}</span>Documents à vérifier</div><div class="value" style="color:var(--warn)" data-count="${total('to_review')}">${total('to_review')}</div></div>
+      <div class="card kpi"><div class="label"><span class="symbol reading">${icon('clock')}</span>En cours de lecture</div><div class="value" data-count="${total('in_progress')}">${total('in_progress')}</div></div>
+      <div class="card kpi"><div class="label"><span class="symbol match">${icon('echeancier')}</span>Sans dépôt depuis 30 j</div><div class="value" data-count="${quiet}">${quiet}</div></div>
     </div>
-    <div class="card" style="margin-bottom:16px"><div class="filters">
-      <div style="flex:1"><label for="client-q">Rechercher un client</label><input type="search" id="client-q" placeholder="Nom, matricule fiscal, activité…" value="${esc(clientsFilter.q)}"></div>
+    <div class="client-toolbar"><div class="filters">
+      <div class="input-icon">${icon('search')}<input aria-label="Rechercher un client" type="search" id="client-q" placeholder="Nom, matricule fiscal ou activité…" value="${esc(clientsFilter.q)}"></div>
       <div class="chip-filter">${[['', 'Tous'], ['todo', 'À traiter'], ['quiet', 'Sans document récent']].map(([k, l]) => `<button class="small" data-only="${k}">${l}</button>`).join('')}</div>
     </div></div>
     <div class="client-grid" id="client-grid"></div>`;
