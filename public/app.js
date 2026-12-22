@@ -2707,7 +2707,7 @@ function openEntryModal(entry, onSaved, defaults = {}) {
   const isNew = !entry;
   const e = entry || {
     journal: 'OD', entry_date: new Date().toISOString().slice(0, 10), label: '', piece_ref: '', status: 'draft',
-    lines: [{ account: '', label: '', debit: '', credit: '' }, { account: '', label: '', debit: '', credit: '' }],
+    lines: [{ account: '', label: '', debit: '', credit: '' }],
     ...defaults,
   };
   // Ligne d'un modèle : le sens attendu (débit ou crédit) est signalé, le montant reste à saisir.
@@ -2767,7 +2767,7 @@ function openEntryModal(entry, onSaved, defaults = {}) {
     msg.style.color = d === c && d > 0 ? 'var(--ok)' : 'var(--danger)';
   };
   const bindRow = (tr) => {
-    tr.querySelector('[data-remove]').addEventListener('click', () => { tr.remove(); recompute(); });
+    tr.querySelector('[data-remove]').addEventListener('click', () => { tr.remove(); if (!tbody.children.length) addLine(); recompute(); });
     tr.querySelectorAll('input').forEach((i) => i.addEventListener('input', recompute));
     bindAccountAC(tr);
     tr.querySelector('[name=account]').addEventListener('input', () => setAccLabel(tr));
