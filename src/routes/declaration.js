@@ -32,18 +32,18 @@ const prevMonth = (m) => {
 // banque (débit 4366 / crédit 532), n'est pas un règlement à l'Etat : elle reste déductible.
 // Une facture (ligne de produit 7… ou de tiers 40… / 41…) n'est jamais un règlement, même si
 // elle a une ligne sur 437 (ex. droit de timbre) : sa TVA reste dans la déclaration.
-const SETTLEMENT = `(NOT EXISTS (SELECT 1 FROM entry_lines w WHERE w.entry_id = e.id
+export const SETTLEMENT = `(NOT EXISTS (SELECT 1 FROM entry_lines w WHERE w.entry_id = e.id
                          AND (w.account LIKE '7%' OR w.account LIKE '40%' OR w.account LIKE '41%'))
                     AND (EXISTS (SELECT 1 FROM entry_lines y WHERE y.entry_id = e.id AND (y.account LIKE '437%' OR y.account LIKE '4365%'))
                     OR (NOT EXISTS (SELECT 1 FROM entry_lines x WHERE x.entry_id = e.id
                          AND NOT (x.account LIKE '43%' OR x.account LIKE '4468%' OR x.account LIKE '5%'))
                         AND NOT EXISTS (SELECT 1 FROM entry_lines z WHERE z.entry_id = e.id AND z.account LIKE '4366%' AND z.debit > 0))))`;
-const TAX_LINE = `(l.account LIKE '43%' OR l.account LIKE '4468%' OR l.account LIKE '5%')`;
+export const TAX_LINE = `(l.account LIKE '43%' OR l.account LIKE '4468%' OR l.account LIKE '5%')`;
 // Écritures déclarables : ni à-nouveaux (journal AN), ni écritures d'ouverture ou de reprise.
 // La balance d'un exercice importée de l'ancien logiciel est une OD au 31/12 (opening =
 // 'exercice') qui porte les mouvements de toute l'année : elle fausserait la déclaration de
 // décembre et le crédit de TVA reporté sur les mois suivants.
-const DECLARABLE = `e.journal <> 'AN' AND e.opening IS NULL`;
+export const DECLARABLE = `e.journal <> 'AN' AND e.opening IS NULL`;
 // Mois d'une écriture : celui de sa date comptable (mois de saisie).
 const monthSql = (alias = 'e') => `to_char(${alias}.entry_date, 'YYYY-MM')`;
 const DM = monthSql('e');

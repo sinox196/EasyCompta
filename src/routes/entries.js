@@ -3,6 +3,7 @@ import { query, withTransaction } from '../db.js';
 import { requireAuth, loadCompany, accessSql } from '../auth.js';
 import { sendWorkbook, axeaneLedgerWorkbook, safeFilename } from '../xlsx-export.js';
 import { entriesWithLines } from './documents.js';
+import { DECLARABLE, TAX_LINE, SETTLEMENT } from './declaration.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { partnerKey } from '../accounting/entries.js';
 import { afterChange } from '../worker.js';
@@ -518,6 +519,8 @@ entriesRouter.get('/companies/:companyId/ledger.xlsx', loadCompany, async (req, 
 });
 
 // Synthèse TVA mensuelle (aide à la déclaration mensuelle des impôts).
+// Mêmes écritures que la déclaration : l'écriture de liquidation ou de paiement de la TVA ne doit
+// pas annuler la TVA du mois, et les reprises d'ouverture ne sont pas des opérations du mois.
 entriesRouter.get('/companies/:companyId/tva', loadCompany, async (req, res) => {
   const year = Number(req.query.year) || new Date().getFullYear();
   const { rows } = await query(
@@ -526,7 +529,8 @@ entriesRouter.get('/companies/:companyId/tva', loadCompany, async (req, res) => 
             COALESCE(sum(CASE WHEN (l.account LIKE '43662%' OR l.account LIKE '43663%' OR l.account LIKE '43666%') THEN l.debit - l.credit END), 0) AS deductible,
             COALESCE(sum(CASE WHEN l.account LIKE '7%' THEN l.credit - l.debit END), 0) AS chiffre_affaires
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
-      WHERE e.company_id = $1 AND e.journal <> 'AN' AND date_part('year', e.entry_date) = $2
+      WHERE e.company_id = $1 AND ${DECLARABLE} AND date_part('year', e.entry_date) = $2
+        AND NOT (${TAX_LINE} AND ${SETTLEMENT})
       GROUP BY 1 ORDER BY 1`,
     [req.company.id, year]
   );
