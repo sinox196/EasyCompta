@@ -1,3 +1,4 @@
+import { publicBaseUrl } from '../local.js';
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
@@ -60,12 +61,6 @@ authRouter.get('/auth/me', requireAuth, (req, res) => {
 // --- Liaison du téléphone (QR code) -----------------------------------------
 // Le web génère un QR code contenant un lien à usage unique ; le téléphone qui
 // l'ouvre est connecté au même compte sans retaper de mot de passe.
-
-function publicBaseUrl(req) {
-  if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/$/, '');
-  if (process.env.RAILWAY_PUBLIC_DOMAIN) return `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`;
-  return `${req.protocol}://${req.get('host')}`;
-}
 
 authRouter.post('/pairing', requireAuth, async (req, res) => {
   const companyId = req.body?.company_id ? Number(req.body.company_id) : null;

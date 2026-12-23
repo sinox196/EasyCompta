@@ -1,6 +1,7 @@
 // Version installée au cabinet (EC_MODE=local) : licence obligatoire.
 // Sans licence valide (absente, expirée ou suspendue par l'éditeur), la comptabilité reste
 // consultable et exportable, mais rien ne peut être modifié et l'IA ne lit plus les documents.
+import os from 'node:os';
 import { readFileSync } from 'node:fs';
 import { query, withTransaction } from './db.js';
 import { verifyLicense } from './license.js';
@@ -163,4 +164,16 @@ export function licenseGuard(req, res, next) {
   // Exports Excel : lecture (envoi du tableau affiché).
   if (/^\/api\/companies\/\d+\/export\/xlsx$/.test(req.path)) return next();
   res.status(402).json({ error: `${licenseStatus().message} En attendant, la comptabilité est en lecture seule.`, license: true });
+}
+
+/** Adresse des liens envoyés (invitation, mot de passe, téléphone). Version installée :
+ *  « localhost » ne marche que sur l'ordinateur d'EasyCompta ; le lien porte donc le nom
+ *  de cet ordinateur (http://NOM-DU-PC:8080), joignable par les autres postes du cabinet. */
+export function publicBaseUrl(req) {
+  if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/$/, '');
+  if (process.env.RAILWAY_PUBLIC_DOMAIN) return `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`;
+  let host = req.get('host') || '';
+  const m = host.match(/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i);
+  if (LOCAL && m) host = `${os.hostname()}${m[2] || ''}`;
+  return `${req.protocol}://${host}`;
 }

@@ -1,3 +1,4 @@
+import { publicBaseUrl } from '../local.js';
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import QRCode from 'qrcode';
@@ -15,12 +16,6 @@ export const cabinetRouter = Router();
 
 export const CABINET_ROLES = { admin: 'Administrateur', member: 'Collaborateur' };
 const INVITE_DAYS = 14;
-
-function publicBaseUrl(req) {
-  if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/$/, '');
-  if (process.env.RAILWAY_PUBLIC_DOMAIN) return `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`;
-  return `${req.protocol}://${req.get('host')}`;
-}
 
 // Nouveau cabinet pour un utilisateur (inscription, ou utilisateur retiré d'un cabinet).
 export async function createCabinetFor(db, userId, name) {
