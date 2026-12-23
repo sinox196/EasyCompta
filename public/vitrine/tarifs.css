@@ -1,73 +1,39 @@
 #tarifs{padding:68px 0 84px;background:linear-gradient(165deg,#f4fafb,#e8f8f5 65%,#edf8fb);border-block:1px solid #dfeded}
 #tarifs .intro>p:last-child{margin:15px auto 34px;color:var(--muted);font-size:17px}
 #plans{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
-#plans button{padding:22px 23px;border:1px solid #cee1e2;border-radius:20px;background:white;position:relative;box-shadow:0 8px 30px -20px #11344e38;transition:transform .22s,border-color .22s,box-shadow .22s}
-#plans button:hover{transform:translateY(-3px);border-color:var(--accent)}
-#plans [aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 12px 26px -16px #02625d4f}
-.planName,.planCap,.priceNotes,.priceNotes>*,.quantity>div,.priceRow,.priceActions,.priceActions button{display:flex;align-items:center}
-.planName{font-size:17px;font-weight:800;justify-content:space-between}
-.planName:after{content:'';width:16px;height:16px;border-radius:50%;border:1px solid #b3cdce}
-[aria-pressed=true] .planName:after{background:var(--accent);border-color:var(--accent);box-shadow:inset 0 0 0 3px white;animation:arrive .3s ease-out}
+#plans article{padding:22px 23px;border:1px solid #cee1e2;border-radius:20px;background:white;box-shadow:0 8px 30px -20px #11344e38}
+.planCap,.priceNotes,.priceNotes>*{display:flex;align-items:center}
+.planName{font-size:17px;font-weight:800;letter-spacing:-.02em}
+.unlimited{color:var(--sea)}
 .planFee{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px 0 16px}
 .planFee b{color:var(--ink);font-weight:800;font-size:clamp(26px,2.55vw,36px);letter-spacing:-.055em;line-height:1.2}
-#plans [aria-pressed=true] .planFee b{color:var(--sea)}
+
 .planCap{gap:8px;font-size:14px;font-weight:650;margin-top:7px}
 .planCap svg,.priceNotes svg{color:var(--sea);width:17px;height:17px}
 .planSetup{display:block;margin-top:16px;padding-top:13px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
 .planSetup>span{display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap}
 .planSetup b{display:block;color:var(--ink);font-weight:800;font-size:15px}
-.priceNotes{justify-content:space-between;gap:10px;margin:20px 2px 29px;flex-wrap:wrap;font-size:14px;color:var(--muted)}
+.priceNotes{justify-content:space-between;gap:10px;margin:20px 2px 0;flex-wrap:wrap;font-size:14px;color:var(--muted)}
 .priceNotes>*{gap:5px;flex-wrap:wrap}
 .priceNotes svg{margin-right:4px}
 .priceNotes b{font-weight:800}
-#customPlan{color:var(--sea);font-weight:600}
-#customPlan:hover b{text-decoration:underline}
-.budget{display:grid;grid-template-columns:1fr 1fr;isolation:isolate;border-radius:24px;background:white;overflow:hidden;box-shadow:var(--shadow)}
-.budget>div{min-width:0;padding:clamp(26px,3vw,44px)}
-.quantities h3{font-size:clamp(21px,2vw,27px)}
-.quantity{margin-top:20px}
-.quantity>div{gap:10px;justify-content:space-between;line-height:1.4}
-.quantity label{font-size:15px;font-weight:750}
-.quantity input[type=number]{font:800 16px Manrope,Arial,sans-serif;color:var(--sea);background:#f3faf9;border:1px solid #c4dfdf;min-width:0;width:112px;max-width:45%;border-radius:9px;text-align:center;padding:7px 5px;font-variant-numeric:tabular-nums}
-.quantity input[type=number]:invalid{color:#a33d0a;border-color:#be5a13}
-.quantity input[type=range]{appearance:none;width:100%;margin:4px 0 0;height:26px;cursor:pointer;background:transparent;accent-color:var(--accent)}
-.quantity input[type=range]::-webkit-slider-runnable-track{height:6px;background:linear-gradient(to right,var(--accent) var(--fill),#e2edef var(--fill));border-radius:6px}
-.quantity input[type=range]::-webkit-slider-thumb{appearance:none;width:20px;height:20px;margin-top:-7px;border:3px solid white;background:var(--accent);border-radius:50%;box-shadow:0 0 0 1px #079b87,0 2px 7px #113f5533}
-#priceHint{font-size:14px;color:var(--muted);line-height:1.55;margin-top:10px}
-.estimate{background:radial-gradient(ellipse 88% 120% at 106% 10%,#0d5963,transparent),#082e40;color:white;display:flex;flex-direction:column;justify-content:space-between;position:relative;isolation:isolate}
-.estimate:before{content:'';position:absolute;inset:0;z-index:-1;background:radial-gradient(#93eced52 1px,transparent 1px) 0 0/14px 14px;mask-image:radial-gradient(ellipse 49% 57% at 100% 0%,black,transparent)}
-.estimate .over{color:#7aead6;letter-spacing:.11em;margin-bottom:12px}
-.estimate h3{font-size:clamp(28px,3vw,40px);color:white}
-.estimate p:not(.over){color:#cee1e5;line-height:1.6;margin-top:10px}
-.priceRow{gap:12px;justify-content:space-between;font-size:15px;color:#d3e8eb;margin:7px 0}
-.priceRow b{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:800;color:white}
-.estimate small{color:#96c6cb;font-size:13px}
-.priceRow.monthlyTotal{border-top:1px solid #ffffff40;padding-top:16px;font-weight:800;color:white;margin-top:12px;font-size:17px}
-.monthlyTotal b{font-size:clamp(24px,2.3vw,34px);letter-spacing:-.045em;color:#75eed9;line-height:1.3}
-.priceActions{gap:14px 22px;flex-wrap:wrap;margin-top:22px}
-.priceActions button{font-size:14px;font-weight:800;gap:8px;min-height:42px}
-.priceActions button:hover{text-decoration:underline}
-.priceActions svg{width:17px;height:17px}
-#copyQuote{color:#083345;background:white;padding:0 16px;border-radius:10px}
-#copyQuote:disabled{opacity:.5;cursor:default;text-decoration:none}
-#quoteText{margin-top:12px;width:100%;height:145px;border-radius:8px;padding:10px;line-height:1.5}
+.customPlan{color:var(--sea);font-weight:600}
 @media(min-width:901px) and (max-width:1120px){
   .top{gap:12px}
   .top nav{gap:16px;font-size:14px}
   #plans{gap:11px}
-  #plans button{padding:18px 14px}
+  #plans article{padding:18px 14px}
   .planCap{font-size:13px;gap:5px}
 }
 @media(max-width:900px){
   #plans{grid-template-columns:1fr 1fr;gap:12px}
-  .budget{grid-template-columns:minmax(0,1fr)}
   .priceNotes{justify-content:center}
 }
 @media(max-width:760px){
   #tarifs{padding:46px 0 52px}
   #tarifs .intro>p:last-child{font-size:15px;margin:12px auto 23px}
-  #plans button{padding:13px;border-radius:15px}
-  .planName{font-size:15px}.planName:after{width:13px;height:13px}
+  #plans article{padding:13px;border-radius:15px}
+  .planName{font-size:15px}
   .planCap,.planFee,.planSetup{font-size:12px;line-height:1.4}
   .planFee{margin-block:8px 10px}
   .planFee b{font-size:clamp(20px,5.7vw,25px)}
@@ -77,33 +43,21 @@
   .planSetup b{font-size:12px}
   .planSetup>span{font-size:11px}
   .planSetup>span+span{margin-top:3px}
-  .priceNotes{font-size:13px;margin:16px 0 22px;text-align:center}
+  .priceNotes{font-size:13px;margin:16px 0 0;text-align:center}
   .priceNotes span{display:block}
   .priceNotes span i{vertical-align:text-bottom}
-  .budget{border-radius:18px}
-  .budget>div{padding:22px 19px}
-  .priceRow,.quantity label{font-size:14px}
-  .priceRow.monthlyTotal{font-size:15px}
-  .monthlyTotal b{font-size:22px}
-  .priceActions{justify-content:center;gap:6px 15px}
-  .priceActions button{justify-content:center}
-  #copyQuote{width:100%}
 }
 @media(max-width:380px){
   #plans{gap:8px}
-  #plans button{padding:11px 9px}
+  #plans article{padding:11px 9px}
   .planCap,.planSetup,.planFee{font-size:11px}
   .planSetup>span{display:block}
-  .priceRow{flex-wrap:wrap;gap:3px 10px}
-  .priceRow b{margin-left:auto}
 }
 @media(min-width:901px) and (max-height:875px){
   #tarifs{padding:44px 0 56px}
   #tarifs .intro>p:last-child{margin:10px auto 24px}
-  #plans button{padding-block:16px}
-  .priceNotes{margin:15px 2px 21px}
-  .budget>div{padding-block:26px}
-  .quantity{margin-top:14px}
+  #plans article{padding-block:16px}
+  .priceNotes{margin:15px 2px 0}
 }
 @media(max-width:350px){
   .top .dark{white-space:nowrap;padding-inline:8px}

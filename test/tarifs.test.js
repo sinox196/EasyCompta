@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { monthlyQuote, dinars } from '../public/vitrine/tarifs.js';
+import { monthlyQuote, dinars, mountPricing } from '../public/vitrine/tarifs.js';
 
 test('Le total de chaque forfait inclut l’apprentissage mensuel, même sans pages consommées',()=>{
   for (const [min,max,base,training,included] of [
@@ -42,4 +42,19 @@ test('Les volumes vides, négatifs ou fractionnaires ne donnent pas de prix',()=
   for(const args of [[0,2],[NaN,2],[1,-5],[4,1.5],[1.3,10],[1,Infinity],[1,Number.MAX_SAFE_INTEGER]]) {
     assert.throws(()=>monthlyQuote(...args),RangeError);
   }
+});
+
+test('Les quatre forfaits web affichent les utilisateurs illimités sans sélecteur de budget', () => {
+  const cards = {};
+  mountPricing({querySelector: selector => {
+    assert.equal(selector, '#plans');
+    return cards;
+  }});
+  const offers = cards.innerHTML.match(/<article>[\s\S]*?<\/article>/g);
+  assert.equal(offers.length, 4);
+  offers.forEach((html, index) => {
+    assert.match(html, /Utilisateurs illimités/);
+    assert.doesNotMatch(html, /<button|<input|aria-pressed/);
+    assert.ok(html.includes([200,350,500,650][index]+' DT'));
+  });
 });

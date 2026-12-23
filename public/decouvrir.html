@@ -118,37 +118,13 @@
       <div class="wrap">
         <div class="intro">
           <p class="over">Tarifs</p>
-          <h2 id="priceTitle">Quel budget pour <em>votre cabinet ?</em></h2>
+          <h2 id="priceTitle">Les forfaits <em>EasyCompta Web</em></h2>
           <p>Le prix mensuel comprend le forfait de pages IA et les frais d’apprentissage.</p>
         </div>
-        <div id="plans" role="group" aria-label="Simuler un forfait"></div>
+        <div id="plans" role="group" aria-label="Forfaits mensuels"></div>
         <div class="priceNotes">
           <span><i data-i="documents"></i> Chaque page supplémentaire coûte <b>100 millimes.</b></span>
-          <button id="customPlan">Plus de 200 sociétés ? <b>Sur devis</b> <i data-i="arrow"></i></button>
-        </div>
-        <div class="budget">
-          <div class="quantities">
-            <h3>Simulez votre budget</h3>
-            <div class="quantity">
-              <div><label for="companies">Nombre de sociétés</label>
-                <input type="number" inputmode="numeric" id="companies" min="1" max="999999999" step="1" value="100" required></div>
-              <input type="range" aria-label="Ajuster le nombre de sociétés" id="companiesRange" min="1" max="250" step="1" value="100">
-            </div>
-            <div class="quantity">
-              <div><label for="pages">Pages IA par mois</label>
-                <input type="number" inputmode="numeric" id="pages" min="0" max="999999999" step="1" value="2000" required></div>
-              <input type="range" aria-label="Ajuster le nombre de pages mensuelles" id="pagesRange" min="0" max="6000" step="1" value="2000">
-            </div>
-            <p id="priceHint"></p>
-          </div>
-          <div class="estimate">
-            <div id="calculation" aria-live="polite" aria-atomic="true"></div>
-            <div class="priceActions">
-              <button id="copyQuote"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2"/></svg><span aria-live="polite">Copier l’estimation</span></button>
-              <button data-demo>Essayer la démo <i data-i="arrow"></i></button>
-            </div>
-            <textarea id="quoteText" hidden readonly aria-label="Texte à copier"></textarea>
-          </div>
+          <span class="customPlan">Plus de 200 sociétés ? <b>Sur devis</b> · Utilisateurs illimités</span>
         </div>
       </div>
     </section>
@@ -161,7 +137,8 @@
           <details><summary>Quels documents puis-je transmettre ?</summary><p>Photographiez une facture, un avoir, un ticket ou un relevé bancaire depuis votre téléphone, ou déposez les images et PDF sur le site. Les envois par lots et les pièces de plusieurs pages sont pris en charge.</p></details>
           <details><summary>La démo utilise-t-elle mes données ?</summary><p>Elle simule le parcours sur des exemples fictifs dans votre navigateur. Elle ne consulte aucun dossier et ne lance aucune analyse externe. Dans l’application, la lecture IA transmet les pièces au fournisseur configuré pour le traitement.</p></details>
           <details><summary>Puis-je reprendre une comptabilité existante ?</summary><p>Vous pouvez importer un plan de comptes et un grand livre Excel ou CSV, contrôler l’ouverture puis comparer les exercices. Les journaux et états restent exportables pour la révision.</p></details>
-          <details><summary>Comment se calcule le tarif mensuel ?</summary><p>Le nombre de sociétés détermine votre forfait. Avec 100 sociétés, vous payez chaque mois 200 DT pour 2 000 pages IA et 150 DT pour l’apprentissage. Si vous traitez 2 300 pages, les 300 pages supplémentaires coûtent 30 DT. Le total du mois est alors de 380 DT. <a href="#tarifs">Simuler mon budget</a>.</p></details>
+          <details><summary>Combien de collaborateurs peuvent accéder au cabinet ?</summary><p>Tous les forfaits web incluent un nombre illimité d’utilisateurs. Chaque collaborateur dispose de son propre compte et de droits définis par le cabinet. Sur la version installée sous Windows, le nombre d’utilisateurs dépend de la licence.</p></details>
+          <details><summary>Comment se calcule le tarif mensuel ?</summary><p>Le nombre de sociétés détermine votre forfait. Avec 100 sociétés, vous payez chaque mois 200 DT pour 2 000 pages IA et 150 DT pour l’apprentissage. Si vous traitez 2 300 pages, les 300 pages supplémentaires coûtent 30 DT. Le total du mois est alors de 380 DT. <a href="#tarifs">Voir les forfaits</a>.</p></details>
           <details><summary>Comment accéder à mon dossier ?</summary><p>Votre cabinet vous invite à déposer vos pièces. Pour un accès collaborateur, demandez vos identifiants à l’administrateur du cabinet. Si vous avez déjà un compte, <a href="/">connectez-vous à EasyCompta</a>.</p></details>
           <details><summary>Existe-t-il une version pour Windows ?</summary><p>Oui. Le cabinet peut installer EasyCompta sur son ordinateur avec une licence et utiliser le navigateur pour travailler. La lecture par IA nécessite une connexion. <a href="/telecharger">Télécharger l’installateur Windows</a>.</p></details>
         </div>
