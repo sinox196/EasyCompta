@@ -11,6 +11,7 @@
   <link rel="icon" href="/brand/favicon.png">
   <link rel="preload" href="/vitrine/manrope.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/vitrine/site.css">
+  <link rel="stylesheet" href="/vitrine/documents.css">
   <script type="module" src="/vitrine/site.js"></script>
 </head>
 <body id="accueil">
@@ -64,14 +65,6 @@
           </svg>
           <div class="glow"></div>
           <button class="receipt" data-demo aria-label="Tester la lecture de cette facture">
-            <span class="paper">
-              <span class="paperTitle"><i data-i="documents"></i> FACTURE</span>
-              <span class="ref">N° FA-2026-042</span>
-              <span class="rules"></span>
-              <span class="invLine">Total HT <b>1 000,000</b></span>
-              <span class="invLine">TVA <b>190,000</b></span>
-              <span class="invSum">Total TTC <strong>1 190,000 DT</strong></span>
-            </span>
             <span class="beam"></span>
           </button>
           <button class="bot" data-demo aria-label="Découvrir l’assistant IA"><img src="/vitrine/assistant.webp" width="1254" height="1254" alt="Assistant IA EasyCompta" fetchpriority="high"></button>
@@ -137,5 +130,12 @@
   </main>
   <footer><div class="wrap"><a href="#accueil"><img class="logo" src="/brand/logo-light.png" alt="EasyCompta" width="900" height="144" loading="lazy"></a><a href="#modules">Fonctionnalités</a><a href="#faq">FAQ</a><a href="/">Se connecter ↗</a><span>© EasyCompta 2026</span></div></footer>
   <dialog id="viewer" aria-labelledby="viewerTitle"><div class="dialogTop"><b id="viewerTitle"></b><button id="close" class="circle" aria-label="Fermer"><i data-i="close"></i></button></div><div id="screen"></div></dialog>
+  <dialog id="reader" aria-labelledby="paperTitle">
+    <div class="dialogTop"><b id="paperTitle"></b><button class="circle" id="exitReader" aria-label="Fermer le document"><i data-i="close"></i></button></div>
+    <div class="readerBar"><div id="paperNav"></div><div class="lens">
+      <button id="less" aria-label="Réduire">−</button><button id="fit" aria-label="Ajuster à la largeur">100 %</button><button id="more" aria-label="Agrandir">+</button></div></div>
+    <div id="viewport" tabindex="0" aria-label="Aperçu du document"><div id="enlarged"></div></div>
+    <div class="readerHint">Spécimen · Données fictives · Sans valeur officielle</div>
+  </dialog>
 </body>
 </html>

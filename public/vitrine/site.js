@@ -1,10 +1,12 @@
-import { modules, cases } from './features.js';
-import { glyph, visual, dt } from './visuals.js';
+import { invoice } from './documents.js';
+import { modules, cases, dt, total } from './features.js';
+import { glyph, visual } from './visuals.js';
 import { flagMotion } from './flag.js';
 
 const $ = (s)=>document.querySelector(s);
 const $$ = (s)=>[...document.querySelectorAll(s)];
 $$('[data-i]').forEach((el)=>el.innerHTML=glyph(el.dataset.i));
+$('.receipt').insertAdjacentHTML('afterbegin',invoice());
 const reduce=matchMedia('(prefers-reduced-motion: reduce)');
 let paused=reduce.matches;
 const flags=$$('canvas.flag').map((canvas)=>flagMotion(canvas,()=>paused || document.hidden));
@@ -41,7 +43,7 @@ document.addEventListener('click',(e)=>{
   if (!path.includes($('header')) || e.target.closest('header a')) menu(false);
 });
 document.addEventListener('keydown',(e)=>{
-  if (e.key!=='Escape') return;
+  if (e.key!=='Escape' || $('#reader').open || $('#viewer').open) return;
   if (!$('#navList').hidden) {dropdown(false);$('#features').focus();}
   else if ($('#nav').classList.contains('open')) {menu(false);$('#menu').focus();}
 });
@@ -96,9 +98,11 @@ function step(k) {
       if(toggle) control.setAttribute('aria-pressed',String(params[name]));
       else if(name==='month')control.setAttribute('aria-valuetext',['Juillet','Août','Septembre','Octobre','Novembre','Décembre'][params.month]);
       else control.setAttribute('aria-valuetext',dt(params[name])+' DT');
+      const activePage=Number($('#stage [data-page][aria-pressed=true]')?.dataset.page);
       const board=$('#stage .board');
       board.classList.toggle('adjusting',!toggle);
       $('#stage .mock').outerHTML=visual(key,cases[params.sale?1:0],params);
+      if(name==='vat') selectPage($('#stage .sample'),activePage||1);
     };
     if(control.tagName==='BUTTON') control.onclick=update;
     else {
@@ -128,7 +132,9 @@ $$('[data-index]').forEach((b)=>b.onclick=()=>showModule(+b.dataset.index,true))
 $$('[data-go]').forEach((b)=>b.onclick=()=>{menu(false);showModule(+b.dataset.go,true);});
 $('#prev').onclick=()=>showModule(active-1,true);
 $('#next').onclick=()=>showModule(active+1,true);
-showModule(0);
+const target=()=>modules.findIndex(m=>m.icon===(location.hash==='#fiscalite'?'tva':location.hash.slice(1)));
+showModule(Math.max(0,target()),target()>=0);
+window.addEventListener('hashchange',()=>{if(target()>=0) showModule(target(),true);});
 function profile(isClient) {
   const m=modules[isClient?0:6];
   $$('[data-profile]').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===isClient)));
@@ -162,9 +168,9 @@ function demo() {
   const item=cases[example];
   const issues=item.printed && phase===1;
   const question=issues?'Le montant imprimé est différent.':['Choisissez une facture.','Voici ce que l’IA repère.','Vérifiez l’écriture proposée.','Le paiement correspond.'][phase];
-  const hint=issues?`Les lignes donnent ${dt(item.ht+item.vat)} DT, mais la pièce indique ${dt(item.printed)} DT. Vérifiez l’original avant de continuer. Pour cet exercice, utilisez le total recalculé.`:[
+  const hint=issues?`Avec le timbre, le total est de ${dt(total(item))} DT, mais la pièce indique ${dt(item.printed)} DT. Vérifiez l’original avant de continuer. Pour cet exercice, utilisez le total recalculé.`:[
     'Testez un achat, une vente ou une facture avec une erreur. Aucun fichier à fournir.',
-    'Vérifiez le tiers, la date, le montant hors taxes et la TVA avant de passer au journal.',
+    'Vérifiez le tiers, la date, le montant hors taxes, la TVA et le timbre avant de passer au journal.',
     'Le débit et le crédit sont égaux. Confirmez la proposition pour simuler le lettrage.',
     'Le tiers et le montant du virement correspondent à la facture. Vous pouvez maintenant les associer dans le dossier.',
   ][phase];
@@ -236,3 +242,51 @@ $$('[data-film]').forEach((b)=>b.onclick=()=>{
   paint();play(!paused);
 });
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&mode==='film'&&viewer.open)play(false);});
+
+// La loupe reprend exactement la pièce et les montants affichés dans la simulation.
+const reader=$('#reader'), viewport=$('#viewport'), enlarged=$('#enlarged');
+let zoom=1,original;
+function selectPage(sample,index) {
+  sample.querySelectorAll('.leaf').forEach((node,i)=>node.hidden=i!==index);
+  sample.querySelectorAll('[data-page]').forEach((b,i)=>b.setAttribute('aria-pressed',i===index));
+}
+function setScale(n) {
+  zoom=Math.min(3,Math.max(1,n));
+  enlarged.style.width=zoom*100+'%';
+  $('#fit').textContent=zoom*100+' %';
+  $('#less').disabled=zoom===1;
+  $('#more').disabled=zoom===3;
+}
+function loadPage() {
+  enlarged.replaceChildren(original.querySelector('.leaf:not([hidden]) .sheet').cloneNode(true));
+  viewport.scrollTo(0,0);
+}
+function inspect(sample) {
+  if(mode==='film')play(false);
+  original=sample;
+  $('#paperTitle').textContent=sample.dataset.title;
+  $('#paperNav').replaceChildren();
+  const nav=sample.querySelector('.docTabs');
+  if(nav) $('#paperNav').append(nav.cloneNode(true));
+  reader.showModal();
+  setScale(1);loadPage();
+  $('#exitReader').focus({preventScroll:true});
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button');
+  if(!b)return;
+  if(b.matches('.openPage,.readPage')) inspect(b.closest('.sample'));
+  if(b.hasAttribute('data-page')) {
+    if(reader.open){
+      selectPage($('#paperNav'),+b.dataset.page);
+      selectPage(original,+b.dataset.page);
+      loadPage();
+    } else selectPage(b.closest('.sample'),+b.dataset.page);
+  }
+});
+$('#less').onclick=()=>setScale(zoom-.5);
+$('#more').onclick=()=>setScale(zoom+.5);
+$('#fit').onclick=()=>setScale(1);
+$('#exitReader').onclick=()=>reader.close();
+reader.addEventListener('click',e=>{if(e.target===reader) reader.close();});
+reader.addEventListener('close',()=>{original=null;enlarged.replaceChildren();});

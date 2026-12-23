@@ -24,8 +24,8 @@ export const modules = [
   },{
     label:'Fiscalité',icon:'tva',color:'#bf7114',title:'Préparez la déclaration du mois.',
     steps:[
-      ['Suivez la TVA','Consultez les montants collectés, déductibles et le crédit reporté. Comparez les mois puis remontez aux comptes utilisés pour le calcul.','tax'],
-      ['Repérez les retenues','Consultez les retenues repérées sur les achats, les montants nets et les pièces concernées. Une différence avec le net imprimé vous invite à contrôler la facture.','withholding'],
+      ['Suivez la TVA','Modifiez la TVA collectée et retrouvez le calcul sur les pages 5 et 6 du formulaire tunisien. La page 9 reprend les montants à payer dans cet exemple.','tax'],
+      ['Repérez les retenues','Dans cet exemple, les honoraires de 2 000 DT et la retenue de 60 DT apparaissent à la ligne 6 de la première page. Agrandissez la pièce pour les vérifier.','withholding'],
       ['Révisez avant de valider','Paramétrez les comptes, vérifiez les rubriques et complétez les montants. La validation interne fige une version de la déclaration. Le dépôt reste à effectuer séparément.','declaration'],
     ],
   },{
@@ -51,8 +51,24 @@ export const modules = [
     ],
   }
 ];
-export const cases = [
-  {type:'Achat',party:'Papeterie du Cap',ref:'FA-2026-042',date:'12/12/2026',ht:1000000,vat:190000},
-  {type:'Vente',party:'Atelier Jasmin',ref:'VT-2026-083',date:'15/12/2026',ht:750000,vat:142500},
-  {type:'Achat',party:'Bureau du Sud',ref:'FA-2026-064',date:'18/12/2026',ht:320000,vat:60800,printed:390800}
+// Identités et références fictives. Tous les montants sont en millimes.
+export const company={name:'Ateliers Gharbi & Fils SARL',contact:'Inès Gharbi',address:'18, rue des Jasmins, 3000 Sfax',mf:'0000000X/A/M/000',mark:'AG'};
+const suppliers=[
+  {name:'Papeterie Ben Salem SARL',contact:'Mehdi Ben Salem',address:'12, rue du Jasmin, 3027 Sfax',mf:'0000000B/A/M/000',mark:'BS'},
+  {name:'Décor Trabelsi SUARL',contact:'Sarra Trabelsi',address:'8, rue des Orangers, 4000 Sousse',mf:'0000000T/A/M/000',mark:'DT'},
+  {name:'Bureautique Jebali SARL',contact:'Aziz Jebali',address:'27, rue des Oliviers, 6000 Gabès',mf:'0000000J/A/M/000',mark:'BJ'},
 ];
+export const cases = [
+  {type:'Achat',partner:suppliers[0],ref:'FA-2026-042',date:'12/12/2026',due:'22/12/2026',ht:1000000,vat:190000,stamp:1000,
+    lines:[['PAP-80','Ramette A4 • 80 g',40,12500],['CL-08','Classeur à levier',25,12000],['EN-04','Cartouche noire',4,50000]],
+    words:'Mille cent quatre-vingt-onze dinars'},
+  {type:'Vente',partner:suppliers[1],ref:'VT-2026-083',date:'15/12/2026',due:'17/12/2026',ht:750000,vat:142500,stamp:1000,
+    lines:[['MB-21','Caisson de bureau',2,240000],['MB-09','Étagère murale',3,90000]],
+    words:'Huit cent quatre-vingt-treize dinars et cinq cents millimes'},
+  {type:'Achat',partner:suppliers[2],ref:'FA-2026-064',date:'18/12/2026',due:'28/12/2026',ht:320000,vat:60800,stamp:1000,printed:391800,
+    lines:[['FO-19','Boîte de rangement',12,15000],['FO-04','Chemise à rabats',50,2800]],
+    words:'Trois cent quatre-vingt-onze dinars et huit cents millimes'}
+];
+const format = new Intl.NumberFormat('fr-FR',{minimumFractionDigits:3,maximumFractionDigits:3});
+export const dt = value=>format.format(value/1000);
+export const total = item=>item.ht+item.vat+item.stamp;
