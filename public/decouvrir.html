@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>EasyCompta — La comptabilité assistée par l’IA en Tunisie</title>
+  <meta name="description" content="Découvrez comment EasyCompta transforme vos factures et relevés en écritures, facilite le lettrage et prépare les états financiers de vos dossiers tunisiens. Démo sans inscription.">
+  <meta name="theme-color" content="#f5fbfa">
+  <meta property="og:title" content="EasyCompta — Votre comptabilité, assistée par l’IA">
+  <meta property="og:description" content="De la facture aux états financiers, découvrez EasyCompta en action.">
+  <link rel="icon" href="/brand/favicon.png">
+  <link rel="preload" href="/vitrine/manrope.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/vitrine/site.css">
+  <script type="module" src="/vitrine/site.js"></script>
+</head>
+<body id="accueil">
+  <a class="skip" href="#modules">Aller aux fonctionnalités</a>
+  <header>
+    <div class="wrap top">
+      <a href="#accueil" aria-label="EasyCompta, accueil"><img class="logo" src="/brand/logo.png" width="900" height="144" alt="EasyCompta"></a>
+      <nav id="nav" aria-label="Navigation principale">
+        <a href="#accueil" class="current">Accueil</a>
+        <div class="navGroup">
+          <button id="features" aria-expanded="false" aria-controls="navList">Fonctionnalités <i data-i="chevron"></i></button>
+          <div id="navList" hidden></div>
+        </div>
+        <a href="#profils">Pour qui ?</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <div class="tools">
+        <button id="motion" class="circle" aria-label="Mettre les animations en pause" title="Mettre les animations en pause"><i data-i="pause"></i></button>
+        <a class="btn dark" href="/">Se connecter <i data-i="external"></i></a>
+        <button id="menu" class="circle" aria-label="Menu" aria-controls="nav" aria-expanded="false"><i data-i="menu"></i></button>
+      </div>
+    </div>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="intro">
+      <div class="wrap heroInner">
+        <div class="copy">
+          <a class="flagLine" href="#tunisie">
+            <canvas class="flag" width="210" height="156" role="img" aria-label="Drapeau tunisien">🇹🇳</canvas>
+            Pensé pour la Tunisie
+          </a>
+          <h1 id="intro">Votre comptabilité,<br><em>assistée par l’IA<span>.</span></em></h1>
+          <p>De la facture aux états financiers, EasyCompta lit vos documents, prépare vos écritures et vous signale les points à vérifier.</p>
+          <div class="cta">
+            <button class="btn mainBtn" data-demo>Essayer la démo <i data-i="arrow"></i></button>
+            <button class="btn outline" data-film><i data-i="play"></i> Voir en 45 s</button>
+          </div>
+          <div class="facts"><span><i data-i="check"></i> Sans inscription</span><span><i data-i="check"></i> Données de démonstration</span></div>
+        </div>
+        <div class="scene" aria-label="Démonstration animée de l’analyse d’une facture">
+          <div class="field"></div>
+          <svg class="orbits" viewBox="0 0 620 550" aria-hidden="true">
+            <defs><linearGradient id="arc"><stop stop-color="#00a19a" stop-opacity=".45"/><stop offset=".6" stop-color="#00a19a" stop-opacity=".06"/><stop offset="1" stop-color="#00a19a" stop-opacity=".58"/></linearGradient></defs>
+            <g transform="rotate(-23,335,293)" fill="none" stroke="url(#arc)">
+              <ellipse cx="335" cy="293" rx="301" ry="172"/>
+              <ellipse cx="335" cy="293" rx="326" ry="196" stroke-dasharray="3 7"/>
+              <circle cx="41" cy="254" r="6" fill="#67dacc" stroke="white" stroke-width="2"/>
+              <circle cx="638" cy="221" r="5" fill="#149b9a" stroke="white" stroke-width="2"/>
+            </g>
+            <path id="signal" d="M 110 316 C 92 397 122 440 188 444" stroke="#00a495" stroke-width="2" stroke-dasharray="4 7" fill="none"/>
+          </svg>
+          <div class="glow"></div>
+          <button class="receipt" data-demo aria-label="Tester la lecture de cette facture">
+            <span class="paper">
+              <span class="paperTitle"><i data-i="documents"></i> FACTURE</span>
+              <span class="ref">N° FA-2026-042</span>
+              <span class="rules"></span>
+              <span class="invLine">Total HT <b>1 000,000</b></span>
+              <span class="invLine">TVA <b>190,000</b></span>
+              <span class="invSum">Total TTC <strong>1 190,000 DT</strong></span>
+            </span>
+            <span class="beam"></span>
+          </button>
+          <button class="bot" data-demo aria-label="Découvrir l’assistant IA"><img src="/vitrine/assistant.webp" width="1254" height="1254" alt="Assistant IA EasyCompta" fetchpriority="high"></button>
+          <div class="crystal" aria-hidden="true"><i data-i="stars"></i></div>
+          <span class="spark s1"></span><span class="spark s2"></span><span class="spark s3"></span>
+          <button class="verified" data-demo aria-label="Voir comment cette écriture est générée">
+            <span class="good"><i data-i="check"></i></span>
+            <span><b>Écriture générée</b><small>Journal des achats</small></span>
+            <span class="bars"><b></b><b></b><b></b><b></b></span>
+          </button>
+        </div>
+      </div>
+    </section>
+    <section class="wrap modules" id="modules" aria-label="Fonctionnalités">
+      <div id="categories" aria-label="Choisir une fonctionnalité"></div>
+      <div class="explore">
+        <div class="explain">
+          <p class="over"><i data-i="stars"></i> Fonctionnalités</p>
+          <div id="story"></div>
+          <div class="pager"><button class="circle" id="prev" aria-label="Fonctionnalité précédente"><i data-i="back"></i></button><span id="counter"></span><button id="next" class="circle" aria-label="Fonctionnalité suivante"><i data-i="arrow"></i></button></div>
+        </div>
+        <div class="stage" id="stage"></div>
+      </div>
+    </section>
+    <section class="local" id="tunisie">
+      <div class="wrap localInner">
+        <div class="flagScene">
+          <div class="flagMesh"></div><span class="pole"></span>
+          <canvas class="flag" width="960" height="710" role="img" aria-label="Drapeau de la Tunisie flottant au vent">🇹🇳</canvas>
+          <span class="wind one"></span><span class="wind two"></span>
+        </div>
+        <div class="localCopy">
+          <p class="over">En Tunisie</p>
+          <h2>Vos repères comptables, <em>déjà intégrés.</em></h2>
+          <p>Travaillez avec votre propre plan de comptes et suivez chaque montant jusqu’au millime.</p>
+          <div class="localLinks">
+            <button data-go="1"><i data-i="journal"></i> Plan comptable tunisien <i data-i="arrow"></i></button>
+            <button data-go="3"><i data-i="tva"></i> TVA, retenues et déclaration mensuelle <i data-i="arrow"></i></button>
+            <button data-go="5"><i data-i="etats"></i> États financiers en dinars <i data-i="arrow"></i></button>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="profils" class="wrap profiles">
+      <div class="intro"><p class="over">Pour qui ?</p><h2>Deux espaces, <em>un même dossier.</em></h2></div>
+      <div class="switch"><button data-profile="0" aria-pressed="true"><i data-i="cabinet"></i> Cabinet</button><button data-profile="1" aria-pressed="false"><i data-i="telephone"></i> Entreprise cliente</button></div>
+      <div id="profilesBody"></div>
+    </section>
+    <section id="faq">
+      <div class="wrap faqInner">
+        <div><p class="over">FAQ</p><h2>Vos questions<br>sur <em>EasyCompta.</em></h2><button class="textBtn" data-demo>Essayer la démo <i data-i="arrow"></i></button></div>
+        <div id="questions">
+          <details open><summary>Que fait vraiment l’intelligence artificielle ?</summary><p>Elle repère le type de pièce, extrait les dates, les tiers et les montants et aide à choisir les comptes. EasyCompta contrôle les totaux et peut réutiliser les corrections du cabinet. Une pièce ambiguë passe dans la file « À vérifier ».</p></details>
+          <details><summary>Est-ce que je garde la main sur la validation ?</summary><p>Oui. Le cabinet règle le niveau d’automatisation, du contrôle manuel à la validation des opérations jugées fiables. Vous pouvez ouvrir le justificatif et corriger une proposition. Une lecture automatique peut comporter des erreurs.</p></details>
+          <details><summary>Quels documents puis-je transmettre ?</summary><p>Photographiez une facture, un avoir, un ticket ou un relevé bancaire depuis votre téléphone, ou déposez les images et PDF sur le site. Les envois par lots et les pièces de plusieurs pages sont pris en charge.</p></details>
+          <details><summary>La démo utilise-t-elle mes données ?</summary><p>Elle simule le parcours sur des exemples fictifs dans votre navigateur. Elle ne consulte aucun dossier et ne lance aucune analyse externe. Dans l’application, la lecture IA transmet les pièces au fournisseur configuré pour le traitement.</p></details>
+          <details><summary>Puis-je reprendre une comptabilité existante ?</summary><p>Vous pouvez importer un plan de comptes et un grand livre Excel ou CSV, contrôler l’ouverture puis comparer les exercices. Les journaux et états restent exportables pour la révision.</p></details>
+          <details><summary>Comment accéder à mon dossier ?</summary><p>Votre cabinet vous invite à déposer vos pièces. Pour un accès collaborateur, demandez vos identifiants à l’administrateur du cabinet. Si vous avez déjà un compte, <a href="/">connectez-vous à EasyCompta</a>.</p></details>
+          <details><summary>Existe-t-il une version pour Windows ?</summary><p>Oui. Le cabinet peut installer EasyCompta sur son ordinateur avec une licence et utiliser le navigateur pour travailler. La lecture par IA nécessite une connexion. <a href="/telecharger">Télécharger l’installateur Windows</a>.</p></details>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer><div class="wrap"><a href="#accueil"><img class="logo" src="/brand/logo-light.png" alt="EasyCompta" width="900" height="144" loading="lazy"></a><a href="#modules">Fonctionnalités</a><a href="#faq">FAQ</a><a href="/">Se connecter ↗</a><span>© EasyCompta 2026</span></div></footer>
+  <dialog id="viewer" aria-labelledby="viewerTitle"><div class="dialogTop"><b id="viewerTitle"></b><button id="close" class="circle" aria-label="Fermer"><i data-i="close"></i></button></div><div id="screen"></div></dialog>
+</body>
+</html>

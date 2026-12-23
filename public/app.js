@@ -265,7 +265,7 @@ function renderAuth() {
           <div id="auth-error" class="alert error hidden" role="alert"></div>
           <button class="primary" type="submit">Se connecter ${icon('arrow')}</button>
         </form>
-        <p class="account-tip">Besoin d’un accès ? Contactez l’administrateur de votre cabinet${isLocal() ? '' : ' ou l’éditeur d’EasyCompta'}.</p>
+        <p class="account-tip">Besoin d’un accès ? Contactez l’administrateur de votre cabinet${isLocal() ? '' : ' ou l’éditeur d’EasyCompta'}.${isLocal() ? '' : '<br><a href="/decouvrir">Découvrir EasyCompta et essayer la démo ↗</a>'}</p>
       </div>
     </main>
   </div>`;
