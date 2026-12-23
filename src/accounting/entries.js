@@ -228,6 +228,7 @@ function buildPurchase(data, rules, flag) {
   const rs = isCredit || foreign || data.doc_type === 'ticket_caisse' ? null : withholdingFor(inv, ttc, flag);
   if (foreign && !isCredit) flag(`Facture en ${String(inv.currency).trim().toUpperCase()} : pas de retenue à la source.`, false);
   const rsAmount = rs?.amount || 0;
+  if (rsAmount) checkNet(inv, ttc - rsAmount, flag);
 
   // Même libellé sur toutes les lignes de la facture.
   let lines = compact([
@@ -245,6 +246,14 @@ function buildPurchase(data, rules, flag) {
     entries: [{ journal, date, piece_ref: piece, label, lines, partner: supplier, partner_scope: 'achat', source: learned ? 'regle' : 'categorie' }],
     summary: `${label} — ${fromMillimes(ttc)} DT TTC`,
   };
+}
+
+// « Net à payer » imprimé différent de TTC − retenue : erreur de calcul sur la facture.
+function checkNet(inv, net, flag) {
+  const printed = toMillimes(Number(inv.net_to_pay || 0));
+  if (printed > 0 && printed !== net) {
+    flag(`Net à payer imprimé ${fromMillimes(printed)} DT ≠ TTC − retenue = ${fromMillimes(net)} DT : erreur de calcul sur la facture, vérifiez le montant réellement payé.`);
+  }
 }
 
 function withholdingFor(inv, ttc, flag) {
@@ -269,9 +278,18 @@ function buildSale(data, company, rules, flag) {
   const piece = inv.number || '';
   const label = `${isCredit ? 'Avoir' : 'Fact.'} ${customer}${piece ? ` n° ${piece}` : ''}`.trim();
 
+  // Retenue à la source imprimée sur la facture (honoraires, marchés…) : retenue par le
+  // client sur son paiement. Le client ne doit que le net à payer ; la retenue est une
+  // créance sur l'État (4341, imputable sur l'impôt). Pas pour une facture en devise.
+  const printedRs = isCredit || isForeignCurrency(inv.currency) ? 0 : toMillimes(Number(inv.withholding_tax || 0));
+  const rs = printedRs > 0 && printedRs < ttc ? printedRs : 0;
+  if (rs) flag(`Retenue à la source subie de ${fromMillimes(rs)} DT (imprimée sur la facture) au compte 4341 : le client paiera ${fromMillimes(ttc - rs)} DT. Ligne modifiable.`, false);
+  if (rs) checkNet(inv, ttc - rs, flag);
+
   // Même libellé sur toutes les lignes de la facture.
   let lines = compact([
-    line('411', label, customer, ttc, 0),
+    line('411', label, customer, ttc - rs, 0),
+    line('4341', label, customer, rs, 0, 'Etat, retenue à la source'),
     line(revenueAccount, label, customer, 0, ht, learned?.account_label),
     line('43671', label, customer, 0, vat),
     line('4468', label, customer, 0, fodec),

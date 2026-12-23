@@ -82,6 +82,7 @@ export const DOC_SCHEMA = obj({
     total_vat: num,
     total_ttc: num,
     withholding_tax: num,
+    net_to_pay: num,
     paid_in_cash: { type: 'boolean' },
     expense_category: { type: 'string', enum: Object.keys(EXPENSE_CATEGORIES) },
     description: str,
@@ -138,7 +139,7 @@ Contexte tunisien :
 - Taux de TVA usuels : 19 %, 13 %, 7 %, et 0 % (exonéré / suspendu).
 - Droit de timbre (timbre fiscal) : petit montant fixe ajouté au TTC des factures (souvent 1,000 DT).
 - FODEC : 1 % sur certains produits industriels, ajouté avant la TVA.
-- Retenue à la source (RS) : parfois mentionnée sur la facture ou le paiement ; ne la retire pas du TTC.
+- Retenue à la source (RS) : parfois mentionnée sur la facture ou le paiement ; ne la retire pas du TTC. net_to_pay = « Net à payer » imprimé après la retenue (0 s'il n'y en a pas).
 - Le matricule fiscal ressemble à 1234567/A/M/000.
 - Documents en français, arabe ou anglais.
 
@@ -287,7 +288,7 @@ function mockOne(typeHint) {
   const emptyInvoice = {
     number: '', date: '', due_date: '', supplier_name: '', supplier_tax_id: '', customer_name: '',
     customer_tax_id: '', currency: '', exchange_rate: 0, vat_breakdown: [], fodec: 0, stamp_duty: 0, total_ht: 0,
-    total_vat: 0, total_ttc: 0, withholding_tax: 0, paid_in_cash: false, expense_category: 'autre', description: '',
+    total_vat: 0, total_ttc: 0, withholding_tax: 0, net_to_pay: 0, paid_in_cash: false, expense_category: 'autre', description: '',
   };
   const emptyBank = {
     bank_name: '', account_number: '', period_start: '', period_end: '', opening_balance: 0,

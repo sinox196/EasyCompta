@@ -79,6 +79,18 @@ test('facture de vente : client / produit + TVA collectée + timbre', () => {
   assert.ok(isBalanced(r.entries[0].lines));
 });
 
+test('facture de vente avec retenue imprimée : client au net + 4341', () => {
+  const inv = { ...baseInvoice, customer_name: 'Alpha', vat_breakdown: [{ rate: 19, base_ht: 200, vat: 38 }], total_ht: 200, total_vat: 38, stamp_duty: 1, total_ttc: 239, withholding_tax: 7.17, net_to_pay: 232.83 };
+  const r = buildEntries(doc('facture_vente', inv), { sales_type: 'services' });
+  const a = byAccount(r.entries[0].lines);
+  // 239 − 7,170 = 231,830 : le net imprimé (232,830) est faux, l'écriture est à vérifier.
+  assert.equal(a['411'].debit, 231830);
+  assert.equal(r.needsReview, true);
+  assert.ok(r.warnings.some((w) => w.includes('Net à payer imprimé 232.830')));
+  assert.equal(a['4341'].debit, 7170);
+  assert.ok(isBalanced(r.entries[0].lines));
+});
+
 test('avoir fournisseur : sens inversé', () => {
   const r = buildEntries(doc('avoir_achat'), {});
   const a = byAccount(r.entries[0].lines);
