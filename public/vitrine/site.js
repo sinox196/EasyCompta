@@ -1,3 +1,4 @@
+import { mountPricing } from './tarifs.js';
 import { invoice } from './documents.js';
 import { modules, cases, dt, total } from './features.js';
 import { glyph, visual } from './visuals.js';
@@ -51,7 +52,8 @@ document.addEventListener('focusin',(e)=>{
   if (!e.target.closest('.navGroup')) dropdown(false);
   if (!e.target.closest('header')) menu(false);
 });
-const links=['#accueil','#modules','#profils','#faq'];
+mountPricing($('#tarifs'));
+const links=['#accueil','#modules','#profils','#tarifs','#faq'];
 function markPage() {
   const here=links.filter(id=>$(id).getBoundingClientRect().top<innerHeight*.36).pop();
   const target=window.scrollY+innerHeight>=document.body.scrollHeight-5 ? '#faq' : here;
