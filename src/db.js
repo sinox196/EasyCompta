@@ -543,6 +543,20 @@ MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS declarations (
    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
    PRIMARY KEY (company_id, month)
  )`);
+// Demandes de licence envoyées depuis la page de présentation (/decouvrir).
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS license_requests (
+   id         SERIAL PRIMARY KEY,
+   cabinet    TEXT NOT NULL,
+   name       TEXT NOT NULL DEFAULT '',
+   email      TEXT NOT NULL,
+   phone      TEXT NOT NULL DEFAULT '',
+   city       TEXT NOT NULL DEFAULT '',
+   plan       TEXT NOT NULL DEFAULT '',
+   users      INTEGER,
+   message    TEXT NOT NULL DEFAULT '',
+   status     TEXT NOT NULL DEFAULT 'new',
+   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ )`);
 
 // Numérote (Mvt) les écritures qui n'ont pas encore de numéro : à la suite du plus grand numéro
 // du même journal et du même mois, dans l'ordre des dates. Référence vide → « mois-Mvt » (ex. 1-12),

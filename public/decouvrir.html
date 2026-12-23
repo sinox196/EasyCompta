@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="/vitrine/documents.css">
   <link rel="stylesheet" href="/vitrine/tarifs.css">
   <script type="module" src="/vitrine/site.js"></script>
+  <script type="module" src="/vitrine/demande.js"></script>
 </head>
 <body id="accueil">
   <a class="skip" href="#modules">Aller aux fonctionnalités</a>
@@ -27,11 +28,11 @@
           <div id="navList" hidden></div>
         </div>
         <a href="#profils">Pour qui ?</a>
-        <a href="#tarifs">Tarifs</a><a href="#faq">FAQ</a>
+        <a href="#tarifs">Licence &amp; tarifs</a><a href="#demande">Demander une licence</a><a href="#faq">FAQ</a>
       </nav>
       <div class="tools">
         <button id="motion" class="circle" aria-label="Mettre les animations en pause" title="Mettre les animations en pause"><i data-i="pause"></i></button>
-        <a class="btn dark" href="/">Se connecter <i data-i="external"></i></a>
+        <a class="btn dark" href="/telecharger" download>Télécharger <i data-i="download"></i></a>
         <button id="menu" class="circle" aria-label="Menu" aria-controls="nav" aria-expanded="false"><i data-i="menu"></i></button>
       </div>
     </div>
@@ -50,6 +51,7 @@
             <button class="btn mainBtn" data-demo>Essayer la démo <i data-i="arrow"></i></button>
             <button class="btn outline" data-film><i data-i="play"></i> Voir en 45 s</button>
           </div>
+          <div class="heroLinks"><a href="/telecharger" download><i data-i="download"></i> Télécharger pour Windows</a><a href="#demande"><i data-i="arrow"></i> Demander une licence</a></div>
           <div class="facts"><span><i data-i="check"></i> Sans inscription</span><span><i data-i="check"></i> Données de démonstration</span></div>
         </div>
         <div class="scene" aria-label="Démonstration animée de l’analyse d’une facture">
@@ -117,15 +119,50 @@
     <section id="tarifs" aria-labelledby="priceTitle">
       <div class="wrap">
         <div class="intro">
-          <p class="over">Tarifs</p>
-          <h2 id="priceTitle">Les forfaits <em>EasyCompta Web</em></h2>
-          <p>Le prix mensuel comprend le forfait de pages IA et les frais d’apprentissage.</p>
+          <p class="over">Licence &amp; tarifs</p>
+          <h2 id="priceTitle">Une licence, <em>installée au cabinet</em></h2>
+          <p>EasyCompta s’installe sur un ordinateur Windows du cabinet et s’active avec une licence. Le prix mensuel comprend le forfait de pages IA et les frais d’apprentissage.</p>
         </div>
+        <ol class="licenceSteps" aria-label="Obtenir une licence">
+          <li><span>1</span><div><b>Téléchargez</b> l’installateur Windows.<a href="/telecharger" download><i data-i="download"></i> Télécharger</a></div></li>
+          <li><span>2</span><div><b>Demandez votre licence</b> en choisissant votre forfait.<a href="#demande"><i data-i="arrow"></i> Faire la demande</a></div></li>
+          <li><span>3</span><div><b>Recevez votre clé</b> et l’identifiant administrateur, puis activez-la pendant l’installation.</div></li>
+        </ol>
         <div id="plans" role="group" aria-label="Forfaits mensuels"></div>
         <div class="priceNotes">
           <span><i data-i="documents"></i> Chaque page supplémentaire coûte <b>100 millimes.</b></span>
-          <span class="customPlan">Plus de 200 sociétés ? <b>Sur devis</b> · Utilisateurs illimités</span>
+          <span class="customPlan">Plus de 200 sociétés ? <a href="#demande" data-plan="Sur devis"><b>Sur devis</b></a> · Utilisateurs illimités</span>
         </div>
+      </div>
+    </section>
+    <section id="demande" aria-labelledby="askTitle">
+      <div class="wrap askInner">
+        <div class="askCopy">
+          <p class="over"><i data-i="stars"></i> Demande de licence</p>
+          <h2 id="askTitle">Recevez votre licence <em>EasyCompta.</em></h2>
+          <p>Remplissez ce formulaire : nous vous contactons pour confirmer le forfait, puis vous recevez le fichier licence avec la clé et l’identifiant de l’administrateur du cabinet.</p>
+          <ul>
+            <li><i data-i="check"></i> Installation sur un ordinateur Windows 10 ou 11</li>
+            <li><i data-i="check"></i> Comptabilité gardée sur l’ordinateur du cabinet</li>
+            <li><i data-i="check"></i> Scan par téléphone et lecture IA inclus</li>
+          </ul>
+          <a class="btn outline" href="/telecharger" download><i data-i="download"></i> Télécharger l’installateur</a>
+        </div>
+        <form id="askForm" novalidate>
+          <div class="askGrid">
+            <label>Nom du cabinet *<input name="cabinet" required maxlength="160" autocomplete="organization"></label>
+            <label>Votre nom<input name="name" maxlength="120" autocomplete="name"></label>
+            <label>E-mail *<input name="email" type="email" required maxlength="160" autocomplete="email"></label>
+            <label>Téléphone *<input name="phone" type="tel" required maxlength="40" autocomplete="tel" placeholder="+216 …"></label>
+            <label>Ville<input name="city" maxlength="80" autocomplete="address-level2"></label>
+            <label>Forfait<select name="plan"><option value="">À définir ensemble</option><option>Starter</option><option>Pro</option><option>Business</option><option>Premium</option><option>Sur devis</option></select></label>
+            <label>Nombre d’utilisateurs<input name="users" type="number" min="1" max="9999" inputmode="numeric"></label>
+            <label class="trap" aria-hidden="true">Site web<input name="website" tabindex="-1" autocomplete="off"></label>
+            <label class="wide">Message<textarea name="message" rows="4" maxlength="2000" placeholder="Nombre de sociétés suivies, logiciel actuel, questions…"></textarea></label>
+          </div>
+          <div id="askMsg" role="status" aria-live="polite"></div>
+          <button class="btn mainBtn" type="submit">Envoyer la demande <i data-i="arrow"></i></button>
+        </form>
       </div>
     </section>
     <section id="faq">
@@ -137,15 +174,16 @@
           <details><summary>Quels documents puis-je transmettre ?</summary><p>Photographiez une facture, un avoir, un ticket ou un relevé bancaire depuis votre téléphone, ou déposez les images et PDF sur le site. Les envois par lots et les pièces de plusieurs pages sont pris en charge.</p></details>
           <details><summary>La démo utilise-t-elle mes données ?</summary><p>Elle simule le parcours sur des exemples fictifs dans votre navigateur. Elle ne consulte aucun dossier et ne lance aucune analyse externe. Dans l’application, la lecture IA transmet les pièces au fournisseur configuré pour le traitement.</p></details>
           <details><summary>Puis-je reprendre une comptabilité existante ?</summary><p>Vous pouvez importer un plan de comptes et un grand livre Excel ou CSV, contrôler l’ouverture puis comparer les exercices. Les journaux et états restent exportables pour la révision.</p></details>
-          <details><summary>Combien de collaborateurs peuvent accéder au cabinet ?</summary><p>Tous les forfaits web incluent un nombre illimité d’utilisateurs. Chaque collaborateur dispose de son propre compte et de droits définis par le cabinet. Sur la version installée sous Windows, le nombre d’utilisateurs dépend de la licence.</p></details>
+          <details><summary>Comment obtenir une licence ?</summary><p>Téléchargez l’installateur, puis envoyez une <a href="#demande">demande de licence</a> en indiquant votre forfait. Nous vous contactons pour la confirmer et vous envoyons le fichier licence : il contient la clé à saisir pendant l’installation et l’identifiant de l’administrateur du cabinet.</p></details>
+          <details><summary>Combien de collaborateurs peuvent accéder au cabinet ?</summary><p>Tous les forfaits incluent un nombre illimité d’utilisateurs. Chaque collaborateur dispose de son propre compte et de droits définis par le cabinet, et travaille depuis son navigateur sur le réseau du cabinet.</p></details>
           <details><summary>Comment se calcule le tarif mensuel ?</summary><p>Le nombre de sociétés détermine votre forfait. Avec 100 sociétés, vous payez chaque mois 200 DT pour 2 000 pages IA et 150 DT pour l’apprentissage. Si vous traitez 2 300 pages, les 300 pages supplémentaires coûtent 30 DT. Le total du mois est alors de 380 DT. <a href="#tarifs">Voir les forfaits</a>.</p></details>
-          <details><summary>Comment accéder à mon dossier ?</summary><p>Votre cabinet vous invite à déposer vos pièces. Pour un accès collaborateur, demandez vos identifiants à l’administrateur du cabinet. Si vous avez déjà un compte, <a href="/">connectez-vous à EasyCompta</a>.</p></details>
-          <details><summary>Existe-t-il une version pour Windows ?</summary><p>Oui. Le cabinet peut installer EasyCompta sur son ordinateur avec une licence et utiliser le navigateur pour travailler. La lecture par IA nécessite une connexion. <a href="/telecharger">Télécharger l’installateur Windows</a>.</p></details>
+          <details><summary>Comment accéder à mon dossier ?</summary><p>Votre cabinet vous invite à déposer vos pièces. Pour un accès collaborateur, demandez vos identifiants à l’administrateur du cabinet.</p></details>
+          <details><summary>Sur quel ordinateur s’installe EasyCompta ?</summary><p>Sur un ordinateur Windows 10 ou 11 (64 bits) du cabinet, qui reste allumé pendant la journée. Les autres postes ouvrent EasyCompta dans leur navigateur, sans rien installer. La lecture par IA et le scan par téléphone nécessitent une connexion internet. <a href="/telecharger" download>Télécharger l’installateur Windows</a>.</p></details>
         </div>
       </div>
     </section>
   </main>
-  <footer><div class="wrap"><a href="#accueil"><img class="logo" src="/brand/logo-light.png" alt="EasyCompta" width="900" height="144" loading="lazy"></a><a href="#modules">Fonctionnalités</a><a href="#tarifs">Tarifs</a><a href="#faq">FAQ</a><a href="/">Se connecter ↗</a><span>© EasyCompta 2026</span></div></footer>
+  <footer><div class="wrap"><a href="#accueil"><img class="logo" src="/brand/logo-light.png" alt="EasyCompta" width="900" height="144" loading="lazy"></a><a href="#modules">Fonctionnalités</a><a href="#tarifs">Licence &amp; tarifs</a><a href="#demande">Demander une licence</a><a href="#faq">FAQ</a><a href="/telecharger" download>Télécharger ↓</a><span>© EasyCompta 2026</span></div></footer>
   <dialog id="viewer" aria-labelledby="viewerTitle"><div class="dialogTop"><b id="viewerTitle"></b><button id="close" class="circle" aria-label="Fermer"><i data-i="close"></i></button></div><div id="screen"></div></dialog>
   <dialog id="reader" aria-labelledby="paperTitle">
     <div class="dialogTop"><b id="paperTitle"></b><button class="circle" id="exitReader" aria-label="Fermer le document"><i data-i="close"></i></button></div>

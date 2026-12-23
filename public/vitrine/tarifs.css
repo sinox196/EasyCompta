@@ -62,3 +62,49 @@
 @media(max-width:350px){
   .top .dark{white-space:nowrap;padding-inline:8px}
 }
+
+/* Étapes de la licence */
+.licenceSteps{list-style:none;padding:0;margin:0 0 26px;display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.licenceSteps li{display:flex;gap:14px;align-items:flex-start;padding:16px 18px;border-radius:16px;background:#ffffffb8;border:1px solid #d6e8e8;font-size:14px;color:var(--muted)}
+.licenceSteps li>span{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--ink);color:#fff;font-weight:800;font-size:14px}
+.licenceSteps b{color:var(--ink)}
+.licenceSteps a{display:flex;align-items:center;gap:6px;margin-top:6px;color:var(--sea);font-weight:800}
+.licenceSteps a svg{width:16px;height:16px}
+.planPick{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:16px;min-height:42px;border-radius:11px;border:1px solid #bfdcda;color:var(--sea);font-weight:800;font-size:14px;transition:background .2s}
+.planPick:hover{background:#e9f8f6}
+.planPick svg{width:16px;height:16px}
+.customPlan a{text-decoration:underline;text-underline-offset:3px}
+.heroLinks{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:18px;font-size:.92rem;font-weight:800;color:var(--sea)}
+.heroLinks a{display:flex;align-items:center;gap:6px}
+.heroLinks svg{width:18px;height:18px}
+
+/* Demande de licence */
+#demande{padding:84px 0;background:white}
+.askInner{display:grid;grid-template-columns:40fr 56fr;gap:6%;align-items:start}
+.askCopy>p:not(.over){margin:16px 0;color:var(--muted)}
+.askCopy ul{list-style:none;padding:0;margin:0 0 24px;display:grid;gap:8px;font-weight:650;font-size:15px}
+.askCopy li{display:flex;gap:8px;align-items:center}
+.askCopy li svg{color:var(--sea);width:18px;height:18px}
+#askForm{padding:26px;border:1px solid #cee1e2;border-radius:22px;background:#f7fcfb;box-shadow:0 8px 30px -20px #11344e38}
+.askGrid{display:grid;grid-template-columns:1fr 1fr;gap:14px 16px;margin-bottom:16px}
+.askGrid label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:800}
+.askGrid .wide{grid-column:1/-1}
+.askGrid input,.askGrid select,.askGrid textarea{font:inherit;font-weight:500;font-size:15px;color:var(--ink);padding:11px 13px;border:1px solid #c9dcdf;border-radius:11px;background:white;width:100%}
+.askGrid textarea{resize:vertical}
+.askGrid input:focus,.askGrid select:focus,.askGrid textarea:focus{outline:2px solid #47b8ab;outline-offset:0;border-color:#47b8ab}
+.askGrid .trap{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+#askForm .mainBtn{width:100%}
+#askForm .mainBtn[disabled]{opacity:.6;cursor:wait}
+#askMsg:not(:empty){margin-bottom:14px;padding:12px 14px;border-radius:12px;font-size:14px;font-weight:650}
+#askMsg.ok{background:#e3f6f1;color:#0b5e53}
+#askMsg.err{background:#fdecec;color:#9b2222}
+@media(max-width:900px){
+  .licenceSteps{grid-template-columns:1fr}
+  .askInner{grid-template-columns:1fr;gap:28px}
+}
+@media(max-width:760px){
+  #demande{padding:48px 0}
+  #askForm{padding:18px;border-radius:16px}
+  .askGrid{grid-template-columns:1fr;gap:12px}
+  .planPick{min-height:36px;font-size:12px;margin-top:10px}
+}

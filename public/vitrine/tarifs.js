@@ -36,5 +36,6 @@ export function mountPricing(section) {
       <span class="planCap unlimited">${glyph('clients')} Utilisateurs illimités</span>
       <span class="planSetup"><span>Forfait IA <b>${dinars(plan.subscription)}</b></span>
         <span>Apprentissage <b>${dinars(plan.training)}</b></span></span>
+      <a class="planPick" href="#demande" data-plan="${plan.name}">Choisir ${plan.name} ${glyph('arrow')}</a>
     </article>`).join('');
 }

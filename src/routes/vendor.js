@@ -87,6 +87,45 @@ async function aiCosts() {
   return { by, total };
 }
 
+// --- Demandes de licence (formulaire public de /decouvrir) ---------------------------
+const PLANS = ['Starter', 'Pro', 'Business', 'Premium', 'Sur devis'];
+const requestHits = new Map();
+const clip = (v, n) => String(v ?? '').trim().slice(0, n);
+vendorRouter.post('/public/license-requests', async (req, res) => {
+  if (process.env.EC_MODE === 'local') return res.status(404).json({ error: 'Route inconnue' });
+  const b = req.body || {};
+  if (b.website) return res.json({ ok: true }); // champ piège : robots
+  const now = Date.now();
+  const hits = (requestHits.get(req.ip) || []).filter((t) => now - t < 60 * 60 * 1000);
+  if (hits.length >= 5) return res.status(429).json({ error: 'Trop de demandes envoyées : réessayez dans une heure.' });
+  const row = {
+    cabinet: clip(b.cabinet, 160), name: clip(b.name, 120), email: clip(b.email, 160).toLowerCase(),
+    phone: clip(b.phone, 40), city: clip(b.city, 80), plan: PLANS.includes(b.plan) ? b.plan : '',
+    users: Number.isInteger(Number(b.users)) && Number(b.users) > 0 && Number(b.users) < 10000 ? Number(b.users) : null,
+    message: clip(b.message, 2000),
+  };
+  if (!row.cabinet) return res.status(400).json({ error: 'Indiquez le nom du cabinet.' });
+  if (!/^\S+@\S+\.\S+$/.test(row.email)) return res.status(400).json({ error: 'Adresse e-mail invalide.' });
+  if (!/^[+\d][\d\s.-]{6,}$/.test(row.phone)) return res.status(400).json({ error: 'Numéro de téléphone invalide.' });
+  hits.push(now);
+  requestHits.set(req.ip, hits);
+  await query(
+    `INSERT INTO license_requests (cabinet, name, email, phone, city, plan, users, message) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [row.cabinet, row.name, row.email, row.phone, row.city, row.plan, row.users, row.message]
+  );
+  console.log(`[licences] nouvelle demande de licence (${row.plan || 'forfait non précisé'})`);
+  res.json({ ok: true });
+});
+vendorRouter.get('/vendor/license-requests', requireSupportKey, async (req, res) => {
+  const { rows } = await query(`SELECT * FROM license_requests ORDER BY (status = 'new') DESC, created_at DESC LIMIT 200`);
+  res.json({ requests: rows });
+});
+vendorRouter.post('/vendor/license-requests/:id', requireSupportKey, async (req, res) => {
+  const status = req.body?.status === 'done' ? 'done' : 'new';
+  await query(`UPDATE license_requests SET status = $2 WHERE id = $1`, [Number(req.params.id) || 0, status]);
+  res.json({ ok: true });
+});
+
 vendorRouter.get('/vendor/licenses', requireSupportKey, async (req, res) => {
   const { rows } = await query(`${LIST_SQL} ORDER BY l.created_at DESC`);
   const { by, total } = await aiCosts();

@@ -421,6 +421,7 @@ async function renderLicences() {
   let data;
   try {
     data = await vendorApi('/licenses');
+    data.requests = (await vendorApi('/license-requests').catch(() => ({ requests: [] }))).requests;
   } catch (err) {
     authPage(`
       <h2 style="text-align:center;margin-top:8px">Licences EasyCompta</h2>
@@ -458,6 +459,24 @@ async function renderLicences() {
         <div class="card" style="flex:1;min-width:200px;margin:0"><div class="small muted">Dernière version de l'installateur</div><div style="font-size:1.6rem;font-weight:700">${esc(data.latest_version || '–')}</div><a class="small" href="/telecharger">⬇ Télécharger</a>
           ${late.length ? `<div class="small" style="color:var(--warn, #b26a00);margin-top:4px">⚠ ${late.length} cabinet${late.length > 1 ? 's' : ''} avec une ancienne version</div>` : ''}</div>
       </div>
+      ${data.requests.length ? `<div class="card" style="margin-bottom:16px" id="lic-requests">
+        <h2>Demandes de licence (${data.requests.filter((r) => r.status === 'new').length} nouvelle${data.requests.filter((r) => r.status === 'new').length > 1 ? 's' : ''})</h2>
+        <p class="small muted">Envoyées depuis la page de présentation (/decouvrir). « Préparer la licence » remplit le formulaire ci-dessous.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Date</th><th>Cabinet</th><th>Contact</th><th>Forfait</th><th class="num">Utilisateurs</th><th>Message</th><th></th></tr></thead>
+          <tbody>${data.requests.map((r) => `<tr${r.status === 'done' ? ' style="opacity:.55"' : ''}>
+            <td class="small">${fmtDateTime(r.created_at)}</td>
+            <td><b>${esc(r.cabinet)}</b>${r.city ? `<br><span class="small muted">${esc(r.city)}</span>` : ''}</td>
+            <td class="small">${esc(r.name)}${r.name ? '<br>' : ''}<a href="mailto:${esc(r.email)}">${esc(r.email)}</a><br><a href="tel:${esc(r.phone)}">${esc(r.phone)}</a></td>
+            <td>${esc(r.plan || '–')}</td>
+            <td class="num">${r.users ?? '–'}</td>
+            <td class="small" style="max-width:280px;white-space:pre-wrap">${esc(r.message)}</td>
+            <td><div class="row" style="justify-content:flex-end;gap:6px;flex-wrap:wrap">
+              ${r.status === 'new' ? `<button class="small" data-req-fill="${r.id}">Préparer la licence</button>` : ''}
+              <button class="small ghost" data-req-status="${r.id}" data-to="${r.status === 'new' ? 'done' : 'new'}">${r.status === 'new' ? '✓ Traitée' : 'Rouvrir'}</button>
+            </div></td></tr>`).join('')}</tbody>
+        </table></div>
+      </div>` : ''}
       ${data.can_sign ? '' : '<div class="alert error">La clé de signature (variable <b>LICENSE_PRIVATE_KEY</b>) n\'est pas configurée sur ce serveur : impossible de créer des licences.</div>'}
       <div class="card" style="margin-bottom:16px">
         <h2>Nouvelle licence</h2>
@@ -522,6 +541,22 @@ async function renderLicences() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
+  root.querySelectorAll('[data-req-fill]').forEach((b) => b.addEventListener('click', () => {
+    const r = data.requests.find((x) => String(x.id) === b.dataset.reqFill);
+    const f = root.querySelector('#lic-new');
+    f.cabinet.value = r.cabinet;
+    f.email.value = r.email;
+    if (r.users) f.seats.value = r.users;
+    f.notes.value = [r.plan && `Forfait ${r.plan}`, r.name, r.phone, r.city].filter(Boolean).join(' · ');
+    f.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    f.cabinet.focus();
+  }));
+  root.querySelectorAll('[data-req-status]').forEach((b) => b.addEventListener('click', async () => {
+    try {
+      await vendorApi(`/license-requests/${b.dataset.reqStatus}`, { method: 'POST', body: { status: b.dataset.to } });
+      renderLicences();
+    } catch (err) { toast(err.message, 'error'); }
+  }));
   root.querySelector('#lic-logout').addEventListener('click', () => { try { sessionStorage.removeItem('ec_vendor_key'); } catch { /* ignoré */ } renderLicences(); });
   root.querySelector('#lic-new').addEventListener('submit', async (e) => {
     e.preventDefault();
