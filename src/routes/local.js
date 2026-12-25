@@ -108,7 +108,11 @@ localRouter.put('/local/backups/dir', requireAuth, requireLocalAdmin, needBackup
 
 localRouter.post('/local/backups/restore', requireAuth, requireLocalAdmin, needBackups, async (req, res) => {
   try {
+    // Les compteurs et les droits d'une sauvegarde peuvent être anciens.
+    // Ne jamais la publier automatiquement aux pairs de la base remplacée.
+    await req.app.locals.sync?.beforeRestore();
     await restoreBackup(String(req.body?.name || ''));
+    req.app.locals.sync?.detach();
     res.json({ ok: true });
   } catch (err) {
     backupError(res, err);

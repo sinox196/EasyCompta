@@ -13,6 +13,12 @@ CACHE="$ROOT/dist/cache"
 STAGING="$ROOT/dist/windows"
 OUT="$ROOT/dist/EasyCompta-Setup-$VERSION.exe"
 
+NSIS_OPTIONS=()
+if [ "${EC_SYNC_PILOT:-0}" = 1 ]; then
+  NSIS_OPTIONS+=(-DSYNC_PILOT)
+  OUT="$ROOT/dist/EasyCompta-LocalSync-Pilote-$VERSION.exe"
+fi
+
 mkdir -p "$CACHE"
 rm -rf "$STAGING"
 mkdir -p "$STAGING/node" "$STAGING/app"
@@ -40,6 +46,6 @@ cp -r "$ROOT/src" "$ROOT/public" "$ROOT/package.json" "$ROOT/package-lock.json" 
 # 3. Lanceur EasyCompta.exe, puis l'installateur.
 cd "$HERE"
 makensis -V2 -DVERSION="$VERSION" -DSTAGING="$STAGING" launcher.nsi
-makensis -V2 -DVERSION="$VERSION" -DSTAGING="$STAGING" -DCLOUD_URL="$CLOUD_URL" -DOUTFILE="$OUT" installer.nsi
+makensis -V2 "${NSIS_OPTIONS[@]}" -DVERSION="$VERSION" -DSTAGING="$STAGING" -DCLOUD_URL="$CLOUD_URL" -DOUTFILE="$OUT" installer.nsi
 
 echo "Installateur prêt : $OUT ($(du -h "$OUT" | cut -f1))"
