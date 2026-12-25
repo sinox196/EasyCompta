@@ -25,6 +25,7 @@ import { relayRouter } from './routes/relay.js';
 import { localRouter } from './routes/local.js';
 import { aiGateway } from './routes/ai-gateway.js';
 import { latestInstaller } from './release.js';
+import { lockDataDir } from './lock.js';
 import { LOCAL, loadLicense, licenseGuard, ensureLicenseAdmin } from './local.js';
 import { startRelayClient, importInstallerLicense } from './relay-client.js';
 import { startBackups } from './backup.js';
@@ -55,6 +56,15 @@ app.get('/api/health', async (req, res) => {
 // Arrêt propre demandé par le lanceur (même ordinateur, clé du dossier de données).
 let shutdownKey = null;
 if (DATA_DIR) {
+  // Avant toute écriture dans le dossier : un double démarrage s'arrête ici, sans toucher à la
+  // base ni à la clé d'arrêt de l'EasyCompta déjà ouvert.
+  try {
+    await lockDataDir(DATA_DIR);
+  } catch (err) {
+    if (err.code !== 'DEJA_OUVERT') throw err;
+    console.log(`${err.message}. Ce second démarrage est ignoré.`);
+    process.exit(0);
+  }
   shutdownKey = crypto.randomBytes(24).toString('hex');
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.writeFileSync(`${DATA_DIR}/.arret`, shutdownKey);
@@ -160,7 +170,9 @@ async function main() {
   await loadLicense();
   await importInstallerLicense().catch((err) => console.warn('[licence] clé de l\'installateur :', err.message));
   await ensureLicenseAdmin().catch((err) => console.warn('[licence] compte administrateur :', err.message));
-  app.listen(port, () => console.log(`EasyCompta en ligne sur le port ${port}${LOCAL ? ' (version installée au cabinet)' : ''}`));
+  // Express transmet aussi l'échec (port occupé) à cette fonction.
+  await new Promise((resolve, reject) => app.listen(port, (err) => (err ? reject(err) : resolve())));
+  console.log(`EasyCompta en ligne sur le port ${port}${LOCAL ? ' (version installée au cabinet)' : ''}`);
   if (process.env.WORKER_DISABLED !== '1') startWorker();
   startRelayClient();
   startBackups();
@@ -186,7 +198,8 @@ async function stop(reason) {
 }
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) process.on(sig, () => stop(sig));
 
-main().catch((err) => {
+main().catch(async (err) => {
   console.error('Démarrage impossible :', err);
+  await closeDb().catch(() => {});
   process.exit(1);
 });

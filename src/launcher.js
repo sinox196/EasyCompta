@@ -114,6 +114,20 @@ async function stopServer(cfg) {
       /* déjà arrêté */
     }
   }
+  killLeftovers();
+}
+
+// EasyCompta resté ouvert sans répondre (double démarrage des versions 1.0.31 et avant) :
+// il garderait la base ouverte. Seul le serveur de cette installation est visé.
+function killLeftovers() {
+  if (process.platform !== 'win32') return;
+  const exe = process.execPath.replace(/'/g, "''");
+  const ps = `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.ExecutablePath -eq '${exe}' -and $_.CommandLine -like '*server.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`;
+  try {
+    execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { windowsHide: true, stdio: 'ignore', timeout: 20000 });
+  } catch {
+    /* rien à arrêter */
+  }
 }
 
 function openBrowser(url) {

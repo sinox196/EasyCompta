@@ -276,6 +276,10 @@ Section "EasyCompta" SecMain
     DetailPrint "Arrêt d'EasyCompta…"
     nsExec::Exec '"$INSTDIR\node\node.exe" "$INSTDIR\app\src\launcher.js" --arret'
     Pop $0
+    ; Versions 1.0.31 et avant : un second EasyCompta pouvait rester ouvert en arrière-plan et
+    ; garder la base ouverte. (Win32_Process : visible aussi depuis cet installateur 32 bits.)
+    nsExec::Exec "powershell.exe -NoProfile -Command $\"Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -eq '$INSTDIR\node\node.exe' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force }$\""
+    Pop $0
     Sleep 2000
     RMDir /r "$INSTDIR\app"
   ${EndIf}

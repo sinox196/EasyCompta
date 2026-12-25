@@ -2,6 +2,7 @@ import pg from 'pg';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
+import { lockDataDir } from './lock.js';
 
 // Deux moteurs, même SQL :
 //  - cloud (DATABASE_URL) : serveur PostgreSQL ;
@@ -49,6 +50,7 @@ function asPg(r) {
 export const dbFile = () => (DATA_DIR ? path.join(DATA_DIR, 'base') : null);
 
 async function openLite() {
+  await lockDataDir(DATA_DIR); // jamais deux programmes sur la même base
   const { PGlite } = await import('@electric-sql/pglite');
   fs.mkdirSync(dbFile(), { recursive: true });
   // Mêmes conversions que node-postgres : bigint en string.
