@@ -4,7 +4,7 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { isSheet } from '../ai/sheet.js';
 import { uuid } from './transport.js';
 
-const profile = 'name,matricule_fiscal,activity,sales_type,plan_version';
+const profile = 'name,matricule_fiscal,address,activity,sales_type,plan_version';
 const plan = 'code,label,nature,sens,auxiliary';
 const doc = 'source,type_hint,doc_type,status,original_name,page_count,error,warnings,extracted,summary,created_at,file_hash,allow_duplicate,bank_account';
 const entry = 'ec_id,journal,entry_date,piece_ref,label,partner,partner_scope,status,opening,validated_at,agent_note,agent_suggestions,decl_month,mvt,created_at';
@@ -66,7 +66,7 @@ export async function read(q, cid, item) {
 
 export async function apply(q, cid, user, item, body, previous) {
   const company = { company_id: cid };
-  if (item === 'profile') return update(q,'companies',profile,body,cid);
+  if (item === 'profile') return update(q,'companies',body.address == null ? profile.replace('address,','') : profile,body,cid);
   if (item === 'plan') {
     await q('DELETE FROM accounts WHERE company_id=$1',[cid]);
     await q(`INSERT INTO accounts (company_id,${plan}) SELECT $1,${plan} FROM jsonb_to_recordset($2::jsonb)

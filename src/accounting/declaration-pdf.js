@@ -139,7 +139,15 @@ export async function declarationPdf(d) {
     text(0, mf, 190, 154, { size: 9 });
   }
   text(0, latin(d.company?.name).slice(0, 70), 45, 175, { size: 9, f: bold });
-  text(0, latin(d.company?.address).slice(0, 80), 45, 187.7, { size: 8.5 });
+  const address = String(d.company?.address || '').replace(/\s+/g, ' ').trim();
+  if (address) {
+    const face = /\p{Script=Arabic}/u.test(address)
+      ? await pdf.embedFont(await readFile(new URL('../assets/etats/DejaVuSans-Arabic.ttf', import.meta.url))) : font;
+    const chars = new Set(face.getCharacterSet());
+    const value = [...address].filter(c => chars.has(c.codePointAt(0))).join('');
+    const size = Math.min(8.5, 374 / face.widthOfTextAtSize(value, 1));
+    text(0, value, 45, 187.7, { size, f: face });
+  }
   text(0, latin(d.company?.activity).slice(0, 48), 295, 217.6, { size: 8.5 });
 
   // Cases des impôts déclarés.

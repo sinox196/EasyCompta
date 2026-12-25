@@ -218,3 +218,37 @@ tr.search-target td { background: var(--warn-soft) !important; color: var(--text
   .financial-actions #etats-pdf, .financial-actions #etats-export { grid-column: 1/-1; }
   .financial-head { justify-content: space-between; }
 }
+
+/* Filtres de colonne et états comptables */
+.table-scroll thead:has(.col-search) { position: sticky; top: 0; z-index: 4; }
+.table-scroll thead:has(.col-search) th { position: static; }
+.table-scroll .col-search th { padding: 4px 5px 8px; }
+.col-search input[type=search] { display:block; width:100%; min-width:54px; min-height:30px; padding:4px 6px; font-size:12px; font-weight:400; }
+.col-search [data-column="text"], .col-search [data-column="label"] { min-width: 135px; }
+.col-search [data-column="date"] { min-width: 88px; }
+.col-search input:not(:placeholder-shown) { border-color:var(--primary); }
+.doc-filters { margin: 12px 0; }
+.book-mode select { width:auto; min-height:32px; }
+.filters:has(#p-month) .row { display:contents; }
+.filters:has(#p-month) .row > div { min-width:110px; }
+.filters #p-journal { max-width: 215px; }
+.bilan-pair .gutter { min-width:14px; background:var(--surface) !important; border:0 !important; padding:0; }
+.bilan-pair .b-head, .bilan-pair .b-total, .bilan-pair .b-sub { font-weight:700; }
+.bilan-pair .b-head { color:var(--muted); background:var(--surface-2); }
+.bilan-pair td.b-total { border-top:1px solid var(--border); }
+.bilan-pair td.b-line:not(.num) { min-width:150px; }
+.bilan-pair tr.etat-grand td { vertical-align:middle; }
+.bank-table input.bt-out, .bank-stats .out strong { color: #c3333c; font-weight:700; }
+.bank-table input.bt-in, .bank-stats .in strong { color: #08774f; font-weight:700; }
+.bank-table input.bt-in, .bank-table input.bt-out { width: 129px; }
+.bank-stats { padding:20px; overflow-wrap:anywhere; }
+.modal:has(.bank-stats) > header { background:linear-gradient(115deg,#123674,#195ce1); color:white; }
+.modal:has(.bank-stats) > header :is(h2,button) { color:white; }
+.bank-stats .row span { border-radius:20px; padding:5px 11px; background:#e4eeff; color:#1b438e; font-size:12px; font-weight:700; }
+.bank-stats .row b { flex:1 1 190px; }
+.stat-grid { display:grid; grid-template-columns:repeat(6,1fr); gap:10px; margin:16px 0; }
+.stat-grid .stat { display:grid; text-align:center; gap:6px; grid-column:span 2; padding:20px 6px; background:var(--surface-2); border:1px solid var(--border); border-radius:12px; }
+.stat-grid .stat:nth-child(n+4) { grid-column:span 3; }
+.stat-grid strong { font-size:clamp(16px,2vw,23px); font-variant-numeric:tabular-nums; }
+.stat-grid span { font-size:12px; color:var(--muted); }
+@media(max-width:620px) { .stat-grid .stat:first-child { grid-column:span 6; } .stat-grid .stat { grid-column:span 3; } }

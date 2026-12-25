@@ -1,9 +1,9 @@
 {
   "$schema": "https://railway.com/railway.schema.json",
   "deploy": {
-    "startCommand": "npm start",
+    "startCommand": "node railway-test.mjs",
     "healthcheckPath": "/api/health",
-    "healthcheckTimeout": 60,
+    "healthcheckTimeout": 150,
     "restartPolicyType": "ON_FAILURE",
     "restartPolicyMaxRetries": 5
   }

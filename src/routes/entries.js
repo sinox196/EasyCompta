@@ -1,3 +1,5 @@
+import { balanceAmounts, balanceRows, journalRows, ledgerGroups } from '../../public/books.js';
+import { booksPdf } from '../accounting/books-pdf.js';
 import { Router } from 'express';
 import { query, withTransaction } from '../db.js';
 import { requireAuth, loadCompany, accessSql } from '../auth.js';
@@ -43,8 +45,8 @@ function periodFilter(req, params, alias = 'e', { opening = false } = {}) {
   return sql;
 }
 
-function journalFilter(req, params) {
-  const where = 'e.company_id = $1' + periodFilter(req, params);
+function journalFilter(req, params, opening = false) {
+  const where = 'e.company_id = $1' + periodFilter(req, params, 'e', { opening });
   const journal = req.query.journal;
   if (journal === 'saisie') return where + " AND e.journal NOT IN ('BQ','AN') AND e.opening IS NULL";
   if (!Object.hasOwn(JOURNALS, journal)) return where;
@@ -447,31 +449,58 @@ entriesRouter.get('/companies/:companyId/stats', loadCompany, async (req, res) =
   res.json({ documents: Object.fromEntries(docs.map((d) => [d.status, d.n])), totals: totals[0] });
 });
 
-entriesRouter.get('/companies/:companyId/balance', loadCompany, async (req, res) => {
+// Un compte auxiliaire dédié garde son intitulé du plan. Sur un collectif,
+// ventiler par tiers, y compris les mouvements sans tiers renseigné.
+function bookScope(req, params) {
+  let where = journalFilter(req, params, true);
+  const aux = ['all', 'clients', 'suppliers'].includes(req.query.aux);
+  if (aux) {
+    where += req.query.aux === 'clients' ? " AND l.account LIKE '41%'"
+      : req.query.aux === 'suppliers' ? " AND l.account LIKE '40%'" : " AND (l.account LIKE '40%' OR l.account LIKE '41%' OR a.auxiliary)";
+  }
+  const party = aux ? `CASE WHEN a.auxiliary THEN a.label ELSE
+    COALESCE(NULLIF(trim(l.third_party), ''), NULLIF(trim(e.partner), ''), 'Tiers non renseigné') END` : 'NULL::text';
+  if (aux && req.query.party) {
+    params.push(String(req.query.party));
+    where += ` AND (${party}) = $${params.length}`;
+  }
+  return { where, party };
+}
+
+async function balanceAccounts(req) {
   const params = [req.company.id];
-  const where = periodFilter(req, params, 'e', { opening: true });
+  const { where, party } = bookScope(req, params);
   const { rows } = await query(
-    `SELECT l.account, max(l.account_label) AS account_label, sum(l.debit) AS debit, sum(l.credit) AS credit
+    `SELECT l.account, COALESCE(max(a.label), max(l.account_label)) AS account_label, ${party} AS party,
+            sum(l.debit) AS debit, sum(l.credit) AS credit
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
-      WHERE e.company_id = $1 ${where}
-      GROUP BY l.account ORDER BY l.account`,
+       LEFT JOIN accounts a ON a.company_id = e.company_id AND a.code = l.account
+      WHERE ${where}
+      GROUP BY l.account, 3 ORDER BY l.account, 3`,
     params
   );
-  res.json({ accounts: rows });
+  return rows.map(a => balanceAmounts({ ...a, label: a.party || a.account_label || accountLabel(a.account) || '' }));
+}
+
+entriesRouter.get('/companies/:companyId/balance', loadCompany, async (req, res) => {
+  res.json({ accounts: await balanceAccounts(req) });
 });
 
 async function ledgerLines(req) {
   const account = String(req.query.account || '');
   const params = [req.company.id, `${account}%`];
-  const where = periodFilter(req, params, 'e', { opening: true });
+  const { where, party } = bookScope(req, params);
   const { rows } = await query(
     `SELECT e.id AS entry_id, to_char(e.entry_date, 'YYYY-MM-DD') AS entry_date, e.journal, e.mvt, e.piece_ref, e.document_id,
-            l.id AS line_id, l.line_no, l.account, l.account_label, COALESCE(NULLIF(l.label, ''), e.label) AS label, l.third_party, l.debit, l.credit, l.lettrage
+            l.id AS line_id, l.line_no, l.account, COALESCE(a.label, l.account_label) AS account_label, ${party} AS party,
+            COALESCE(NULLIF(l.label, ''), e.label) AS label, l.third_party, l.debit, l.credit, l.lettrage
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
-      WHERE e.company_id = $1 AND l.account LIKE $2 ${where}
-      ORDER BY l.account, e.entry_date, e.mvt NULLS LAST, e.id, l.line_no`,
+       LEFT JOIN accounts a ON a.company_id = e.company_id AND a.code = l.account
+      WHERE ${where} AND l.account LIKE $2
+      ORDER BY l.account, party, e.entry_date, e.mvt NULLS LAST, e.id, l.line_no`,
     params
   );
+  for (const row of rows) row.account_label ||= accountLabel(row.account);
   // Lettre du lettrage (A, B…) : la même sur toutes les lignes rapprochées ensemble.
   if (rows.some((r) => r.lettrage)) {
     const letters = await lettrageLetters(req.company.id);
@@ -500,17 +529,25 @@ function periodName(q) {
   return from ? `depuis_${from}` : to ? `jusqu_${to}` : 'toutes_dates';
 }
 
+for (const type of ['balance', 'ledger']) {
+  entriesRouter.get(`/companies/:companyId/${type}.pdf`, loadCompany, async (req, res) => {
+    if (req.query.account && !/^\d{1,10}$/.test(req.query.account)) return res.status(400).json({ error: 'Compte invalide' });
+    const data = type === 'ledger' ? ledgerGroups(await ledgerLines(req), req.query) : balanceRows(await balanceAccounts(req), req.query);
+    const bytes = await booksPdf(type, req.company, req.query, data);
+    const name = [type === 'ledger' ? 'Grand livre' : 'Balance', req.query.aux && 'auxiliaire',
+      req.company.name, periodName(req.query)].filter(Boolean).join(' - ').replace(/[\\/:*?"<>|\p{Cc}]/gu, '-');
+    res.attachment(name.slice(0, 175) + '.pdf').send(Buffer.from(bytes));
+  });
+}
+
 // Grand livre en Excel, au format d'export d'Axeane (feuille à plat).
 entriesRouter.get('/companies/:companyId/ledger.xlsx', loadCompany, async (req, res) => {
   if (req.query.account && !/^\d{1,10}$/.test(req.query.account)) return res.status(400).json({ error: 'Compte invalide' });
-  const q = String(req.query.q || '').toLowerCase();
-  const side = req.query.side;
-  const lines = (await ledgerLines(req)).filter((l) => (!q || [l.label, l.third_party, l.piece_ref, l.account].join(' ').toLowerCase().includes(q))
-    && (!side || (side === 'd' ? Number(l.debit) > 0 : Number(l.credit) > 0)));
+  const lines = ledgerGroups(await ledgerLines(req), req.query).flatMap(g => g.lines);
   const year = (isDate(req.query.from) ? req.query.from : isDate(req.query.to) ? req.query.to : new Date().toISOString()).slice(0, 4);
   // Intitulé du compte : celui du plan comptable de la société, sinon celui de la ligne.
   const plan = await loadPlan(req.company.id);
-  for (const l of lines) l.account_title = plan.get(l.account)?.label || l.account_label || accountLabel(l.account) || '';
+  for (const l of lines) l.account_title = l.party || plan.get(l.account)?.label || l.account_label || accountLabel(l.account) || '';
   const buffer = await axeaneLedgerWorkbook(lines, `Grand_Livre_${year}`);
   const company = String(req.company.name || '').trim().replace(/\s+/g, '_');
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -555,7 +592,7 @@ export function companyHeader(company) {
 entriesRouter.get('/companies/:companyId/export.xlsx', loadCompany, async (req, res) => {
   const params = [req.company.id];
   const where = journalFilter(req, params);
-  const entries = await entriesWithLines(where, params);
+  const entries = journalRows(await entriesWithLines(where, params), req.query);
   const rows = [];
   let lines = 0;
   for (const e of entries) {

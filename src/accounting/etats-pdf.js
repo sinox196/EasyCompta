@@ -127,16 +127,19 @@ export async function financialPdf(d) {
       return { ...l,font,label };
     });
     const extraLines = data.reduce((s,l)=>s+l.label.length-1,0);
-    const step = Math.min(25,(H-y-58-10*extraLines)/lines.length);
+    // Même position et hauteur pour les totaux des deux pages du bilan.
+    const bilan = title === 'BILAN';
+    const step = bilan ? (H-y-58-32-10*extraLines)/(lines.length-1) : Math.min(25,(H-y-58-10*extraLines)/lines.length);
     for (const l of data) {
-      const h=step+(l.label.length-1)*10;
+      const final = bilan && l === data.at(-1);
+      const h=final ? 32 : step+(l.label.length-1)*10;
       const bg = l.kind==='grand' || (l.kind==='head' && !l.level) ? grey : white;
       if (l.kind==='head') cell(l.label.join(' '),M,y,body,h,{font:bold,bg,pad:6+9*l.level});
       else {
         row(['',l.note || '',amount(l.amount), amount(l.prev)],cols,y,h,(i)=>({
           bg,font:l.font,size:9,align:i===1?'center':'right', color:i===1?blue:black,
         }));
-        l.label.forEach((s,i)=>text(s,M+9*l.level,y+i*10,cols[0]-9*l.level,step,{font:l.font,size:9}));
+        l.label.forEach((s,i)=>text(s,M+9*l.level,y+i*10,cols[0]-9*l.level,final ? h-(l.label.length-1)*10 : step,{font:l.font,size:9}));
       }
       y+=h;
     }

@@ -245,6 +245,7 @@ MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS accounts (
    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
    PRIMARY KEY (company_id, code)
  )`);
+MIGRATIONS.push(`ALTER TABLE companies ADD COLUMN IF NOT EXISTS address TEXT NOT NULL DEFAULT ''`);
 MIGRATIONS.push(`ALTER TABLE companies ADD COLUMN IF NOT EXISTS plan_version INTEGER NOT NULL DEFAULT 0`);
 // Cabinet multi-clients : accès d'autres utilisateurs à un dossier.
 //  - staff  : collaborateur du cabinet, accès complet au dossier

@@ -48,8 +48,7 @@ function peer(p,s) {
         <option value="read" ${p.grants[c.folder]==='read'?'selected':''}>Lecture seule</option>
         <option value="write" ${p.grants[c.folder]==='write'?'selected':''}>Lecture et saisie</option></select></label>`).join('') || '<p>Créez d’abord un dossier client dans EasyCompta.</p>'}
       <div class="actions"><button ${s.companies.length?'':'disabled'}>${p.pending?'Approuver le partage':'Enregistrer les accès'}</button>
-      <button type="button" data-op="revoke" data-id="${p.id}" class="red">${p.pending?'Refuser':'Retirer ce poste'}</button></div>
-    </form></details>`;
+    </div></form></details>`;
 }
 function conflict(c,s) {
   const name=s.peers.find(p=>p.id===c.peer)?.name || 'Autre poste';
@@ -66,13 +65,13 @@ function render(s) {
     <p class="sub">ID ${s.id.slice(0,8)} · ${s.paused?'Synchronisation suspendue':'Échange automatique toutes les 15 secondes'}</p></div>
     <div class="actions">${s.paused?'<button data-op="resume">Reprendre</button>':'<button data-op="pause" class="alt">Pause</button><button data-op="sync">⇄ Synchroniser</button>'}</div></section>
     ${s.revoked?'<p class="alert">Ce poste a été retiré du réseau. Les dossiers déjà reçus restent en lecture seule.</p><button class="alt" data-op="leave">Configurer un nouveau réseau</button>':''}
-    ${invite(s)}
+
     ${s.conflicts.map(c=>conflict(c,s)).join('')}
     <div class="row line"><h2>Postes associés · ${s.peers.length}</h2><button class="alt" data-op="refresh">Actualiser</button></div>
     ${s.peers.map(p=>peer(p,s)).join('') || (s.revoked?'':'<section>Aucun poste associé. Créez un code, puis ouvrez Local Sync sur l’autre ordinateur.</section>')}
     ${s.root?`<section><h2>Dossiers reçus · ${shared.length}</h2>${shared.map(c=>`<div class="row line">${esc(c.name)}<span class="tag">${c.permission==='write'?'Lecture et saisie':c.permission==='read'?'Lecture seule':'Partage interrompu'}</span></div>`).join('') || '<p>En attente des dossiers autorisés par le cabinet.</p>'}</section>`:''}
     ${s.history.length?`<details><summary><h3>Activité récente</h3></summary>${s.history.map(h=>`<div class="row line"><div><b>${esc(h.name)}</b> · ${esc(s.peers.find(p=>p.id===h.peer)?.name || h.peer.slice(0,8))}<p>${esc(h.message)}</p></div><span class="sub">${new Date(h.at).toLocaleString('fr-FR')}</span></div>`).join('')}</details>`:''}
-    <p class="sub">Une révocation coupe les échanges directs. Les postes hors ligne reçoivent les nouveaux droits à leur reconnexion. Les copies déjà reçues restent sur disque.</p>`;
+    `;
 }
 async function load() {
   model=await api('/sync');

@@ -62,6 +62,7 @@ function companyFields(body) {
   return {
     name: String(body?.name || '').trim(),
     matricule_fiscal: String(body?.matricule_fiscal || '').trim(),
+    address: String(body?.address || '').trim().slice(0, 120),
     activity: String(body?.activity || '').trim(),
     sales_type: sales.includes(body?.sales_type) ? body.sales_type : 'services',
   };
@@ -73,9 +74,9 @@ documentsRouter.post('/companies', async (req, res) => {
   const f = companyFields(req.body);
   if (!f.name) return res.status(400).json({ error: 'Nom de la société obligatoire' });
   const { rows } = await query(
-    `INSERT INTO companies (user_id, name, matricule_fiscal, activity, sales_type, cabinet_id)
-     VALUES ($1, $2, $3, $4, $5, (SELECT cabinet_id FROM users WHERE id = $1)) RETURNING *`,
-    [req.user.id, f.name, f.matricule_fiscal, f.activity, f.sales_type]
+    `INSERT INTO companies (user_id, name, matricule_fiscal, activity, sales_type, address, cabinet_id)
+     VALUES ($1, $2, $3, $4, $5, $6, (SELECT cabinet_id FROM users WHERE id = $1)) RETURNING *`,
+    [req.user.id, f.name, f.matricule_fiscal, f.activity, f.sales_type, f.address]
   );
   await ensurePlan(rows[0].id);
   res.json({ company: rows[0] });
@@ -85,8 +86,8 @@ documentsRouter.put('/companies/:companyId', loadCompany, async (req, res) => {
   const f = companyFields({ ...req.company, ...req.body });
   if (!f.name) return res.status(400).json({ error: 'Nom de la société obligatoire' });
   const { rows } = await query(
-    `UPDATE companies SET name = $2, matricule_fiscal = $3, activity = $4, sales_type = $5 WHERE id = $1 RETURNING *`,
-    [req.company.id, f.name, f.matricule_fiscal, f.activity, f.sales_type]
+    `UPDATE companies SET name = $2, matricule_fiscal = $3, activity = $4, sales_type = $5, address = $6 WHERE id = $1 RETURNING *`,
+    [req.company.id, f.name, f.matricule_fiscal, f.activity, f.sales_type, f.address]
   );
   res.json({ company: rows[0] });
 });
@@ -183,6 +184,15 @@ documentsRouter.post('/companies/:companyId/documents', loadCompany, (req, res, 
 documentsRouter.get('/companies/:companyId/documents', loadCompany, async (req, res) => {
   const params = [req.company.id];
   let where = 'company_id = $1';
+  if (req.query.journal) {
+    params.push(String(req.query.journal));
+    where += ` AND EXISTS (SELECT 1 FROM entries e WHERE e.document_id = documents.id AND e.company_id = documents.company_id AND e.journal = $${params.length})`;
+  }
+  if (req.query.type) {
+    params.push(String(req.query.type));
+    where += ` AND COALESCE(NULLIF(doc_type, ''), type_hint) = $${params.length}`;
+  }
+  const countWhere = where, countParams = [...params];
   if (req.query.status) {
     params.push(String(req.query.status));
     where += ` AND status = $${params.length}`;
@@ -195,12 +205,12 @@ documentsRouter.get('/companies/:companyId/documents', loadCompany, async (req, 
        FROM documents WHERE ${where} ORDER BY created_at DESC LIMIT ${limit}`,
     params
   );
-  // Compteurs de tous les documents importés du dossier (indépendants du filtre).
+  // Compteurs par statut, dans le journal et le type choisis.
   const { rows: counts } = await query(
     `SELECT status, coalesce(doc_type, '') AS doc_type, count(*)::int AS n, coalesce(sum(page_count), 0)::int AS pages,
             count(*) FILTER (WHERE created_at >= date_trunc('month', now()))::int AS month
-       FROM documents WHERE company_id = $1 GROUP BY status, doc_type`,
-    [req.company.id]
+       FROM documents WHERE ${countWhere} GROUP BY status, doc_type`,
+    countParams
   );
   res.json({ documents: rows, counts, ai_ready: aiConfigured() });
 });
@@ -411,7 +421,7 @@ documentsRouter.post('/documents/:id/bank-lines', loadDocument, async (req, res)
         [e.id]
       );
       await client.query(
-        `UPDATE entry_lines SET account = $2, account_label = $3 WHERE entry_id = $1 AND account NOT LIKE '532%'`,
+        `UPDATE entry_lines SET account = $2, account_label = $3 WHERE entry_id = $1 AND account !~ '^53[2-9]'`,
         [e.id, acc.code, acc.label]
       );
       if (label !== undefined) {
@@ -419,10 +429,10 @@ documentsRouter.post('/documents/:id/bank-lines', loadDocument, async (req, res)
         await client.query('UPDATE entry_lines SET label = $2 WHERE entry_id = $1', [e.id, label]);
       }
       if (inM !== undefined) {
-        // Ligne banque (532) : débit = entrée, crédit = sortie ; contrepartie à l'inverse.
+        // Ligne banque (532 à 539) : débit = entrée, crédit = sortie ; contrepartie à l'inverse.
         await client.query(
-          `UPDATE entry_lines SET debit = CASE WHEN account LIKE '532%' THEN $2::numeric ELSE $3::numeric END,
-                                  credit = CASE WHEN account LIKE '532%' THEN $3::numeric ELSE $2::numeric END
+          `UPDATE entry_lines SET debit = CASE WHEN account ~ '^53[2-9]' THEN $2::numeric ELSE $3::numeric END,
+                                  credit = CASE WHEN account ~ '^53[2-9]' THEN $3::numeric ELSE $2::numeric END
            WHERE entry_id = $1`,
           [e.id, fromMillimes(inM), fromMillimes(outM)]
         );

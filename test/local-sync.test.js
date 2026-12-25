@@ -33,6 +33,7 @@ test('Local Sync — trois bases, liens TLS, hors connexion, conflits et révoca
   }
   const a=await pc(1), b=await pc(2), c=await pc(3);
   await a.q("INSERT INTO companies(cabinet_id,user_id,name,plan_version) VALUES(1,1,'Sfax',1),(1,1,'Privé',1)");
+  await a.q("UPDATE companies SET address='12 avenue de la Liberté, Sfax' WHERE id=1");
   await a.q("INSERT INTO accounts(company_id,code,label) VALUES(1,'401','Fournisseur')");
   await a.q("INSERT INTO entries(company_id,journal,entry_date,label,mvt) VALUES(1,'OD','2026-05-04','Avant',1)");
   await a.q("INSERT INTO entry_lines(entry_id,account,debit,credit) VALUES(1,'401',23.456,0),(1,'600',0,23.456)");
@@ -52,6 +53,7 @@ test('Local Sync — trois bases, liens TLS, hors connexion, conflits et révoca
   await b.do('sync');
   await c.do('sync');
   assert.deepEqual((await b.view()).companies.map(r=>r.name),['Sfax']);
+  assert.equal((await b.q('SELECT address FROM companies'))[0].address, '12 avenue de la Liberté, Sfax');
   assert.equal((await b.q('SELECT debit FROM entry_lines ORDER BY id'))[0].debit,'23.456');
   assert.deepEqual(await b.q('SELECT status FROM documents'),[{status:'done'}]);
   assert.equal((await b.q('SELECT data FROM document_pages'))[0].data.toString(),'facture');
