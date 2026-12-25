@@ -2,14 +2,20 @@
 // est propre à une paire de postes. Aucun repli vers une suite sans PSK.
 import tls from 'node:tls';
 import { constants, randomBytes, randomUUID } from 'node:crypto';
-import { isIPv4 } from 'node:net';
+import { isIPv4, isIPv6 } from 'node:net';
 import os from 'node:os';
 import dgram from 'node:dgram';
 
 export const PORT = 47832;
 export const pair = () => ({ link: randomUUID(), secret: randomBytes(32).toString('base64url') });
 export const uuid = s => typeof s === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(s);
-export const privateIP = ip => isIPv4(ip) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(ip);
+// Test branch only. Permit private Railway addresses and use a fixed DNS allowlist.
+const cloud = process.env.RAILWAY_PROJECT_ID==='debc40a1-ee87-490d-8b6d-da109d42ce6b';
+export const privateIP = address => {
+  const ip=cloud?address?.replace(/^::ffff:/,''):address;
+  if(cloud && ((isIPv6(ip)&&/^f[cd]/i.test(ip)) || (isIPv4(ip)&&/^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\./.test(ip))))return true;
+  return isIPv4(ip) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(ip);
+};
 export const addresses = () => Object.values(os.networkInterfaces()).flat()
   .filter(n => !n.internal && privateIP(n.address)).map(n => n.address);
 
@@ -38,8 +44,9 @@ export function request(peer, data) {
   return new Promise((resolve, reject) => {
     if (!privateIP(peer.host) || !Number.isInteger(peer.port) || peer.port < 1024 || peer.port > 65535)
       return reject(new Error('Adresse locale invalide.'));
+    if(cloud && ![32801,32802,32803].includes(peer.port)) return reject(new Error('Poste de test inconnu'));
     const socket = tls.connect({
-      ...options, host: peer.host, port: peer.port,
+      ...options, host: cloud ? "ec-test-"+(peer.port-32800)+".railway.internal" : peer.host, port: peer.port,
       // Authentification mutuelle par PSK uniquement, aucun certificat X.509.
       rejectUnauthorized: false, pskCallback: () => ({ identity: peer.link, psk: key(peer) })
     }, () => socket.write(JSON.stringify(data) + '\n'));
@@ -72,13 +79,14 @@ export async function listen(port, lookup, handle) {
         const result = JSON.stringify(await handle(link, msg, socket.remoteAddress));
         if (Buffer.byteLength(result) >= MAX) throw new Error('Taille dépassée');
         socket.end(result + '\n');
-      } catch { socket.end('{"error":true}\n'); }
+      } catch(e) { if(cloud)console.warn('inbound',msg.op,e.code||e.name,e.stack?.split('\n')[1]); socket.end('{"error":true}\n'); }
     });
   });
+  if(cloud)server.on('tlsClientError',err=>console.warn('TLS',err.code));
   server.maxConnections = 24;
   await new Promise((resolve, reject) => {
     server.on('error', reject);
-    server.listen(port, '0.0.0.0', resolve);
+    server.listen(port, cloud ? '::' : '0.0.0.0', resolve);
   });
   return server;
 }

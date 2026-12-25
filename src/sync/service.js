@@ -136,6 +136,7 @@ export function createService({ db, machine, licensed, port=PORT, interval=15000
       } catch (err) {
         status.set(id,{last:status.get(id)?.last,error:err.sync ? err.message :
           err.code==='P0001' ? err.message : 'Échange interrompu. Vérifiez le réseau et les autorisations.'});
+        if (process.env.RAILWAY_PROJECT_ID) console.warn('poll',p.port,err.code||err.name,err.stack?.split('\n')[1]);
         if (err.severity) console.warn('[sync]',err.code,err.routine);
       }
     }

@@ -1,7 +1,6 @@
 // Dedicated three-station test only. Never connect this fixture to an existing DB.
 import express from 'express';
 import cookieParser from 'cookie-parser';
-import net from 'node:net';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import {setTimeout as wait} from 'node:timers/promises';
@@ -20,22 +19,12 @@ const {ensurePlan}=await import('./src/accounting/plan.js');
 const login='test@easycompta.invalid', name='PC '+i, host='127.0.0.1';
 const remote=n=>local?host:'ec-test-'+n+'.railway.internal';
 await db.migrate();
+console.log('Test runtime',process.version);
 await createAccount({email:login,name,password:env.TEST_PASSWORD,cabinetName:name+' · TEST'});
 const user=(await db.query('select id,kind,cabinet_id,cabinet_role from users')).rows[0];
 if (i===1){
   const company=(await db.query("insert into companies(user_id,cabinet_id,name,address) values ($1,$2,'TEST SYNC · Sfax','Sfax · Démonstration') returning id",[user.id,user.cabinet_id])).rows[0];
   await ensurePlan(company.id);
-}
-// Bridge IPv4 loopback peers to private Railway DNS. TLS remains end-to-end.
-if(!local)for (const n of [1,2,3]) {
-  net.createServer(a=>{
-    const b=n===i?net.connect(peer,host):net.connect(33800+n,remote(n));
-    for(const sock of [a,b]){
-      sock.on('error',()=>sock.destroy());
-      sock.on('close',()=>{a.destroy();b.destroy()});
-    }
-    a.pipe(b).pipe(a);
-  }).listen(n===i?33800+i:32800+n,n===i?"::":host);
 }
 const sync=createService({db,machine:name,licensed:()=>!!env.PAIR_KEY,port:peer,ips:()=>[host]});
 await sync.init();
@@ -54,10 +43,10 @@ onboard.post('/join',async(req,res)=>{
     res.json({id:s.id,ok:s.peers.length===2&&s.companies.length>0});
   }catch{res.sendStatus(409)}
 });
-const control=i!==1?onboard.listen(33900+i,local?host:'::'):null;
+const control=i!==1?onboard.listen(34900+i,local?host:'::'):null;
 async function pair(n,pull){
  const code=pull?undefined:(await act('invite',{host})).code;
- const r=await fetch('http://'+remote(n)+':'+(33900+n)+'/join',{method:'POST',signal:AbortSignal.timeout(12000),headers:{authorization:'Bearer '+env.PAIR_KEY,'content-type':'application/json'},body:JSON.stringify({code,pull})});
+ const r=await fetch('http://'+remote(n)+':'+(34900+n)+'/join',{method:'POST',signal:AbortSignal.timeout(12000),headers:{authorization:'Bearer '+env.PAIR_KEY,'content-type':'application/json'},body:JSON.stringify({code,pull})});
  if(!r.ok)throw Error('join '+n+' '+r.status);
  const {id,ok}=await r.json();
  if(!pull) await act('grant',{id,roles:{1:'write'}});
