@@ -49,6 +49,11 @@ documentsRouter.get('/companies', async (req, res) => {
       ORDER BY c.name`,
     [req.user.id]
   );
+  if (req.app.locals.sync && (await query("SELECT to_regclass('ec_folders') AS t")).rows[0].t) {
+    const rights = await query('SELECT company_id,permission FROM ec_folders');
+    const labels = new Map(rights.rows.map(f=>[f.company_id,f.permission]));
+    for (const row of rows) row.sync_permission = labels.get(row.id);
+  }
   res.json({ companies: rows });
 });
 

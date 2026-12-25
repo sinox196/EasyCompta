@@ -26,8 +26,12 @@ import { localRouter } from './routes/local.js';
 import { aiGateway } from './routes/ai-gateway.js';
 import { latestInstaller } from './release.js';
 import { lockDataDir } from './lock.js';
-import { LOCAL, loadLicense, licenseGuard, ensureLicenseAdmin } from './local.js';
+import { LOCAL, loadLicense, licenseGuard, licenseOk, ensureLicenseAdmin } from './local.js';
 import { startRelayClient, importInstallerLicense } from './relay-client.js';
+import * as syncDb from './db.js';
+import { machineId } from './machine.js';
+import { createService } from './sync/service.js';
+import { syncRouter } from './sync/routes.js';
 import { startBackups } from './backup.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -117,6 +121,9 @@ app.post('/api/local/recovery/:ticket', express.json(), async (req, res) => {
 });
 // Version installée au cabinet : sans licence valide, lecture seule.
 app.use(licenseGuard);
+const sync = LOCAL && DATA_DIR ? createService({db:syncDb, machine:machineId(), licensed:licenseOk}) : null;
+app.locals.sync = sync;
+if (sync) app.use('/api/sync',syncRouter(sync));
 app.use('/api', localRouter);
 // Éditeur : licences et relais des téléphones (avant les routes qui exigent une session).
 app.use('/api', vendorRouter);
@@ -157,6 +164,7 @@ app.get('/{*splat}', (req, res) => res.sendFile(path.join(publicDir, 'index.html
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
   // Exercice clôturé (refus de la base) : message clair, pas une erreur serveur.
+  if (err?.code === 'P0001' && /^Local Sync/.test(err.message)) return res.status(409).json({error:err.message});
   if (err?.code === 'P0001' && /^Exercice \d{4} clôturé/.test(err.message || '')) return res.status(409).json({ error: err.message });
   console.error('[http]', err);
   res.status(500).json({ error: 'Erreur serveur' });
@@ -170,6 +178,7 @@ async function main() {
   await loadLicense();
   await importInstallerLicense().catch((err) => console.warn('[licence] clé de l\'installateur :', err.message));
   await ensureLicenseAdmin().catch((err) => console.warn('[licence] compte administrateur :', err.message));
+  if (sync) await sync.init().catch(err => console.warn('[sync] démarrage suspendu',err.code || err.name));
   // Express transmet aussi l'échec (port occupé) à cette fonction.
   await new Promise((resolve, reject) => app.listen(port, (err) => (err ? reject(err) : resolve())));
   console.log(`EasyCompta en ligne sur le port ${port}${LOCAL ? ' (version installée au cabinet)' : ''}`);
@@ -189,6 +198,7 @@ async function stop(reason) {
   console.log(`Arrêt d'EasyCompta (${reason})`);
   const t = setTimeout(() => process.exit(0), 10000);
   try {
+    sync?.stop();
     await closeDb();
   } finally {
     clearTimeout(t);

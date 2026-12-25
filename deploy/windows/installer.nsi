@@ -88,6 +88,10 @@ Function .onInit
   ${If} $0 != ""
     StrCpy $Port $0
   ${EndIf}
+  !ifdef SYNC_PILOT
+    MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONEXCLAMATION "EasyCompta Local Sync — version pilote.$\r$\nUtilisez un poste de test et des données fictives. Une installation existante sur ce PC sera mise à jour.$\r$\n$\r$\nContinuer ?" IDYES +2
+    Abort
+  !endif
   StrCpy $OldDataDir $DataDir
   ${If} $DataDir != ""
     StrCpy $Updating "1"
@@ -325,11 +329,18 @@ Section "EasyCompta" SecMain
   CreateShortcut "$SMSTARTUP\EasyCompta.lnk" "$INSTDIR\EasyCompta.exe" "--arriere-plan" "$INSTDIR\easycompta.ico"
 
   ; Pare-feu : les autres postes du cabinet (réseau privé) accèdent à EasyCompta.
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="EasyCompta Local Sync"'
+  Pop $0
   nsExec::Exec 'netsh advfirewall firewall delete rule name="EasyCompta"'
   Pop $0
   nsExec::Exec 'netsh advfirewall firewall add rule name="EasyCompta" dir=in action=allow protocol=TCP localport=$Port profile=private,domain'
   Pop $0
 
+  ; Local Sync ne démarre que sur demande, sur le sous-réseau privé du cabinet.
+  nsExec::Exec 'netsh advfirewall firewall add rule name="EasyCompta Local Sync" dir=in action=allow program="$INSTDIR\node\node.exe" protocol=TCP localport=47832 remoteip=LocalSubnet profile=private,domain'
+  Pop $0
+  nsExec::Exec 'netsh advfirewall firewall add rule name="EasyCompta Local Sync" dir=in action=allow program="$INSTDIR\node\node.exe" protocol=UDP localport=47832 remoteip=LocalSubnet profile=private,domain'
+  Pop $0
   WriteRegStr HKLM "${REGKEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "${REGKEY}" "DataDir" "$DataDir"
   WriteRegStr HKLM "${REGKEY}" "BackupDir" "$BackupDir"
@@ -363,6 +374,8 @@ Section "Uninstall"
   Delete "$DESKTOP\EasyCompta.lnk"
   Delete "$SMSTARTUP\EasyCompta.lnk"
   RMDir /r "$SMPROGRAMS\EasyCompta"
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="EasyCompta Local Sync"'
+  Pop $0
   nsExec::Exec 'netsh advfirewall firewall delete rule name="EasyCompta"'
   Pop $0
   RMDir /r "$INSTDIR\app"

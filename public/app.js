@@ -753,6 +753,7 @@ function renderShell() {
       <div class="spacer"></div>
       ${isLocal() && state.config.update && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="${esc(state.config.update.url)}" title="Télécharger l'installateur de la nouvelle version, puis le lancer sur l'ordinateur où EasyCompta est installé">⬆ Nouvelle version ${esc(state.config.update.version)} <span class="count">!</span></a>` : ''}
       ${isLocal() && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="#/licence" title="Licence de la version installée au cabinet">🔑 Licence${localLicense().ok ? '' : ' <span class="count">!</span>'}</a>` : ''}
+      ${isLocal() && state.config.backups && state.user.kind === 'cabinet' && state.user.cabinet_role === 'admin' ? '<a class="small cabinet-link" href="/sync">⇄ Local Sync</a>' : ''}
       ${isLocal() && state.config.backups && state.user.kind !== 'client' ? '<a class="small cabinet-link" href="#/sauvegardes" title="Sauvegardes de la comptabilité">💾 Sauvegardes</a>' : ''}
     </aside>
     <div class="desk">${deskHeader(state.user)}</div>
@@ -861,8 +862,9 @@ function renderSidebar() {
     ys.innerHTML = yearOptions().map((y) => `<option value="${y}" ${y === state.year ? 'selected' : ''}>${y}${isClosedYear(y, c) ? ' 🔒' : ''}</option>`).join('');
     ys.classList.toggle('hidden', !c);
   }
+  const syncLabel = ({owner:'Partagé',write:'Saisie · brouillons',read:'Lecture seule',blocked:'Partage arrêté'})[c?.sync_permission];
   cur.innerHTML = c
-    ? `<div class="client-avatar sm" aria-hidden="true">${esc(c.name.trim().slice(0, 2).toUpperCase())}</div><div class="cc-text"><b>${esc(c.name)}</b>${c.matricule_fiscal ? `<span>${esc(c.matricule_fiscal)}</span>` : ''}</div>`
+    ? `<div class="client-avatar sm" aria-hidden="true">${esc(c.name.trim().slice(0, 2).toUpperCase())}</div><div class="cc-text"><b>${esc(c.name)}</b>${c.matricule_fiscal ? `<span>${esc(c.matricule_fiscal)}</span>` : ''}${syncLabel ? `<span>⇄ ${syncLabel}</span>` : ''}</div>`
     : '<span class="small">Aucun dossier</span>';
   root.querySelector('#company-search').classList.toggle('hidden', state.companies.length < 2);
   const page = location.hash.replace(/^#\/?/, '').split('/')[0] || homePage();
