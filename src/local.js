@@ -86,26 +86,13 @@ export async function saveLicense(newToken, { activated } = {}) {
 
 // --- Comptes du cabinet ------------------------------------------------------------------
 // La licence donne le compte administrateur (email + empreinte du mot de passe remis dans
-// le fichier licence) et le nombre d'utilisateurs. Pas d'inscription libre : l'administrateur
-// crée les comptes de ses collaborateurs, dans la limite de la licence.
+// le fichier licence). Pas d'inscription libre : l'administrateur crée les comptes de ses
+// collaborateurs, sans limite de nombre.
 
 const licensePayload = () => verifyLicense(token).license || null;
-/** Nombre d'utilisateurs permis par la licence (0 : sans limite, anciennes licences). */
-export const licenseSeats = () => (LOCAL ? Number(licensePayload()?.users) || 0 : 0);
-
 export async function cabinetUserCount() {
   const { rows } = await query(`SELECT count(*)::int AS n FROM users WHERE kind <> 'client'`);
   return rows[0].n;
-}
-
-/** Refuse un compte de plus quand la licence est complète (version installée seulement). */
-export async function checkSeat() {
-  const seats = licenseSeats();
-  if (!seats) return;
-  const used = await cabinetUserCount();
-  if (used >= seats) {
-    throw Object.assign(new Error(`Votre licence comprend ${seats} utilisateur${seats > 1 ? 's' : ''} (${used} déjà créé${used > 1 ? 's' : ''}). Pour en ajouter, contactez l'éditeur.`), { status: 403 });
-  }
 }
 
 /** Premier démarrage avec la licence : création du compte administrateur qu'elle désigne. */
@@ -177,7 +164,7 @@ export function publicLicenseInfo() {
   return {
     status: s.status, ok: s.ok, message: s.message, days_left: s.days_left ?? null,
     id: l.id || null, cabinet: l.cabinet || null, expires: l.expires || null, ai: l.ai !== false, relay: l.relay !== false,
-    users: Number(l.users) || 0, pages: aiPagesInfo(),
+    pages: aiPagesInfo(),
     checked_at: lastCheck ? lastCheck.toISOString() : null,
   };
 }

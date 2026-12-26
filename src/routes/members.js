@@ -6,7 +6,6 @@ import QRCode from 'qrcode';
 import { query, withTransaction } from '../db.js';
 import { requireAuth, loadCompany, requireCabinet, setSession } from '../auth.js';
 import { loadCabinetInvitation, joinCabinet, createCabinetFor, CABINET_ROLES } from './cabinet.js';
-import { checkSeat } from '../local.js';
 
 // Cabinet multi-clients : invitations et accès aux dossiers.
 //  - client : le client envoie ses documents (site ou téléphone) et suit leur traitement
@@ -158,13 +157,6 @@ membersRouter.post('/invitations/:token/accept', async (req, res) => {
     }
   } else {
     if (password.length < 8) return res.status(400).json({ error: 'Mot de passe : 8 caractères minimum' });
-    if (cab || inv.role !== 'client') {
-      try {
-        await checkSeat();
-      } catch (err) {
-        return res.status(err.status || 403).json({ error: err.message });
-      }
-    }
     const hash = await bcrypt.hash(password, 10);
     const { rows } = await query(
       'INSERT INTO users (email, name, password_hash, kind) VALUES ($1, $2, $3, $4) RETURNING *',

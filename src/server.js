@@ -20,7 +20,7 @@ import { documentsRouter } from './routes/documents.js';
 import { entriesRouter } from './routes/entries.js';
 import { declarationRouter } from './routes/declaration.js';
 import { analyseRouter } from './routes/analyse.js';
-import { vendorRouter } from './routes/vendor.js';
+import { vendorRouter, liftSeatLimits } from './routes/vendor.js';
 import { relayRouter } from './routes/relay.js';
 import { localRouter } from './routes/local.js';
 import { aiGateway } from './routes/ai-gateway.js';
@@ -169,6 +169,7 @@ async function main() {
   await migrate();
   await ensureAllPlans();
   await loadLicense();
+  await liftSeatLimits().catch((err) => console.warn('[licences] limite d\'utilisateurs :', err.message));
   await importInstallerLicense().catch((err) => console.warn('[licence] clé de l\'installateur :', err.message));
   await ensureLicenseAdmin().catch((err) => console.warn('[licence] compte administrateur :', err.message));
   // Express transmet aussi l'échec (port occupé) à cette fonction.
