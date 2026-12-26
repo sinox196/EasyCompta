@@ -5,7 +5,7 @@ import { toMillimes, fromMillimes } from './money.js';
 
 const blue = rgb(.09,.21,.56), black = rgb(.07,.08,.10), grey = rgb(.90,.91,.92);
 const border = rgb(.22,.24,.28), cyan = rgb(.82,.89,.92), muted = rgb(.26,.30,.35);
-const white = rgb(1,1,1), warn = rgb(.62,.22,.06), warnSoft = rgb(1,.95,.86);
+const white = rgb(1,1,1), warn = rgb(.62,.22,.06);
 const teal = rgb(.36,.83,.77), green = rgb(.03,.42,.29), greenSoft = rgb(.89,.96,.93);
 const clean = (v) => String(v ?? '').normalize('NFC').replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
 export function reportName(name, year) {
@@ -77,8 +77,8 @@ export async function financialPdf(d) {
     let x=M;
     values.forEach((v,i) => { cell(v,x,y,widths[i],h,options(i)); x+=widths[i]; });
   };
-  // Exercice non clôturé, montants provisoires : annoncé une seule fois, sur la page de garde.
-  // Un écart reste en plus au bas de chaque page : c'est une erreur, pas un état provisoire.
+  // Exercice non clôturé ou écritures à vérifier : signalé à l'écran, jamais dans le PDF remis
+  // au client. Un écart est une erreur : il reste écrit au bas de chaque page.
   const gaps = [];
   if (Number(d.bilan.ecart)) gaps.push(`Écart au bilan de ${amount(d.bilan.ecart)} DT`);
   if (Number(d.flux.ecart)) gaps.push(`Écart de trésorerie de ${amount(d.flux.ecart)} DT`);
@@ -111,17 +111,12 @@ export async function financialPdf(d) {
     if (mf) { at(`Matricule fiscal : ${mf}`,y,17,{size:12}); y+=18; }
     if (d.company.activity) { at(d.company.activity,y,16,{size:11,color:muted}); y+=17; }
 
-    const notes=[];
-    if (d.drafts) notes.push(`${d.drafts} écriture${d.drafts>1?'s':''} encore à vérifier.`);
-    notes.push(...gaps.map((s)=>s+'.'));
-    const tone = d.closed && !notes.length ? green : warn;
-    const provisional = !d.closed || d.drafts;
-    y+=18;
-    const h=30+15*notes.length;
-    page.drawRectangle({x:left,y:H-y-h,width,height:h,color:d.closed && !notes.length ? greenSoft : warnSoft});
-    page.drawRectangle({x:left,y:H-y-h,width:4,height:h,color:tone});
-    text([d.closed?'Exercice clôturé':'Exercice non clôturé',provisional?'Montants provisoires':''].filter(Boolean).join('  ·  '),left+12,y+5,width-24,20,{pad:0,font:bold,size:12,color:tone});
-    notes.forEach((s,i)=>text(s,left+12,y+25+15*i,width-24,15,{pad:0,size:10,color:black}));
+    if (d.closed) {
+      y+=18;
+      page.drawRectangle({x:left,y:H-y-30,width,height:30,color:greenSoft});
+      page.drawRectangle({x:left,y:H-y-30,width:4,height:30,color:green});
+      text('Exercice clôturé',left+12,y+5,width-24,20,{pad:0,font:bold,size:12,color:green});
+    }
 
     y=H-86-23*contents.length;
     at('SOMMAIRE',y,18,{font:bold,size:10,color:blue});
