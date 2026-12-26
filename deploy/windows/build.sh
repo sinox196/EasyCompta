@@ -37,9 +37,10 @@ unzip -q -o -j "$CACHE/$ZIP" "node-v$NODE_VERSION-win-x64/node.exe" -d "$STAGING
 cp -r "$ROOT/src" "$ROOT/public" "$ROOT/package.json" "$ROOT/package-lock.json" "$STAGING/app/"
 (cd "$STAGING/app" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error)
 
-# 3. Lanceur EasyCompta.exe, puis l'installateur.
+# 3. Lanceur EasyCompta.exe, mise à jour en un clic (MiseAJour.exe), puis l'installateur.
 cd "$HERE"
 makensis -V2 -DVERSION="$VERSION" -DSTAGING="$STAGING" launcher.nsi
+makensis -V2 -DVERSION="$VERSION" -DSTAGING="$STAGING" maj.nsi
 makensis -V2 -DVERSION="$VERSION" -DSTAGING="$STAGING" -DCLOUD_URL="$CLOUD_URL" -DOUTFILE="$OUT" installer.nsi
 
 echo "Installateur prêt : $OUT ($(du -h "$OUT" | cut -f1))"

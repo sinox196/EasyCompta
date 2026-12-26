@@ -8,6 +8,7 @@ import { LOCAL, CLOUD_URL, VERSION, publicLicenseInfo, saveLicense, licenseAllow
 import { newer } from '../release.js';
 import { checkIn, cloud, refreshAiPages } from '../relay-client.js';
 import { activateLicense } from '../machine.js';
+import { canInstall, startUpdate, updateState } from '../update.js';
 import { BACKUPS, backupDir, listBackups, backupNow, setBackupDir, restoreBackup } from '../backup.js';
 import { getSetting } from '../local.js';
 import path from 'node:path';
@@ -18,8 +19,9 @@ export const localRouter = Router();
 // Lu par le site au démarrage : mode (cloud ou installé au cabinet) et état de la licence.
 localRouter.get('/config', async (req, res) => {
   if (!LOCAL) return res.json({ mode: 'cloud' });
-  // Nouvelle version annoncée par l'éditeur : lien de téléchargement de l'installateur.
-  const update = newer(latestVersion(), VERSION) ? { version: latestVersion(), url: `${CLOUD_URL}/telecharger` } : null;
+  // Nouvelle version annoncée par l'éditeur : installée depuis EasyCompta (Windows), sinon
+  // lien de téléchargement de l'installateur.
+  const update = newer(latestVersion(), VERSION) ? { version: latestVersion(), url: `${CLOUD_URL}/telecharger`, install: canInstall() } : null;
   res.json({ mode: 'local', version: VERSION, host: os.hostname(), cloud_url: CLOUD_URL, license: publicLicenseInfo(), backups: BACKUPS, update });
 });
 
@@ -28,6 +30,17 @@ function requireLocalAdmin(req, res, next) {
   if (req.user.kind === 'client') return res.status(403).json({ error: 'Réservé au cabinet comptable' });
   next();
 }
+
+// Mise à jour en un clic : lancée par un administrateur, suivie par la page ouverte.
+localRouter.get('/local/update', requireAuth, requireLocalAdmin, (req, res) => res.json(updateState()));
+localRouter.post('/local/update', requireAuth, requireLocalAdmin, (req, res) => {
+  if (req.user.cabinet_role !== 'admin') return res.status(403).json({ error: 'Réservé aux administrateurs du cabinet' });
+  try {
+    res.status(202).json(startUpdate(req.user.email));
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
 
 localRouter.get('/local/license', requireAuth, requireLocalAdmin, async (req, res) => {
   await refreshAiPages({ maxAgeMs: 10000 }).catch(() => {}); // compteur du jour ; sans internet, le dernier connu

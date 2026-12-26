@@ -25,6 +25,7 @@ import { relayRouter } from './routes/relay.js';
 import { localRouter } from './routes/local.js';
 import { aiGateway } from './routes/ai-gateway.js';
 import { latestInstaller } from './release.js';
+import { finishUpdate } from './update.js';
 import { lockDataDir } from './lock.js';
 import { LOCAL, loadLicense, licenseGuard, ensureLicenseAdmin } from './local.js';
 import { startRelayClient, importInstallerLicense } from './relay-client.js';
@@ -176,6 +177,7 @@ async function main() {
   if (process.env.WORKER_DISABLED !== '1') startWorker();
   startRelayClient();
   startBackups();
+  finishUpdate().catch((err) => console.error('[mise à jour] :', err.message));
   checkAI();
   fixForeignWithholding().catch((err) => console.error('[fx] retenues :', err.message));
   relettrerTout().catch((err) => console.error('[lettrage] :', err.message));

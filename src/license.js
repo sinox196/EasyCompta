@@ -42,9 +42,26 @@ export function generateKeyPair() {
  * @param {{id:string, cabinet:string, email?:string, issued:string, expires:string, ai?:boolean, relay?:boolean}} payload
  */
 export function signLicense(payload) {
-  const data = b64url(JSON.stringify({ v: 1, ...payload }));
-  const sig = crypto.sign(null, Buffer.from(`${PREFIX}.${data}`), privateKey());
-  return `${PREFIX}.${data}.${b64url(sig)}`;
+  return signToken(PREFIX, { v: 1, ...payload });
+}
+
+/** Jeton « <préfixe>.<données>.<signature> » signé par l'éditeur (licence, installateur…). */
+export function signToken(prefix, payload) {
+  const data = b64url(JSON.stringify(payload));
+  const sig = crypto.sign(null, Buffer.from(`${prefix}.${data}`), privateKey());
+  return `${prefix}.${data}.${b64url(sig)}`;
+}
+
+/** Données d'un jeton signé par l'éditeur avec ce préfixe, ou null. */
+export function readToken(prefix, token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3 || parts[0] !== prefix) return null;
+  try {
+    if (!crypto.verify(null, Buffer.from(`${parts[0]}.${parts[1]}`), publicKey(), Buffer.from(parts[2], 'base64url'))) return null;
+    return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
 }
 
 /** Lit un jeton sans vérifier la signature (affichage d'un jeton refusé). */

@@ -781,7 +781,7 @@ function renderShell() {
       </div>
       <nav class="nav" id="nav" aria-label="Navigation principale"></nav>
       <div class="spacer"></div>
-      ${isLocal() && state.config.update && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="${esc(state.config.update.url)}" title="Télécharger l'installateur de la nouvelle version, puis le lancer sur l'ordinateur où EasyCompta est installé">⬆ Nouvelle version ${esc(state.config.update.version)} <span class="count">!</span></a>` : ''}
+      ${isLocal() && state.config.update && state.user.kind !== 'client' ? `<a class="small cabinet-link" ${state.config.update.install && isCabinetAdmin() ? 'href="#" id="update-link"' : `href="${esc(state.config.update.url)}"`} title="Nouvelle version d'EasyCompta">⬆ Nouvelle version ${esc(state.config.update.version)} <span class="count">!</span></a>` : ''}
       ${isLocal() && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="#/licence" title="Licence de la version installée au cabinet">🔑 Licence${localLicense().ok ? '' : ' <span class="count">!</span>'}</a>` : ''}
       ${isLocal() && state.config.backups && state.user.kind !== 'client' ? '<a class="small cabinet-link" href="#/sauvegardes" title="Sauvegardes de la comptabilité">💾 Sauvegardes</a>' : ''}
     </aside>
@@ -798,6 +798,7 @@ function renderShell() {
     el.onclick = (event) => { if (el.id !== 'nav' || event.target.closest('a')) toggleMenu(false); };
   });
   root.querySelector('#side-password')?.addEventListener('click', openPasswordModal);
+  root.querySelector('#update-link')?.addEventListener('click', (e) => { e.preventDefault(); toggleMenu(false); updateDialog(); });
   root.querySelector('#logout').addEventListener('click', async () => {
     await api('/auth/logout', { method: 'POST' });
     try {
@@ -4028,41 +4029,113 @@ function licenseBanner(page) {
   updateBanner();
 }
 
-// Nouvelle version publiée par l'éditeur : bandeau pour tous les utilisateurs du cabinet
-// (masquable jusqu'au lendemain). Le fichier se lance sur l'ordinateur où EasyCompta est installé.
+// Nouvelle version publiée par l'éditeur : fenêtre pour l'administrateur (une fois par jour) et
+// bandeau pour tous les utilisateurs du cabinet (masquable jusqu'au lendemain). « Installer »
+// fait tout depuis EasyCompta ; le téléchargement à la main reste possible.
 function updateBanner() {
   const u = state.config?.update;
-  if (!u || state.user.kind === 'client' || !main()) return;
+  if (!u || state.user.kind === 'client' || !main() || main().querySelector('.update-banner')) return;
   const key = `ec_update_hidden_${u.version}`;
-  try { if (Number(localStorage.getItem(key) || 0) > Date.now()) return; } catch { /* ignoré */ }
+  const later = () => {
+    store(key, String(Date.now() + 24 * 3600 * 1000));
+    main().querySelector('.update-banner')?.remove();
+  };
+  if (Number(store(key) || 0) > Date.now()) return;
   const admin = isCabinetAdmin();
   const pc = state.config.host ? ` (<b>${esc(state.config.host)}</b>)` : '';
   main().insertAdjacentHTML('afterbegin', `<div class="alert info license-banner update-banner" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
     <span style="flex:1;min-width:260px">⬆ <b>Nouvelle version d'EasyCompta : ${esc(u.version)}</b> (vous avez la ${esc(state.config.version)}).
-      ${admin ? `Téléchargez l'installateur, puis lancez-le sur l'ordinateur où EasyCompta est installé${pc}. Les données, la licence et les comptes sont gardés.`
-        : `Prévenez l'administrateur du cabinet : la mise à jour se fait sur l'ordinateur où EasyCompta est installé${pc}.`}</span>
-    ${admin ? `<a class="btn primary small" href="${esc(u.url)}">⬇ Télécharger la mise à jour</a>` : ''}
+      ${!admin ? `Prévenez l'administrateur du cabinet : c'est lui qui l'installe.`
+        : u.install ? 'Les données, la licence et les comptes sont gardés.'
+        : `Téléchargez l'installateur, puis lancez-le sur l'ordinateur où EasyCompta est installé${pc}. Les données, la licence et les comptes sont gardés.`}</span>
+    ${!admin ? '' : u.install ? '<button class="primary small" id="update-now">Installer la mise à jour</button>' : `<a class="btn primary small" href="${esc(u.url)}">⬇ Télécharger la mise à jour</a>`}
     <button class="small ghost" id="update-later">Plus tard</button></div>`);
-  main().querySelector('#update-later').addEventListener('click', (e) => {
-    try { localStorage.setItem(key, String(Date.now() + 24 * 3600 * 1000)); } catch { /* ignoré */ }
-    e.target.closest('.update-banner').remove();
+  main().querySelector('#update-later').addEventListener('click', later);
+  main().querySelector('#update-now')?.addEventListener('click', () => updateDialog(later));
+  // Une page d'un onglet caché n'ouvre pas de fenêtre : elle ne serait pas vue.
+  if (!admin || !u.install || window.frameElement?.hidden || document.querySelector('.modal-backdrop, [data-unsaved="true"]')) return;
+  const seen = `${u.version}|${new Date().toISOString().slice(0, 10)}`;
+  if (store('ec_update_seen') === seen) return;
+  store('ec_update_seen', seen);
+  updateDialog(later);
+}
+
+function updateDialog(later = () => {}) {
+  const u = state.config.update;
+  const host = state.config.host ? ` <b>${esc(state.config.host)}</b>` : '';
+  const m = openModal(`EasyCompta ${u.version} est disponible`, `<div class="modal-pad">
+    <div id="update-body"><p>Vous avez la version ${esc(state.config.version)}. EasyCompta peut installer la nouvelle version tout seul, sur l'ordinateur${host || ' où il est installé'}.</p>
+      <ul class="update-notes"><li>Une sauvegarde est faite avant l'installation.</li>
+        <li>Les données, la licence et les comptes sont gardés.</li>
+        <li>EasyCompta s'arrête une à deux minutes pour tout le cabinet : demandez à vos collègues d'enregistrer leur saisie.</li>
+        <li>Windows demande une autorisation : quelqu'un doit cliquer <b>Oui</b> sur l'ordinateur${host}.</li></ul></div>
+    <div class="row" id="update-actions"><span class="spacer"></span><button data-later>Plus tard</button><button class="primary" id="update-start">Installer maintenant</button></div></div>`, { width: 560 });
+  const start = m.el.querySelector('#update-start');
+  start.focus();
+  m.el.querySelector('[data-later]').addEventListener('click', () => { m.close(); later(); });
+  start.addEventListener('click', async () => {
+    start.disabled = true;
+    try {
+      await api('/local/update', { method: 'POST', body: {} });
+      followUpdate(m);
+    } catch (err) {
+      start.disabled = false;
+      toast(err.message, 'error');
+    }
   });
 }
 
+// Suivi de la mise à jour : EasyCompta s'arrête pendant l'installation, puis la page se
+// recharge dès que la nouvelle version répond.
+async function followUpdate(m) {
+  const body = m.el.querySelector('#update-body');
+  const actions = m.el.querySelector('#update-actions');
+  const host = esc(state.config.host || '');
+  const { version: before, update } = state.config;
+  actions.innerHTML = '';
+  const steps = ['Téléchargement', 'Sauvegarde', 'Autorisation Windows', 'Installation et redémarrage'];
+  const draw = (at, text, part = null) => {
+    body.innerHTML = `<ol class="update-steps">${steps.map((s, i) => `<li class="${i < at ? 'done' : i === at ? 'now' : ''}"${i === at ? ' aria-current="step"' : ''}>${s}</li>`).join('')}</ol>
+      ${part === null ? '' : `<div class="pages-meter" role="progressbar" aria-label="Téléchargement" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${part}"><i style="width:${part}%"></i></div>`}
+      <p aria-live="polite">${text}</p>`;
+  };
+  const failed = (text) => {
+    body.innerHTML = `<div class="alert error">${esc(text)}</div>`;
+    actions.innerHTML = `<span class="spacer"></span><a class="btn" href="${esc(update.url)}">⬇ Télécharger l'installateur</a><button class="primary" id="update-retry">Réessayer</button>`;
+    actions.querySelector('#update-retry').addEventListener('click', () => { m.close(); updateDialog(); });
+  };
+  let stopped = 0;
+  while (true) {
+    const cfg = await fetch('/api/config', { cache: 'no-store', signal: AbortSignal.timeout(5000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (cfg && cfg.version !== before) {
+      draw(4, `EasyCompta ${esc(cfg.version)} est installé. La page se recharge…`);
+      setTimeout(() => window.top.location.reload(), 1200);
+      return;
+    }
+    const s = cfg ? await api('/local/update').catch(() => null) : null;
+    if (s?.step === 'error') return failed(s.error);
+    if (!s) {
+      stopped ||= Date.now();
+      draw(3, Date.now() - stopped < 5 * 60000 ? 'EasyCompta est arrêté le temps de l\'installation. Laissez cette page ouverte : elle se recharge toute seule.'
+        : `EasyCompta n'a pas encore redémarré. Sur l'ordinateur <b>${host}</b>, ouvrez-le avec l'icône EasyCompta du bureau.`);
+    } else if (s.step === 'download') {
+      const part = s.total ? Math.floor((s.done / s.total) * 100) : 0;
+      draw(0, `Téléchargement de la version ${esc(s.version)} : ${part} %`, part);
+    } else if (s.step === 'backup') draw(1, 'Sauvegarde de la comptabilité…');
+    else if (s.step === 'confirm') draw(2, `Sur l'ordinateur <b>${host}</b>, cliquez <b>Oui</b> dans la fenêtre Windows (« Éditeur inconnu » est normal). Si vous ne la voyez pas, cliquez sur le bouclier qui clignote dans la barre des tâches.`);
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
 // La version publiée est apprise par le serveur toutes les 10 minutes : relue ici
-// régulièrement (pages ouvertes toute la journée).
+// régulièrement (pages ouvertes toute la journée), sans recharger la page ni perdre une saisie.
 setInterval(async () => {
   if (!isLocal() || !state.user || desk) return;
-  const had = state.config?.update?.version;
   const cfg = await api('/config').catch(() => null);
   if (!cfg) return;
   state.config = cfg;
-  if (cfg.update?.version && cfg.update.version !== had && !document.querySelector('.modal-backdrop')) {
-    const keep = location.hash;
-    renderShell();
-    if (location.hash === keep) route();
-  }
-}, 15 * 60 * 1000);
+  updateBanner();
+}, 5 * 60 * 1000);
 
 async function refreshConfig() {
   state.config = await api('/config').catch(() => state.config);

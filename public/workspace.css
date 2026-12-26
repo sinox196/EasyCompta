@@ -267,6 +267,12 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: .88; }
 .pages-meter i { display: block; height: 100%; min-width: 2px; border-radius: 99px; background: var(--primary); }
 .pages-meter.high i { background: var(--warn); }
 .pages-meter.full i { background: var(--danger); }
+.update-notes { margin: 12px 0 18px; padding-left: 20px; display: grid; gap: 6px; }
+.update-steps { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 8px; color: var(--muted); }
+.update-steps li::before { content: '○'; display: inline-block; width: 1.6em; }
+.update-steps .now { color: var(--text); font-weight: 700; }
+.update-steps .now::before { content: '●'; color: var(--primary); }
+.update-steps .done::before { content: '✓'; color: var(--ok); }
 .pack-block { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
 .badge.done.by-ia { background: var(--info-soft); color: var(--info); }
 

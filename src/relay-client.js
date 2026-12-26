@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { query, withTransaction } from './db.js';
 import { accessSql } from './auth.js';
-import { LOCAL, CLOUD_URL, VERSION, licenseToken, licenseStatus, licenseAllows, recordCheck, saveLicense, licenseActivated, markActivated, cabinetUserCount, setLatestVersion, setAiPages, aiPagesExhausted } from './local.js';
+import { LOCAL, CLOUD_URL, VERSION, licenseToken, licenseStatus, licenseAllows, recordCheck, saveLicense, licenseActivated, markActivated, cabinetUserCount, setLatestVersion, setRelease, setAiPages, aiPagesExhausted } from './local.js';
 import { machineId, activateLicense } from './machine.js';
 import { verifyLicense } from './license.js';
 import { loadPlan } from './accounting/plan.js';
@@ -72,6 +72,7 @@ export async function checkIn({ timeoutMs = 20000 } = {}) {
   try {
     const r = await cloud('/relay/hello', { method: 'POST', body: { version: VERSION, directory: await directory(), users: await cabinetUserCount() }, timeoutMs });
     await setLatestVersion(r?.latest_version);
+    await setRelease(r?.release);
     await setAiPages(r?.pages);
     // Licence renouvelée chez l'éditeur : nouvelle clé enregistrée automatiquement.
     if (r?.token && r.token !== licenseToken() && verifyLicense(r.token).ok) {

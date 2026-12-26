@@ -49,6 +49,7 @@ export async function loadLicense() {
   activatedFor = (await getSetting('license_activated')) || '';
   setSessionsNotBefore(await getSetting('sessions_not_before'));
   latest = await getSetting('latest_version');
+  release = (await getSetting('release')) || '';
   try { aiPages = JSON.parse(await getSetting('ai_pages')); } catch { aiPages = null; }
   const at = await getSetting('license_checked_at');
   lastCheck = at ? new Date(at) : null;
@@ -131,6 +132,15 @@ export async function setLatestVersion(v) {
   await setSetting('latest_version', latest);
 }
 export const latestVersion = () => latest;
+
+// Annonce signée de l'installateur (mise à jour en un clic), vérifiée à l'usage (update.js).
+let release = '';
+export async function setRelease(t) {
+  if (!t || t === release) return;
+  release = String(t).slice(0, 2000);
+  await setSetting('release', release);
+}
+export const releaseToken = () => release;
 
 // Forfait de pages IA tenu par l'éditeur : { plan, quota, extra, limit, used, month, exhausted }.
 let aiPages = null;

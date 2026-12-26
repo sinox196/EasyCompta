@@ -55,7 +55,17 @@ Le scan des factures par téléphone fonctionne même hors du cabinet, grâce au
 
 ## Mise à jour
 
-Quand une nouvelle version sort, EasyCompta l'annonce par un bandeau en haut des pages et en bas du menu (**⬆ Nouvelle version**). Téléchargez l'installateur (le lien du menu, ou https://easycompta-production.up.railway.app/telecharger), puis lancez `EasyCompta-Setup-x.y.z.exe` sur l'ordinateur où EasyCompta est installé. Les dossiers et la licence déjà en place sont gardés : laissez le champ de la clé vide. EasyCompta est arrêté puis redémarré automatiquement.
+Quand une nouvelle version sort, EasyCompta l'annonce à l'administrateur par une fenêtre et un bandeau en haut des pages.
+
+À partir de la version 1.0.34, tout se fait depuis EasyCompta :
+
+1. Cliquez sur **Installer maintenant**. EasyCompta télécharge la nouvelle version, vérifie qu'elle vient bien de l'éditeur et fait une sauvegarde.
+2. Sur l'ordinateur où EasyCompta est installé, Windows demande une autorisation : cliquez **Oui**. (« Éditeur inconnu » est normal.) Si la fenêtre n'apparaît pas, cliquez sur le bouclier qui clignote dans la barre des tâches.
+3. EasyCompta s'arrête une à deux minutes, puis redémarre. La page ouverte se recharge toute seule.
+
+Les dossiers, la licence et les comptes sont gardés. Les collaborateurs voient le bandeau, mais seul un administrateur peut lancer la mise à jour.
+
+**À la main** (versions 1.0.33 et avant, ou en cas de problème) : téléchargez l'installateur (https://easycompta-production.up.railway.app/telecharger), puis lancez-le sur l'ordinateur où EasyCompta est installé. Laissez le champ de la clé vide.
 
 ## Désinstallation
 
