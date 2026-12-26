@@ -57,11 +57,9 @@ Le scan des factures par téléphone fonctionne même hors du cabinet, grâce au
 
 Quand une nouvelle version sort, EasyCompta l'annonce à l'administrateur par une fenêtre et un bandeau en haut des pages.
 
-À partir de la version 1.0.34, tout se fait depuis EasyCompta :
+À partir de la version 1.0.34, tout se fait depuis EasyCompta : cliquez sur **Installer** et continuez à travailler. EasyCompta télécharge la nouvelle version, vérifie qu'elle vient bien de l'éditeur, fait une sauvegarde et l'installe en arrière-plan. Il redémarre à la fin (une à deux minutes), puis un message annonce que la mise à jour est terminée.
 
-1. Cliquez sur **Installer maintenant**. EasyCompta télécharge la nouvelle version, vérifie qu'elle vient bien de l'éditeur et fait une sauvegarde.
-2. Sur l'ordinateur où EasyCompta est installé, Windows demande une autorisation : cliquez **Oui**. (« Éditeur inconnu » est normal.) Si la fenêtre n'apparaît pas, cliquez sur le bouclier qui clignote dans la barre des tâches.
-3. EasyCompta s'arrête une à deux minutes, puis redémarre. La page ouverte se recharge toute seule.
+Windows peut demander une autorisation sur l'ordinateur où EasyCompta est installé : cliquez **Oui** (« Éditeur inconnu » est normal ; si la fenêtre n'apparaît pas, cliquez sur le bouclier qui clignote dans la barre des tâches). C'est toujours le cas en partant de la 1.0.34. Ensuite, la tâche Windows « EasyCompta Mise a jour », créée par l'installateur, s'en charge sans rien demander. Elle n'existe que si EasyCompta est installé dans `Program Files`, et ne lance que les installateurs signés par l'éditeur.
 
 Les dossiers, la licence et les comptes sont gardés. Les collaborateurs voient le bandeau, mais seul un administrateur peut lancer la mise à jour.
 

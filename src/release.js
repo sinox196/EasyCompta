@@ -50,3 +50,11 @@ export function verifyRelease(token) {
   const r = readToken(RELEASE, token);
   return r && NAME.test(`EasyCompta-Setup-${r.version}.exe`) && Number.isInteger(r.size) && /^[0-9a-f]{64}$/.test(r.sha256) ? r : null;
 }
+
+/** Le fichier a-t-il la taille et l'empreinte annoncées ? */
+export async function fileMatches(file, release) {
+  if (fs.statSync(file).size !== release.size) return false;
+  const hash = crypto.createHash('sha256');
+  for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex') === release.sha256;
+}

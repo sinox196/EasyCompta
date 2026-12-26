@@ -6,7 +6,7 @@ import { toMillimes, fromMillimes } from './money.js';
 const blue = rgb(.09,.21,.56), black = rgb(.07,.08,.10), grey = rgb(.90,.91,.92);
 const border = rgb(.22,.24,.28), cyan = rgb(.82,.89,.92), muted = rgb(.26,.30,.35);
 const white = rgb(1,1,1), warn = rgb(.62,.22,.06);
-const teal = rgb(.36,.83,.77), green = rgb(.03,.42,.29), greenSoft = rgb(.89,.96,.93);
+const teal = rgb(.36,.83,.77), coverGrey = rgb(.93,.94,.95), green = rgb(.03,.42,.29), greenSoft = rgb(.89,.96,.93);
 const clean = (v) => String(v ?? '').normalize('NFC').replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
 export function reportName(name, year) {
   const client = [...clean(name).replace(/[\\/:*?"<>|]/g,'-')].slice(0,80).join('');
@@ -97,11 +97,11 @@ export async function financialPdf(d) {
     page=pdf.getPages()[0]; W=page.getWidth(); H=page.getHeight();
     const left=56, width=W-2*left;
     const at=(value,y,h,options)=>text(value,left,y,width,h,{pad:0,...options});
-    page.drawRectangle({x:0,y:H-262,width:W,height:262,color:blue});
+    page.drawRectangle({x:0,y:H-262,width:W,height:262,color:coverGrey});
     page.drawRectangle({x:0,y:H-268,width:W,height:6,color:teal});
-    at('ÉTATS FINANCIERS',70,20,{font:bold,size:15,color:teal});
-    at(N,98,72,{font:bold,size:74,color:white});
-    at(`Exercice du 1er janvier au 31 décembre ${N}`,196,20,{size:14,color:white});
+    at('ÉTATS FINANCIERS',70,20,{font:bold,size:15,color:muted});
+    at(N,98,72,{font:bold,size:74,color:blue});
+    at(`Exercice du 1er janvier au 31 décembre ${N}`,196,20,{size:14,color:black});
 
     let size=24;
     while (size>11 && wrap(name,width,size,bold).length>3) size--;

@@ -11,6 +11,7 @@ Unicode true
 
 !define APP "EasyCompta"
 !define REGKEY "Software\EasyCompta"
+!define TASK "EasyCompta Mise a jour"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\EasyCompta"
 
 Name "${APP}"
@@ -287,7 +288,12 @@ Section "EasyCompta" SecMain
   DetailPrint "Copie des fichiers…"
   SetOutPath "$INSTDIR"
   File "${STAGING}\EasyCompta.exe"
+  ; Mise à jour en arrière-plan : MiseAJour.exe attend la fin de cette installation ; un
+  ; programme ouvert ne peut pas être remplacé, mais il peut être renommé.
+  Delete "$INSTDIR\MiseAJour.old"
+  Rename "$INSTDIR\MiseAJour.exe" "$INSTDIR\MiseAJour.old"
   File "${STAGING}\MiseAJour.exe"
+  Delete "$INSTDIR\MiseAJour.old"
   File "assets\easycompta.ico"
   SetOutPath "$INSTDIR\node"
   File "${STAGING}\node\node.exe"
@@ -302,12 +308,16 @@ Section "EasyCompta" SecMain
   FileClose $0
 
   ; Dossiers des données et des sauvegardes : utilisables par les comptes Windows du PC.
-  CreateDirectory "$DataDir"
-  CreateDirectory "$BackupDir"
-  nsExec::Exec 'icacls "$DataDir" /grant *S-1-5-32-545:(OI)(CI)M /T /Q'
-  Pop $0
-  nsExec::Exec 'icacls "$BackupDir" /grant *S-1-5-32-545:(OI)(CI)M /Q'
-  Pop $0
+  ; Mise à jour depuis EasyCompta (/S) : déjà fait à l'installation, on n'y touche pas.
+  ${If} $Updating == "0"
+  ${OrIfNot} ${Silent}
+    CreateDirectory "$DataDir"
+    CreateDirectory "$BackupDir"
+    nsExec::Exec 'icacls "$DataDir" /grant *S-1-5-32-545:(OI)(CI)M /T /Q'
+    Pop $0
+    nsExec::Exec 'icacls "$BackupDir" /grant *S-1-5-32-545:(OI)(CI)M /Q'
+    Pop $0
+  ${EndIf}
 
   ; Clé activée par la page Licence : reprise par EasyCompta au premier démarrage.
   ${If} $LicenceKey != ""
@@ -331,6 +341,8 @@ Section "EasyCompta" SecMain
   nsExec::Exec 'netsh advfirewall firewall add rule name="EasyCompta" dir=in action=allow protocol=TCP localport=$Port profile=private,domain'
   Pop $0
 
+  Call RegisterTask
+
   WriteRegStr HKLM "${REGKEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "${REGKEY}" "DataDir" "$DataDir"
   WriteRegStr HKLM "${REGKEY}" "BackupDir" "$BackupDir"
@@ -347,6 +359,49 @@ Section "EasyCompta" SecMain
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   WriteRegDWORD HKLM "${UNINSTKEY}" "EstimatedSize" $0
 SectionEnd
+
+; Tâche Windows « EasyCompta Mise a jour » : les versions suivantes s'installent en arrière-plan,
+; sans autorisation à donner. Elle ne lance que l'installateur signé par l'éditeur
+; (update-check.js), et seulement si le programme est dans Program Files, que les comptes
+; ordinaires ne peuvent pas modifier. maj\auto.txt dit à EasyCompta que la tâche est prête.
+Function RegisterTask
+  StrLen $0 "$PROGRAMFILES64\"
+  StrCpy $1 "$INSTDIR" $0
+  ${If} $1 != "$PROGRAMFILES64\"
+    Return
+  ${EndIf}
+  ; Déjà en place : c'est peut-être elle qui fait cette installation, on ne la remplace pas.
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /query /tn "${TASK}"'
+  Pop $0
+  ${If} $0 == "0"
+  ${AndIf} ${FileExists} "$INSTDIR\maj\auto.txt"
+    Return
+  ${EndIf}
+  CreateDirectory "$INSTDIR\maj"
+  Delete "$INSTDIR\maj\auto.txt"
+  InitPluginsDir
+  FileOpen $0 "$PLUGINSDIR\tache.xml" w
+  FileWrite $0 '<?xml version="1.0"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">'
+  FileWrite $0 '<RegistrationInfo><Description>Installe les nouvelles versions signees par EasyCompta</Description></RegistrationInfo>'
+  FileWrite $0 '<Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>'
+  FileWrite $0 '<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>'
+  FileWrite $0 '<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowStartOnDemand>true</AllowStartOnDemand><ExecutionTimeLimit>PT30M</ExecutionTimeLimit></Settings>'
+  FileWrite $0 '<Actions Context="Author"><Exec><Command>$INSTDIR\MiseAJour.exe</Command><Arguments>/TACHE</Arguments></Exec></Actions></Task>'
+  FileClose $0
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /create /f /tn "${TASK}" /xml "$PLUGINSDIR\tache.xml"'
+  Pop $0
+  ${If} $0 != "0"
+    Return
+  ${EndIf}
+  ; Les comptes du PC peuvent la démarrer, pas la modifier.
+  nsExec::Exec "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe -NoProfile -Command $\"$$ErrorActionPreference='Stop'; $$s=New-Object -ComObject Schedule.Service; $$s.Connect(); $$s.GetFolder('\').GetTask('${TASK}').SetSecurityDescriptor('D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;BU)',0)$\""
+  Pop $0
+  ${If} $0 == "0"
+    FileOpen $0 "$INSTDIR\maj\auto.txt" w
+    FileWrite $0 "oui"
+    FileClose $0
+  ${EndIf}
+FunctionEnd
 
 ; Ouverture sous le compte de la personne (pas en administrateur).
 Function OpenApp
@@ -368,8 +423,12 @@ Section "Uninstall"
   Pop $0
   RMDir /r "$INSTDIR\app"
   RMDir /r "$INSTDIR\node"
+  RMDir /r "$INSTDIR\maj"
   Delete "$INSTDIR\EasyCompta.exe"
   Delete "$INSTDIR\MiseAJour.exe"
+  Delete "$INSTDIR\MiseAJour.old"
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /delete /f /tn "${TASK}"'
+  Pop $0
   Delete "$INSTDIR\easycompta.ico"
   Delete "$INSTDIR\config.json"
   Delete "$INSTDIR\Desinstaller.exe"

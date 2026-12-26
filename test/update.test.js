@@ -7,6 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { generateKeyPair, signToken, signLicense } from '../src/license.js';
 import { signedRelease, verifyRelease, latestInstaller } from '../src/release.js';
+import { prepare } from '../src/update-check.js';
 import { downloadInstaller, canInstall, startUpdate } from '../src/update.js';
 
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
@@ -57,4 +58,41 @@ test('Mise à jour : un fichier différent, trop long ou coupé est effacé', as
 test('Mise à jour en un clic : seulement dans la version installée sous Windows', () => {
   assert.equal(canInstall(), false);
   assert.throws(() => startUpdate(), /Aucune mise à jour/);
+});
+
+test('Mise à jour en arrière-plan : la tâche Windows ne prépare que le fichier signé et plus récent', async () => {
+  const k = generateKeyPair();
+  process.env.LICENSE_PUBLIC_KEY = k.publicKey;
+  process.env.LICENSE_PRIVATE_KEY = k.privateKey;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-test-tache-'));
+  const app = path.join(root, 'prog'), from = path.join(root, 'donnees', 'mise-a-jour'), maj = path.join(app, 'maj');
+  fs.mkdirSync(path.join(app, 'app'), { recursive: true });
+  fs.mkdirSync(from, { recursive: true });
+  fs.mkdirSync(maj);
+  fs.writeFileSync(path.join(maj, 'auto.txt'), 'oui');
+  fs.writeFileSync(path.join(app, 'config.json'), JSON.stringify({ dataDir: path.join(root, 'donnees') }));
+  fs.writeFileSync(path.join(app, 'app', 'package.json'), '{"version":"1.0.35"}');
+  const setup = crypto.randomBytes(5000), id = 'ab'.repeat(16);
+  const ask = (version, { file = setup, ref = id, token = signToken('ECR1', { version, size: setup.length, sha256: sha(setup) }) } = {}) => {
+    fs.writeFileSync(path.join(from, 'EasyCompta-Setup.exe'), file);
+    fs.writeFileSync(path.join(from, 'demande.txt'), `${ref}\n${token}`);
+    return prepare(app);
+  };
+  const files = () => fs.readdirSync(maj).sort();
+  try {
+    assert.equal(await ask('1.0.36'), true);
+    assert.deepEqual(files(), ['EasyCompta-Setup.exe', `${id}.txt`, 'auto.txt', 'id.txt']);
+    assert.equal(fs.readFileSync(path.join(maj, `${id}.txt`), 'utf8'), 'cours');
+    const refused = [['1.0.35'], ['1.0.34'], ['1.0.36', { file: crypto.randomBytes(5000) }], ['1.0.36', { file: Buffer.alloc(9000) }], ['1.0.36', { token: 'ECR1.x.y' }]];
+    for (const args of refused) {
+      assert.equal(await ask(...args), false);
+      assert.deepEqual(files(), [`${id}.txt`, 'auto.txt', 'id.txt']);
+      assert.equal(fs.readFileSync(path.join(maj, `${id}.txt`), 'utf8'), 'refus');
+    }
+    assert.equal(await ask('1.0.36', { ref: '..\\\\ailleurs' }), false);
+  } finally {
+    fs.rmSync(root, { recursive: true });
+    delete process.env.LICENSE_PUBLIC_KEY;
+    delete process.env.LICENSE_PRIVATE_KEY;
+  }
 });

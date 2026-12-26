@@ -1,7 +1,8 @@
 // Mise à jour en un clic (version installée au cabinet, Windows).
 // L'administrateur clique « Installer » dans EasyCompta : l'installateur est téléchargé chez
 // l'éditeur, comparé à l'empreinte signée par l'éditeur, puis une sauvegarde est faite et
-// l'installation se lance sur cet ordinateur. Windows demande l'autorisation (« Oui »).
+// l'installation se fait en arrière-plan sur cet ordinateur, par la tâche Windows créée par
+// l'installateur (maj/auto.txt). Sans cette tâche, Windows demande l'autorisation (« Oui »).
 // MiseAJour.exe (deploy/windows/maj.nsi) attend la fin et redémarre EasyCompta : il est copié
 // à part, car l'installateur arrête EasyCompta et remplace ses fichiers.
 import fs from 'node:fs';
@@ -10,12 +11,15 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { DATA_DIR } from './db.js';
 import { LOCAL, CLOUD_URL, VERSION, getSetting, setSetting, releaseToken } from './local.js';
 import { newer, verifyRelease } from './release.js';
 import { BACKUPS, backupNow } from './backup.js';
 import { checkIn } from './relay-client.js';
 
-const HELPER = path.join(path.dirname(fileURLToPath(new URL('..', import.meta.url))), 'MiseAJour.exe');
+const INSTALL_DIR = path.dirname(fileURLToPath(new URL('..', import.meta.url)));
+const HELPER = path.join(INSTALL_DIR, 'MiseAJour.exe');
+const REQUEST = path.join(DATA_DIR || os.tmpdir(), 'mise-a-jour'); // lu par update-check.js
 const TMP = 'easycompta-maj-';
 
 /** Version proposée et signée par l'éditeur, plus récente que celle-ci ; sinon null. */
@@ -24,11 +28,13 @@ export function signedUpdate() {
   return r && newer(r.version, VERSION) ? r : null;
 }
 export const canInstall = () => process.platform === 'win32' && Boolean(signedUpdate()) && fs.existsSync(HELPER);
+/** Installation sans autorisation à donner : la tâche Windows est en place. */
+export const canInstallAlone = () => canInstall() && fs.existsSync(path.join(INSTALL_DIR, 'maj', 'auto.txt'));
 
-// step : idle | download | backup | confirm (autorisation Windows, puis installation) | error
+// step : idle | download | backup | install | confirm (autorisation Windows à donner) | error
 let state = { step: 'idle' };
 export const updateState = () => ({ ...state, current: VERSION });
-export const updateRunning = () => ['download', 'backup', 'confirm'].includes(state.step);
+export const updateRunning = () => ['download', 'backup', 'install', 'confirm'].includes(state.step);
 
 /** Télécharge l'installateur et vérifie sa taille et son empreinte. Le fichier refusé est effacé. */
 export async function downloadInstaller(url, release, file, onProgress = () => {}) {
@@ -88,31 +94,41 @@ async function run(by) {
       });
     }
     fs.copyFileSync(HELPER, path.join(dir, 'MiseAJour.exe'));
+    if (canInstallAlone()) {
+      const id = crypto.randomBytes(16).toString('hex');
+      fs.rmSync(REQUEST, { recursive: true, force: true });
+      fs.mkdirSync(REQUEST, { recursive: true });
+      fs.copyFileSync(path.join(dir, 'EasyCompta-Setup.exe'), path.join(REQUEST, 'EasyCompta-Setup.exe'));
+      fs.writeFileSync(path.join(REQUEST, 'demande.txt'), `${id}\n${releaseToken()}`);
+      fs.writeFileSync(path.join(dir, 'id.txt'), id);
+    }
     await setSetting('update_pending', release.version);
-    state = { step: 'confirm', version: release.version };
+    state = { step: canInstallAlone() ? 'install' : 'confirm', version: release.version };
     await new Promise((resolve, reject) => {
       const child = spawn(path.join(dir, 'MiseAJour.exe'), [], { cwd: dir, detached: true, stdio: 'ignore' });
       child.once('error', () => reject(new Error('Windows a refusé de lancer la mise à jour. Téléchargez l\'installateur et lancez-le à la main.')));
       child.once('spawn', () => { child.unref(); resolve(); });
     });
     // L'installateur arrête EasyCompta. S'il répond encore quand MiseAJour.exe a fini, rien n'a été installé.
-    const result = await resultOf(path.join(dir, 'resultat.txt'));
+    const result = await resultOf(dir, release.version);
     throw new Error(result === 'refus'
       ? 'L\'autorisation Windows a été refusée ou fermée. Rien n\'a été changé.'
       : 'L\'installation n\'a pas abouti. Téléchargez l\'installateur et lancez-le à la main.');
   } catch (err) {
     await setSetting('update_pending', null).catch(() => {});
     // MiseAJour.exe se termine : ce qui reste est effacé au prochain démarrage.
+    fs.rmSync(REQUEST, { recursive: true, force: true });
     await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }).catch(() => {});
     throw err;
   }
 }
 
-async function resultOf(file) {
+async function resultOf(dir, version) {
   for (;;) {
     await new Promise((r) => setTimeout(r, 1000));
+    if (fs.existsSync(path.join(dir, 'oui.txt'))) state = { step: 'confirm', version };
     try {
-      const text = fs.readFileSync(file, 'utf8').trim();
+      const text = fs.readFileSync(path.join(dir, 'resultat.txt'), 'utf8').trim();
       if (text) return text;
     } catch {
       /* pas encore de réponse */
@@ -131,8 +147,9 @@ export async function finishUpdate() {
   }
   // Un peu plus tard : MiseAJour.exe vient de relancer EasyCompta et se termine.
   setTimeout(() => {
+    if (updateRunning()) return;
+    fs.rm(REQUEST, { recursive: true, force: true }, () => {});
     for (const name of fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith(TMP))) {
-      if (updateRunning()) return;
       fs.rm(path.join(os.tmpdir(), name), { recursive: true, force: true }, () => {});
     }
   }, 60000).unref();

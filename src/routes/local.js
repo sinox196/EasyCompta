@@ -8,7 +8,7 @@ import { LOCAL, CLOUD_URL, VERSION, publicLicenseInfo, saveLicense, licenseAllow
 import { newer } from '../release.js';
 import { checkIn, cloud, refreshAiPages } from '../relay-client.js';
 import { activateLicense } from '../machine.js';
-import { canInstall, startUpdate, updateState } from '../update.js';
+import { canInstall, canInstallAlone, startUpdate, updateState } from '../update.js';
 import { BACKUPS, backupDir, listBackups, backupNow, setBackupDir, restoreBackup } from '../backup.js';
 import { getSetting } from '../local.js';
 import path from 'node:path';
@@ -21,7 +21,7 @@ localRouter.get('/config', async (req, res) => {
   if (!LOCAL) return res.json({ mode: 'cloud' });
   // Nouvelle version annoncée par l'éditeur : installée depuis EasyCompta (Windows), sinon
   // lien de téléchargement de l'installateur.
-  const update = newer(latestVersion(), VERSION) ? { version: latestVersion(), url: `${CLOUD_URL}/telecharger`, install: canInstall() } : null;
+  const update = newer(latestVersion(), VERSION) ? { version: latestVersion(), url: `${CLOUD_URL}/telecharger`, install: canInstall(), auto: canInstallAlone() } : null;
   res.json({ mode: 'local', version: VERSION, host: os.hostname(), cloud_url: CLOUD_URL, license: publicLicenseInfo(), backups: BACKUPS, update });
 });
 
