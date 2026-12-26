@@ -11,7 +11,7 @@ import crypto from 'node:crypto';
 import { query, withTransaction } from '../db.js';
 import { sheetMimeOf } from '../ai/sheet.js';
 import { tokenHash } from '../license.js';
-import { cloudLicense, bearer } from './vendor.js';
+import { cloudLicense, bearer, licensePages } from './vendor.js';
 
 export const relayRouter = Router();
 
@@ -63,7 +63,12 @@ relayRouter.post('/relay/hello', instance(null, { allowExpired: true }), async (
   await query(`DELETE FROM relay_devices WHERE license_id = $1 AND last_used_at IS NULL AND created_at < now() - interval '7 days'`, [req.license.id]);
   // Licence renouvelée ou modifiée par l'éditeur : la nouvelle clé remplace l'ancienne.
   const renewed = req.license.token && req.license.token !== bearer(req) ? req.license.token : null;
-  res.json({ ok: true, token: renewed, latest_version: latestInstaller()?.version || null, license: { id: req.license.id, cabinet: req.license.cabinet, expires: req.license.expires, ai: req.license.ai, relay: req.license.relay } });
+  res.json({ ok: true, token: renewed, latest_version: latestInstaller()?.version || null, license: { id: req.license.id, cabinet: req.license.cabinet, expires: req.license.expires, ai: req.license.ai, relay: req.license.relay }, pages: await licensePages(req.license.id) });
+});
+
+// Pages IA du mois (forfait, pages ajoutées par l'éditeur, pages lues), après chaque lecture.
+relayRouter.get('/relay/ai-pages', instance(null), async (req, res) => {
+  res.json({ pages: await licensePages(req.license.id) });
 });
 
 // Nouveau téléphone : lien à usage durable (QR code affiché par l'installation du cabinet).

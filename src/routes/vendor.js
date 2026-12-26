@@ -8,6 +8,7 @@ import { signLicense, verifyLicense, canSign, LicenseError } from '../license.js
 import { costOf } from '../ai/pricing.js';
 import { latestInstaller } from '../release.js';
 import { createAccount } from './auth.js';
+import { planOf } from '../../public/packs.js';
 
 export const vendorRouter = Router();
 
@@ -55,10 +56,33 @@ function newPassword() {
 }
 const seatsOf = (v) => Math.round(Number(v));
 
+// Pages IA comprises par mois : nombre entier, ou null (vide) = sans limite.
+function pagesOf(v) {
+  if (v === null || v === '') return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > 1000000) throw Object.assign(new Error('Pages IA par mois : un nombre entier, ou vide pour « sans limite ».'), { status: 400 });
+  return n;
+}
+const planName = (v) => (planOf(v) || v === 'Sur mesure' ? v : '');
+
+const USED_SQL = `(SELECT COALESCE(sum(u.pages), 0)::int FROM license_ai_usage u WHERE u.license_id = l.id AND u.at >= date_trunc('month', now()))`;
+const EXTRA_SQL = `(CASE WHEN l.ai_extra_month = to_char(now(), 'YYYY-MM') THEN l.ai_extra ELSE 0 END)`;
+
+/** Forfait de pages IA d'une licence, ce mois-ci : pages comprises, ajoutées et déjà lues. */
+export async function licensePages(id) {
+  const { rows } = await query(
+    `SELECT l.plan, l.ai_pages AS quota, ${EXTRA_SQL} AS extra, ${USED_SQL} AS used, to_char(now(), 'YYYY-MM') AS month FROM licenses l WHERE l.id = $1`, [id]
+  );
+  const p = rows[0];
+  if (!p) return null;
+  const limit = p.quota === null ? null : p.quota + p.extra;
+  return { ...p, limit, exhausted: limit !== null && p.used >= limit };
+}
+
 const LIST_SQL = `
   SELECT l.id, l.cabinet, l.email, l.notes, l.seats, l.admin_password, l.users_count, to_char(l.issued, 'YYYY-MM-DD') AS issued, to_char(l.expires, 'YYYY-MM-DD') AS expires,
          l.ai, l.relay, l.token, l.revoked_at, l.created_at, l.last_seen_at, l.instance_version,
-         l.machine_name, l.activated_at,
+         l.machine_name, l.activated_at, l.plan, l.ai_pages, ${EXTRA_SQL} AS ai_extra, ${USED_SQL} AS ia_pages_mois,
          jsonb_array_length(l.directory) AS dossiers,
          (SELECT count(*)::int FROM relay_devices d WHERE d.license_id = l.id) AS telephones,
          (SELECT count(*)::int FROM relay_inbox i WHERE i.license_id = l.id AND i.fetched_at IS NULL) AS en_attente,
@@ -145,7 +169,13 @@ vendorRouter.post('/vendor/licenses', requireSupportKey, async (req, res) => {
   const row = {
     id: `LIC-${crypto.randomBytes(4).toString('hex').toUpperCase()}`, cabinet, email, seats, admin_password: newPassword(),
     issued: isoDay(new Date()), ai: req.body?.ai !== false, relay: req.body?.relay !== false,
+    plan: planName(req.body?.plan),
   };
+  try {
+    row.ai_pages = req.body?.ai_pages === undefined ? planOf(row.plan)?.pages ?? null : pagesOf(req.body.ai_pages);
+  } catch (e) {
+    return res.status(400).json({ error: e.message });
+  }
   row.expires = addMonths(row.issued, months);
   try {
     row.token = sign(row);
@@ -154,9 +184,9 @@ vendorRouter.post('/vendor/licenses', requireSupportKey, async (req, res) => {
     throw e;
   }
   await query(
-    `INSERT INTO licenses (id, cabinet, email, notes, issued, expires, ai, relay, token, seats, admin_password)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-    [row.id, cabinet, email, String(req.body?.notes || '').slice(0, 1000), row.issued, row.expires, row.ai, row.relay, row.token, seats, row.admin_password]
+    `INSERT INTO licenses (id, cabinet, email, notes, issued, expires, ai, relay, token, seats, admin_password, plan, ai_pages)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+    [row.id, cabinet, email, String(req.body?.notes || '').slice(0, 1000), row.issued, row.expires, row.ai, row.relay, row.token, seats, row.admin_password, row.plan, row.ai_pages]
   );
   const { rows } = await query(`${LIST_SQL} WHERE l.id = $1`, [row.id]);
   res.json({ license: rows[0] });
@@ -257,6 +287,17 @@ vendorRouter.put('/vendor/licenses/:id', requireSupportKey, async (req, res) => 
     if (!(seats >= 1 && seats <= 500)) return res.status(400).json({ error: 'Nombre d\'utilisateurs : de 1 à 500' });
     const token = sign({ ...lic, issued: lic.iss, expires: lic.exp, seats });
     await query(`UPDATE licenses SET seats = $2, token = $3 WHERE id = $1`, [lic.id, seats, token]);
+  }
+  // Forfait et pages IA : appliqués tout de suite par la passerelle, sans nouvelle clé.
+  try {
+    if (req.body?.plan !== undefined) await query('UPDATE licenses SET plan = $2 WHERE id = $1', [lic.id, planName(req.body.plan)]);
+    if (req.body?.ai_pages !== undefined) await query('UPDATE licenses SET ai_pages = $2 WHERE id = $1', [lic.id, pagesOf(req.body.ai_pages)]);
+    if (req.body?.ai_extra !== undefined) {
+      await query(`UPDATE licenses SET ai_extra = $2, ai_extra_month = to_char(now(), 'YYYY-MM') WHERE id = $1`, [lic.id, pagesOf(req.body.ai_extra) ?? 0]);
+    }
+  } catch (e) {
+    if (e.status) return res.status(e.status).json({ error: e.message });
+    throw e;
   }
   const { rows } = await query(`${LIST_SQL} WHERE l.id = $1`, [lic.id]);
   res.json({ ok: true, license: rows[0] });

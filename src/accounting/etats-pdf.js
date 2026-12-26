@@ -5,7 +5,8 @@ import { toMillimes, fromMillimes } from './money.js';
 
 const blue = rgb(.09,.21,.56), black = rgb(.07,.08,.10), grey = rgb(.90,.91,.92);
 const border = rgb(.22,.24,.28), cyan = rgb(.82,.89,.92), muted = rgb(.26,.30,.35);
-const white = rgb(1,1,1), warn = rgb(.62,.22,.06);
+const white = rgb(1,1,1), warn = rgb(.62,.22,.06), warnSoft = rgb(1,.95,.86);
+const teal = rgb(.36,.83,.77), green = rgb(.03,.42,.29), greenSoft = rgb(.89,.96,.93);
 const clean = (v) => String(v ?? '').normalize('NFC').replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
 export function reportName(name, year) {
   const client = [...clean(name).replace(/[\\/:*?"<>|]/g,'-')].slice(0,80).join('');
@@ -76,11 +77,13 @@ export async function financialPdf(d) {
     let x=M;
     values.forEach((v,i) => { cell(v,x,y,widths[i],h,options(i)); x+=widths[i]; });
   };
-  const warnings = [];
-  if (d.drafts) warnings.push(`Provisoire - ${d.drafts} écriture${d.drafts>1?'s':''} à vérifier`);
-  if (Number(d.bilan.ecart)) warnings.push(`Écart au bilan de ${amount(d.bilan.ecart)} DT`);
-  if (Number(d.flux.ecart)) warnings.push(`Écart de trésorerie de ${amount(d.flux.ecart)} DT`);
-  const status = d.closed ? 'Exercice clôturé' : 'Exercice non clôturé';
+  // Exercice non clôturé, montants provisoires : annoncé une seule fois, sur la page de garde.
+  // Un écart reste en plus au bas de chaque page : c'est une erreur, pas un état provisoire.
+  const gaps = [];
+  if (Number(d.bilan.ecart)) gaps.push(`Écart au bilan de ${amount(d.bilan.ecart)} DT`);
+  if (Number(d.flux.ecart)) gaps.push(`Écart de trésorerie de ${amount(d.flux.ecart)} DT`);
+  const contents = []; // sommaire : titre et numéro de la première page (la page de garde ne compte pas)
+  const chapter = (title) => contents.push([title,pdf.getPageCount()]);
   function heading(title,sub) {
     newPage();
     text(name,M,26,body,17,{font:bold,size:11,pad:0});
@@ -90,23 +93,48 @@ export async function financialPdf(d) {
     center('Montants en dinars tunisiens à trois décimales',113,13,8.5,italic,muted);
   }
 
-  newPage();
-  let companySize = 19;
-  while (companySize > 9 && wrap(name,465,companySize,bold).length > 5) companySize--;
-  const companyLines = wrap(name,465,companySize,bold);
-  const lineHeight = Math.min(24,132/companyLines.length);
-  companyLines.forEach((s,i)=>center(s,161+(i-companyLines.length)*lineHeight,lineHeight,Math.min(companySize,lineHeight*.8)));
-  rect(60,169,W-120,1,black,0);
-  if (mf) center(`MF  ${mf}`,178,19,11);
-  rect(100,254,W-200,150,white,.85);
-  center('ÉTATS FINANCIERS',275,38,24);
-  center('DE L’EXERCICE CLOS LE',319,26,16,normal);
-  center(`31 DÉCEMBRE ${N}`,351,30,19);
-  center(status,422,18,10,italic,muted);
-  warnings.forEach((s,i)=>center(s,449+i*16,16,9,bold,warn));
-  ['Bilan','État de résultat','État des flux de trésorerie','Notes aux états financiers','Tableau d’amortissement des immobilisations'].forEach((s,i)=>{
-    text(s,244,534+i*21,W-262,19,{font:bold,size:11});
-  });
+  function cover() {
+    page=pdf.getPages()[0]; W=page.getWidth(); H=page.getHeight();
+    const left=56, width=W-2*left;
+    const at=(value,y,h,options)=>text(value,left,y,width,h,{pad:0,...options});
+    page.drawRectangle({x:0,y:H-262,width:W,height:262,color:blue});
+    page.drawRectangle({x:0,y:H-268,width:W,height:6,color:teal});
+    at('ÉTATS FINANCIERS',70,20,{font:bold,size:15,color:teal});
+    at(N,98,72,{font:bold,size:74,color:white});
+    at(`Exercice du 1er janvier au 31 décembre ${N}`,196,20,{size:14,color:white});
+
+    let size=24;
+    while (size>11 && wrap(name,width,size,bold).length>3) size--;
+    let y=306;
+    for (const s of wrap(name,width,size,bold)) { at(s,y,size*1.25,{font:bold,size}); y+=size*1.25; }
+    y+=4;
+    if (mf) { at(`Matricule fiscal : ${mf}`,y,17,{size:12}); y+=18; }
+    if (d.company.activity) { at(d.company.activity,y,16,{size:11,color:muted}); y+=17; }
+
+    const notes=[];
+    if (d.drafts) notes.push(`${d.drafts} écriture${d.drafts>1?'s':''} encore à vérifier.`);
+    notes.push(...gaps.map((s)=>s+'.'));
+    const tone = d.closed && !notes.length ? green : warn;
+    const provisional = !d.closed || d.drafts;
+    y+=18;
+    const h=30+15*notes.length;
+    page.drawRectangle({x:left,y:H-y-h,width,height:h,color:d.closed && !notes.length ? greenSoft : warnSoft});
+    page.drawRectangle({x:left,y:H-y-h,width:4,height:h,color:tone});
+    text([d.closed?'Exercice clôturé':'Exercice non clôturé',provisional?'Montants provisoires':''].filter(Boolean).join('  ·  '),left+12,y+5,width-24,20,{pad:0,font:bold,size:12,color:tone});
+    notes.forEach((s,i)=>text(s,left+12,y+25+15*i,width-24,15,{pad:0,size:10,color:black}));
+
+    y=H-86-23*contents.length;
+    at('SOMMAIRE',y,18,{font:bold,size:10,color:blue});
+    y+=22;
+    page.drawRectangle({x:left,y:H-y,width,height:1,color:blue});
+    for (const [title,no] of contents) {
+      at(title,y,23,{size:11});
+      at(no,y,23,{font:bold,size:11,align:'right'});
+      y+=23;
+      page.drawRectangle({x:left,y:H-y,width,height:.5,color:grey});
+    }
+  }
+  newPage(); // page de garde, remplie à la fin (numéros de page du sommaire)
 
   const statement = (title,first,lines,sub) => {
     heading(title,sub);
@@ -115,7 +143,7 @@ export async function financialPdf(d) {
     let y=150;
     cell(first,M,y,cols[0],38,{...header,align:'left'});
     cell('NOTES',M+cols[0],y,50,38,header);
-    cell(status,W-M-246,y,246,19,header);
+    cell('Exercice',W-M-246,y,246,19,header);
     cell(N,W-M-246,y+19,123,19,header);
     cell(P,W-M-123,y+19,123,19,header);
     y+=38;
@@ -142,9 +170,12 @@ export async function financialPdf(d) {
     }
     if (!d.with_prev) text(`Aucune donnée comparative pour ${P}.`,M,y+3,body,13,{size:8,color:muted});
   };
+  chapter('Bilan');
   statement('BILAN','ACTIFS',d.bilan.actif,`Actifs au 31/12/${N}`);
   statement('BILAN','CAPITAUX PROPRES ET PASSIFS',d.bilan.passif,`Capitaux propres et passifs au 31/12/${N}`);
+  chapter('État de résultat');
   statement('ÉTAT DE RÉSULTAT','DÉSIGNATION',d.resultat,`Du 01/01/${N} au 31/12/${N}`);
+  chapter('État des flux de trésorerie');
   statement('ÉTAT DES FLUX DE TRÉSORERIE','DÉSIGNATION',d.flux.lines,`Méthode indirecte - Exercice ${N}`);
 
   // Les notes se prolongent sur autant de pages que nécessaire. Répéter leur
@@ -163,6 +194,7 @@ export async function financialPdf(d) {
     y+=20;
   };
   const colStyle=(i)=>({font:bold,size:8.5,bg:cyan,align:i===1?'left':'center'});
+  chapter('Notes aux états financiers');
   notesPage();
   for (const nt of d.notes.list) {
     if (nt.type==='flow' && !cash) { cash=true; notesPage(); }
@@ -215,6 +247,7 @@ export async function financialPdf(d) {
     y+=33;
   }
 
+  chapter('Tableau d’amortissement des immobilisations');
   newPage(true);
   const end=`31/12/${N}`, begin=`31/12/${P}`;
   const widths=[W-2*M-9*64, ...Array(9).fill(64)];
@@ -223,7 +256,9 @@ export async function financialPdf(d) {
   y=42;
   text(name,M,y,W-2*M-150,24,{font:bold,size:14,pad:0});
   text(`Date : ${end}`,W-M-150,y,150,24,{font:bold,size:12,align:'right',pad:0});
-  y+=27;
+  y+=24;
+  if (mf) { text(`MF  ${mf}`,M,y,W-2*M,14,{size:10,pad:0}); y+=16; }
+  y+=5;
   cell("TABLEAU D'AMORTISSEMENT DES IMMOBILISATIONS",M,y,W-2*M,26,{align:'center',size:12,font:bold});
   y+=26;
   cell('Désignation',M,y,labelWidth,40,header);
@@ -253,11 +288,12 @@ export async function financialPdf(d) {
   text('En dinars tunisiens. Immobilisations incorporelles et corporelles hors provisions et immobilisations financières.',M,y+7,W-2*M,14,{size:8.5,color:muted});
   text('Régul. = diminutions des amortissements cumulés. VCN = valeur brute de clôture moins amortissements de clôture.',M,y+21,W-2*M,14,{size:8.5,color:muted});
 
+  cover();
   const pages=pdf.getPages();
   for (let i=1;i<pages.length;i++) {
     page=pages[i]; W=page.getWidth(); H=page.getHeight();
     rect(M,H-39,W-2*M,.5,grey,0);
-    text([name,N,...warnings].join('  /  '),M,H-36,W-2*M-82,19,{pad:0,size:8,color:warnings.length?warn:muted});
+    text([name,N,...gaps].join('  /  '),M,H-36,W-2*M-82,19,{pad:0,size:8,color:gaps.length?warn:muted});
     text(`Page ${i} / ${pages.length-1}`,W-M-80,H-36,80,19,{pad:0,size:8,font:bold,align:'right'});
   }
   return pdf.save();

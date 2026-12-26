@@ -273,6 +273,15 @@ analyseRouter.get('/companies/:companyId/evolution', async (req, res) => {
     `SELECT max(processed_at) AS at FROM documents WHERE company_id = $1 AND doc_type = 'releve_bancaire'`,
     [req.company.id]
   );
-  res.json({ months: rows, a_lettrer: lettrer[0].n, dernier_releve: lastBank[0].at });
+  // Avancement de la saisie : par journal et par mois (sans les dotations calculées par EasyCompta).
+  const { rows: saisie } = await query(
+    `SELECT journal, date_part('month', entry_date)::int AS month, count(*)::int AS n,
+            count(*) FILTER (WHERE status = 'draft')::int AS drafts, to_char(max(entry_date), 'YYYY-MM-DD') AS last
+       FROM entries WHERE company_id = $1 AND journal IN ('ACH', 'VTE', 'BQ', 'OD') AND opening IS NULL
+        AND COALESCE(piece_ref, '') NOT LIKE 'AMORT-%' AND date_part('year', entry_date) = $2
+      GROUP BY 1, 2 ORDER BY 1, 2`,
+    [req.company.id, yearOf(req)]
+  );
+  res.json({ months: rows, saisie, a_lettrer: lettrer[0].n, dernier_releve: lastBank[0].at });
 });
 

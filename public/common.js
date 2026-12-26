@@ -71,6 +71,11 @@ export function badge(status) {
   return `<span class="badge ${esc(status)}">${esc(STATUS_LABELS[status] || status)}</span>`;
 }
 
+// Document comptabilisé : on dit par qui, une personne du cabinet ou l'IA seule.
+export const docStatusText = (d) => (d.status === 'done' && d.done_by
+  ? (d.done_by === 'agent' ? 'Comptabilisé par agent' : 'Comptabilisé avec IA') : STATUS_LABELS[d.status] || d.status);
+export const docBadge = (d) => `<span class="badge ${esc(d.status)}${d.status === 'done' && d.done_by === 'ia' ? ' by-ia' : ''}">${esc(docStatusText(d))}</span>`;
+
 let toastTimer;
 export function toast(msg, type = 'ok') {
   document.querySelector('.toast')?.remove();

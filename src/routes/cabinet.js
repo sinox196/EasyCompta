@@ -7,6 +7,7 @@ import { requireAuth, requirePerm, cleanPerms, PERMISSIONS } from '../auth.js';
 import { createPasswordReset } from './auth.js';
 import bcrypt from 'bcryptjs';
 import { AGENT_LEVELS } from '../agent.js';
+import { sendWorkbook } from '../xlsx-export.js';
 import { LOCAL, checkSeat, licenseSeats, cabinetUserCount } from '../local.js';
 
 // Espace du cabinet : chaque cabinet est séparé des autres. Ses utilisateurs
@@ -93,35 +94,54 @@ cabinetRouter.put('/cabinet', requireWrite, async (req, res) => {
 
 // Activité de l'équipe : documents importés et écritures validées (regroupées par
 // document et par minute : valider 300 mouvements d'un relevé = une seule ligne).
-cabinetRouter.get('/cabinet/activity', async (req, res) => {
-  const cab = req.user.cabinet_id;
-  const params = [cab];
-  let userFilter = '';
-  if (req.query.user) {
-    params.push(Number(req.query.user));
-    userFilter = `AND who = $${params.length}`;
-  }
-  const limit = Math.min(Number(req.query.limit) || 60, 200);
+async function activityRows(cabinetId, { user = null, days = 90, limit }) {
   const { rows } = await query(
-    `SELECT * FROM (
+    `SELECT a.*, COALESCE(NULLIF(u.name, ''), u.email, 'Ancien utilisateur') AS who_name, u.email AS who_email FROM (
        SELECT 'document' AS kind, d.created_at AS at, d.user_id AS who, c.id AS company_id, c.name AS company_name,
               d.id AS document_id, COALESCE(NULLIF(d.summary, ''), d.original_name) AS label, d.page_count AS n
          FROM documents d JOIN companies c ON c.id = d.company_id
-        WHERE c.cabinet_id = $1 AND d.parent_id IS NULL AND d.created_at > now() - interval '90 days'
+        WHERE c.cabinet_id = $1 AND d.parent_id IS NULL AND ($3::int IS NULL OR d.created_at > now() - make_interval(days => $3::int))
        UNION ALL
        SELECT 'validation', max(e.validated_at), e.validated_by, c.id, c.name,
               e.document_id, COALESCE(max(NULLIF(d.summary, '')), max(d.original_name), 'Écritures manuelles'), count(*)::int
          FROM entries e JOIN companies c ON c.id = e.company_id LEFT JOIN documents d ON d.id = e.document_id
-        WHERE c.cabinet_id = $1 AND e.validated_by IS NOT NULL AND e.validated_at > now() - interval '90 days'
+        WHERE c.cabinet_id = $1 AND e.validated_by IS NOT NULL AND ($3::int IS NULL OR e.validated_at > now() - make_interval(days => $3::int))
         GROUP BY e.validated_by, c.id, c.name, e.document_id, date_trunc('minute', e.validated_at)
-     ) a
-     WHERE true ${userFilter}
-     ORDER BY at DESC LIMIT ${limit}`,
-    params
+     ) a LEFT JOIN users u ON u.id = a.who
+     WHERE $2::int IS NULL OR a.who = $2
+     ORDER BY a.at DESC LIMIT $4`,
+    [cabinetId, user, days, limit]
   );
-  const { rows: users } = await query('SELECT id, name, email FROM users WHERE id = ANY($1::int[])', [[...new Set(rows.map((r) => r.who).filter(Boolean))]]);
-  const byId = new Map(users.map((u) => [u.id, u.name || u.email]));
-  res.json({ activity: rows.map((r) => ({ ...r, who_name: byId.get(r.who) || 'Ancien utilisateur' })) });
+  return rows;
+}
+
+cabinetRouter.get('/cabinet/activity', async (req, res) => {
+  const limit = Math.min(Number(req.query.limit) || 60, 200);
+  const activity = await activityRows(req.user.cabinet_id, { user: Number(req.query.user) || null, limit });
+  res.json({ activity: activity.map(({ who_email, ...r }) => r) });
+});
+
+// Journal des activités en Excel : période (en jours, 0 = tout) et utilisateur choisis.
+const PERIODS = { 30: '30 derniers jours', 90: '90 derniers jours', 365: '12 derniers mois', 0: 'Toutes les dates' };
+cabinetRouter.get('/cabinet/activity/export.xlsx', async (req, res) => {
+  const days = Object.hasOwn(PERIODS, String(req.query.days)) ? Number(req.query.days) : 90;
+  const user = Number(req.query.user) || null;
+  const [rows, { rows: [cabinet] }] = await Promise.all([
+    activityRows(req.user.cabinet_id, { user, days: days || null, limit: 50000 }),
+    query('SELECT name FROM cabinets WHERE id = $1', [req.user.cabinet_id]),
+  ]);
+  await sendWorkbook(res, `journal-activites-${cabinet.name}`, {
+    company: cabinet.name,
+    title: 'Journal des activités',
+    subtitle: [PERIODS[days], user && rows[0]?.who_name].filter(Boolean).join(' · '),
+    sheets: [{
+      name: 'Activités',
+      columns: [{ header: 'Date et heure', type: 'datetime' }, { header: 'Utilisateur', width: 24 }, { header: 'Email', width: 28 }, { header: 'Action', width: 22 },
+        { header: 'Détail', width: 48 }, { header: 'Nombre', type: 'int' }, { header: 'Unité', width: 12 }, { header: 'Dossier', width: 30 }],
+      rows: rows.map((a) => [new Date(a.at).toISOString(), a.who_name, a.who_email || '', a.kind === 'document' ? 'Document importé' : 'Écritures validées', a.label, a.n,
+        a.kind === 'document' ? 'page(s)' : 'écriture(s)', a.company_name]),
+    }],
+  });
 });
 
 // Compte créé directement par l'administrateur (nom, email, mot de passe à transmettre au

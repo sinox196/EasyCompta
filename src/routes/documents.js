@@ -11,6 +11,8 @@ import { syncAccounts } from './entries.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { ensurePlan } from '../accounting/plan.js';
 import { aiConfigured } from '../ai/extract.js';
+import { LOCAL, aiPagesInfo } from '../local.js';
+import { refreshAiPages } from '../relay-client.js';
 import { bankAccountsOf } from '../accounting/plan-resolve.js';
 
 export const documentsRouter = Router();
@@ -175,16 +177,40 @@ documentsRouter.post('/companies/:companyId/documents', loadCompany, (req, res, 
   });
 });
 
+// Pages lues par l'IA : ce dossier, tout le cabinet, et le forfait de la licence.
+async function aiPages(company) {
+  const { rows } = await query(
+    `SELECT COALESCE(sum(pages) FILTER (WHERE company_id = $1), 0)::int AS dossier,
+            COALESCE(sum(pages) FILTER (WHERE company_id = $1 AND at >= date_trunc('month', now())), 0)::int AS dossier_month,
+            COALESCE(sum(pages) FILTER (WHERE at >= date_trunc('month', now())), 0)::int AS cabinet_month
+       FROM ai_page_reads WHERE company_id = $1 OR cabinet_id = $2`,
+    [company.id, company.cabinet_id]
+  );
+  if (LOCAL) refreshAiPages({ maxAgeMs: 60000 }).catch(() => {}); // pour le prochain affichage
+  return { ...rows[0], forfait: aiPagesInfo() };
+}
+
+// Document comptabilisé : par une personne du cabinet (« agent »), ou par l'IA seule (« ia »).
+const DONE_BY = `(CASE WHEN documents.status = 'done' THEN CASE WHEN EXISTS (
+    SELECT 1 FROM entries e WHERE e.document_id = documents.id AND (e.validated_by IS NOT NULL OR e.validated_at IS NOT NULL)) THEN 'agent' ELSE 'ia' END END)`;
+// Filtres de la liste qui ne sont pas un statut simple.
+const STATUS_FILTERS = {
+  todo: `status IN ('review', 'pending', 'processing', 'error')`,
+  done_agent: `${DONE_BY} = 'agent'`,
+  done_ia: `${DONE_BY} = 'ia'`,
+};
+
 documentsRouter.get('/companies/:companyId/documents', loadCompany, async (req, res) => {
   const params = [req.company.id];
   let where = 'company_id = $1';
-  if (req.query.status) {
+  if (Object.hasOwn(STATUS_FILTERS, String(req.query.status || ''))) where += ` AND ${STATUS_FILTERS[req.query.status]}`;
+  else if (req.query.status) {
     params.push(String(req.query.status));
     where += ` AND status = $${params.length}`;
   }
   const limit = Math.min(Number(req.query.limit) || 100, 500);
   const { rows } = await query(
-    `SELECT id, source, type_hint, doc_type, status, original_name, page_count, error, warnings, summary,
+    `SELECT id, source, type_hint, doc_type, status, original_name, page_count, error, warnings, summary, ${DONE_BY} AS done_by,
             (SELECT COALESCE(NULLIF(u.name, ''), u.email) FROM users u WHERE u.id = documents.user_id) AS user_name,
             created_at, processed_at
        FROM documents WHERE ${where} ORDER BY created_at DESC LIMIT ${limit}`,
@@ -192,12 +218,12 @@ documentsRouter.get('/companies/:companyId/documents', loadCompany, async (req, 
   );
   // Compteurs de tous les documents importés du dossier (indépendants du filtre).
   const { rows: counts } = await query(
-    `SELECT status, coalesce(doc_type, '') AS doc_type, count(*)::int AS n, coalesce(sum(page_count), 0)::int AS pages,
+    `SELECT status, ${DONE_BY} AS done_by, coalesce(doc_type, '') AS doc_type, count(*)::int AS n, coalesce(sum(page_count), 0)::int AS pages,
             count(*) FILTER (WHERE created_at >= date_trunc('month', now()))::int AS month
-       FROM documents WHERE company_id = $1 GROUP BY status, doc_type`,
+       FROM documents WHERE company_id = $1 GROUP BY 1, 2, 3`,
     [req.company.id]
   );
-  res.json({ documents: rows, counts, ai_ready: aiConfigured() });
+  res.json({ documents: rows, counts, ai_ready: aiConfigured(), ai_pages: req.role === 'client' ? null : await aiPages(req.company) });
 });
 
 // Relance d'un coup tous les documents en erreur d'une société.
@@ -251,6 +277,7 @@ documentsRouter.get('/documents/:id', loadDocument, async (req, res) => {
     req.doc.id,
   ]);
   const entries = await entriesWithLines('e.document_id = $1', [req.doc.id]);
+  if (req.doc.status === 'done') req.doc.done_by = entries.some((e) => e.validated_by || e.validated_at) ? 'agent' : 'ia';
   // Le client suit le traitement de ses documents ; les écritures restent côté cabinet.
   res.json({ document: req.doc, pages, entries: req.role === 'client' ? [] : entries, role: req.role });
 });

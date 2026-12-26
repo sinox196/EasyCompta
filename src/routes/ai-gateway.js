@@ -5,7 +5,8 @@
 // ce serveur, et c'est l'éditeur qui choisit le modèle (coût maîtrisé).
 import express, { Router } from 'express';
 import { query } from '../db.js';
-import { cloudLicense, bearer } from './vendor.js';
+import { cloudLicense, bearer, licensePages } from './vendor.js';
+import { requestPages } from '../ai/pages.js';
 
 export const aiGateway = Router();
 
@@ -78,6 +79,12 @@ aiGateway.post('/v1/messages', express.raw({ type: () => true, limit: '60mb' }),
   } catch {
     return fail(res, 400, 'Requête illisible.');
   }
+  // Forfait de pages IA du mois : une fois atteint, plus aucun document n'est lu.
+  const pages = await requestPages(body);
+  if (pages) {
+    const p = await licensePages(req.license.id);
+    if (p?.exhausted) return fail(res, 402, `Forfait de pages IA atteint (${p.used} sur ${p.limit} ce mois-ci) : contactez l'éditeur pour ajouter des pages.`);
+  }
   // Modèle imposé par l'éditeur ; pas de repli serveur sur les modèles Haiku.
   body.model = VENDOR_MODEL();
   let beta = req.get('anthropic-beta') || '';
@@ -114,7 +121,7 @@ aiGateway.post('/v1/messages', express.raw({ type: () => true, limit: '60mb' }),
   res.end();
   if (upstream.ok) {
     const { input, output } = usageOf(Buffer.concat(chunks).toString('utf8'), streamed);
-    query('INSERT INTO license_ai_usage (license_id, model, input_tokens, output_tokens) VALUES ($1, $2, $3, $4)', [req.license.id, body.model, input, output]).catch(
+    query('INSERT INTO license_ai_usage (license_id, model, input_tokens, output_tokens, pages) VALUES ($1, $2, $3, $4, $5)', [req.license.id, body.model, input, output, pages]).catch(
       (err) => console.error('[passerelle ia] comptage :', err.message)
     );
   }

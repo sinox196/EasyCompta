@@ -10,6 +10,8 @@ import { guessBankAccount } from './accounting/plan-resolve.js';
 import { syncOpenings } from './accounting/opening.js';
 import { runAgent } from './agent.js';
 import { nextOpenMonth } from './accounting/declaration.js';
+import { documentPages } from './ai/pages.js';
+import { aiPagesExhausted, aiPagesInfo, setAiPages } from './local.js';
 
 // File de traitement en arrière-plan, stockée dans PostgreSQL : chaque document
 // envoyé (web ou téléphone) est pris par le worker, lu par l'IA, puis transformé
@@ -20,6 +22,11 @@ const POLL_MS = Number(process.env.WORKER_POLL_MS || 3000);
 // Un quota dépassé (429) est réessayé plus longtemps : le quota gratuit Gemini se
 // recharge à la minute ou au jour.
 const MAX_ATTEMPTS = 6;
+
+// Forfait de pages IA (version installée) : compteur relu après chaque lecture.
+let afterRead = () => {};
+export const setAfterRead = (fn) => { afterRead = fn; };
+const isQuotaError = (err) => err?.status === 402 && /pages IA/.test(err.message || '');
 
 let running = 0;
 let timer = null;
@@ -85,6 +92,9 @@ export async function processDocument(doc) {
   if (!company || pages.length === 0) throw new Error('Document ou société introuvable');
 
   let parts = await extractDocument(company, pages, doc.type_hint);
+  await query('INSERT INTO ai_page_reads (company_id, cabinet_id, document_id, pages) VALUES ($1, $2, $3, $4)',
+    [company.id, company.cabinet_id, doc.id, await documentPages(pages)]);
+  afterRead();
   if (!parts.length) parts = [{ doc_type: 'autre', readable: false, confidence: 0, notes: 'Aucun document reconnu', pages: [] }];
   await ensurePlan(company.id);
   const rules = await loadRules(doc.company_id);
@@ -261,6 +271,13 @@ async function runOne(doc) {
     await processDocument(doc);
     console.log(`[worker] document ${doc.id} traité`);
   } catch (err) {
+    if (isQuotaError(err)) {
+      // Forfait atteint : le document garde sa place et sera lu dès que des pages sont ajoutées.
+      await query(`UPDATE documents SET status = 'pending', attempts = GREATEST(attempts - 1, 0), error = NULL, retry_after = now() + interval '1 minute' WHERE id = $1`, [doc.id]);
+      await setAiPages({ ...(aiPagesInfo() || { plan: '', quota: null, extra: 0, limit: null, used: 0 }), month: new Date().toISOString().slice(0, 7), exhausted: true });
+      afterRead();
+      return;
+    }
     const retry = isRetryable(err) && doc.attempts < MAX_ATTEMPTS;
     // Attente croissante : 1, 2, 4, 8, 16 minutes.
     const waitMin = 2 ** (doc.attempts - 1);
@@ -274,9 +291,9 @@ async function runOne(doc) {
 }
 
 async function tick() {
-  if (!aiConfigured()) return;
+  if (!aiConfigured() || aiPagesExhausted()) return;
   try {
-    while (running < CONCURRENCY) {
+    while (running < CONCURRENCY && !aiPagesExhausted()) {
       const doc = await claimNext();
       if (!doc) break;
       running++;

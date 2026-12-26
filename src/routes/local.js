@@ -2,10 +2,11 @@
 import { Router } from 'express';
 import QRCode from 'qrcode';
 import { requireAuth } from '../auth.js';
+import { query } from '../db.js';
 import { verifyLicense } from '../license.js';
 import { LOCAL, CLOUD_URL, VERSION, publicLicenseInfo, saveLicense, licenseAllows, latestVersion } from '../local.js';
 import { newer } from '../release.js';
-import { checkIn, cloud } from '../relay-client.js';
+import { checkIn, cloud, refreshAiPages } from '../relay-client.js';
 import { activateLicense } from '../machine.js';
 import { BACKUPS, backupDir, listBackups, backupNow, setBackupDir, restoreBackup } from '../backup.js';
 import { getSetting } from '../local.js';
@@ -28,7 +29,11 @@ function requireLocalAdmin(req, res, next) {
   next();
 }
 
-localRouter.get('/local/license', requireAuth, requireLocalAdmin, (req, res) => res.json({ license: publicLicenseInfo(), cloud_url: CLOUD_URL, version: VERSION }));
+localRouter.get('/local/license', requireAuth, requireLocalAdmin, async (req, res) => {
+  await refreshAiPages({ maxAgeMs: 10000 }).catch(() => {}); // compteur du jour ; sans internet, le dernier connu
+  const { rows } = await query('SELECT count(*)::int AS n FROM companies');
+  res.json({ license: publicLicenseInfo(), cloud_url: CLOUD_URL, version: VERSION, companies: rows[0].n });
+});
 
 localRouter.put('/local/license', requireAuth, requireLocalAdmin, async (req, res) => {
   const raw = String(req.body?.token || '');

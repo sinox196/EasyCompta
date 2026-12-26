@@ -8,12 +8,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { query, withTransaction } from './db.js';
 import { accessSql } from './auth.js';
-import { LOCAL, CLOUD_URL, VERSION, licenseToken, licenseStatus, licenseAllows, recordCheck, saveLicense, licenseActivated, markActivated, cabinetUserCount, setLatestVersion } from './local.js';
+import { LOCAL, CLOUD_URL, VERSION, licenseToken, licenseStatus, licenseAllows, recordCheck, saveLicense, licenseActivated, markActivated, cabinetUserCount, setLatestVersion, setAiPages, aiPagesExhausted } from './local.js';
 import { machineId, activateLicense } from './machine.js';
 import { verifyLicense } from './license.js';
 import { loadPlan } from './accounting/plan.js';
 import { bankAccountsOf } from './accounting/plan-resolve.js';
-import { kickWorker } from './worker.js';
+import { kickWorker, setAfterRead } from './worker.js';
 
 const TYPES = ['facture_achat', 'facture_vente', 'releve_bancaire', 'auto'];
 
@@ -72,6 +72,7 @@ export async function checkIn({ timeoutMs = 20000 } = {}) {
   try {
     const r = await cloud('/relay/hello', { method: 'POST', body: { version: VERSION, directory: await directory(), users: await cabinetUserCount() }, timeoutMs });
     await setLatestVersion(r?.latest_version);
+    await setAiPages(r?.pages);
     // Licence renouvelée chez l'éditeur : nouvelle clé enregistrée automatiquement.
     if (r?.token && r.token !== licenseToken() && verifyLicense(r.token).ok) {
       await saveLicense(r.token);
@@ -84,6 +85,17 @@ export async function checkIn({ timeoutMs = 20000 } = {}) {
     if ([401, 402, 403].includes(err.status)) await recordCheck({ ok: false, message: err.message });
     throw err;
   }
+}
+
+/** Compteur de pages IA relu chez l'éditeur ; pages ajoutées : la lecture reprend seule. */
+let pagesAt = 0;
+export async function refreshAiPages({ maxAgeMs = 0 } = {}) {
+  if (!LOCAL || !licenseAllows('ai') || Date.now() - pagesAt < maxAgeMs) return;
+  pagesAt = Date.now();
+  const blocked = aiPagesExhausted();
+  const { pages } = await cloud('/relay/ai-pages', { timeoutMs: 8000 });
+  await setAiPages(pages);
+  if (blocked && !pages?.exhausted) kickWorker();
 }
 
 async function userFor(localUserId) {
@@ -155,6 +167,8 @@ export async function pollInbox() {
 export function startRelayClient() {
   if (!LOCAL) return;
   const quiet = (label) => (err) => console.warn(`[relais] ${label} : ${err.message}`);
+  // Un court délai : la passerelle compte la lecture juste après sa réponse.
+  setAfterRead(() => setTimeout(() => refreshAiPages().catch(quiet('pages IA')), 1500));
   setTimeout(() => checkIn().catch(quiet('vérification de la licence')), 5000);
   setInterval(() => checkIn().catch(quiet('vérification de la licence')), 10 * 60 * 1000);
   setInterval(() => pollInbox().catch(quiet('réception des documents')), Number(process.env.RELAY_POLL_MS) || 30000);

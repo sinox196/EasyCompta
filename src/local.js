@@ -49,6 +49,7 @@ export async function loadLicense() {
   activatedFor = (await getSetting('license_activated')) || '';
   setSessionsNotBefore(await getSetting('sessions_not_before'));
   latest = await getSetting('latest_version');
+  try { aiPages = JSON.parse(await getSetting('ai_pages')); } catch { aiPages = null; }
   const at = await getSetting('license_checked_at');
   lastCheck = at ? new Date(at) : null;
 }
@@ -131,6 +132,21 @@ export async function setLatestVersion(v) {
 }
 export const latestVersion = () => latest;
 
+// Forfait de pages IA tenu par l'éditeur : { plan, quota, extra, limit, used, month, exhausted }.
+let aiPages = null;
+export async function setAiPages(p) {
+  if (!p) return;
+  aiPages = p;
+  await setSetting('ai_pages', JSON.stringify(p));
+}
+export function aiPagesInfo() {
+  if (!LOCAL || !aiPages) return null;
+  // Mois suivant sans nouvelles de l'éditeur : le compteur repart de zéro.
+  if (aiPages.month === new Date().toISOString().slice(0, 7)) return aiPages;
+  return { ...aiPages, extra: 0, limit: aiPages.quota, used: 0, exhausted: false, month: new Date().toISOString().slice(0, 7) };
+}
+export const aiPagesExhausted = () => Boolean(aiPagesInfo()?.exhausted);
+
 /** L'éditeur a accepté l'activation de cette licence sur cet ordinateur. */
 export async function markActivated() {
   activatedFor = activationKey(verifyLicense(token));
@@ -151,7 +167,7 @@ export function publicLicenseInfo() {
   return {
     status: s.status, ok: s.ok, message: s.message, days_left: s.days_left ?? null,
     id: l.id || null, cabinet: l.cabinet || null, expires: l.expires || null, ai: l.ai !== false, relay: l.relay !== false,
-    users: Number(l.users) || 0,
+    users: Number(l.users) || 0, pages: aiPagesInfo(),
     checked_at: lastCheck ? lastCheck.toISOString() : null,
   };
 }

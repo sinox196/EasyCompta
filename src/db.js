@@ -560,6 +560,31 @@ MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS license_requests (
    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
  )`);
 
+// Pages IA : forfait choisi par le cabinet, pages comprises par mois (NULL : sans limite) et
+// pages ajoutées pour un mois. Changés par l'éditeur sans nouvelle clé de licence.
+MIGRATIONS.push(`ALTER TABLE licenses ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT ''`);
+MIGRATIONS.push(`ALTER TABLE licenses ADD COLUMN IF NOT EXISTS ai_pages INTEGER`);
+MIGRATIONS.push(`ALTER TABLE licenses ADD COLUMN IF NOT EXISTS ai_extra INTEGER NOT NULL DEFAULT 0`);
+MIGRATIONS.push(`ALTER TABLE licenses ADD COLUMN IF NOT EXISTS ai_extra_month TEXT NOT NULL DEFAULT ''`);
+MIGRATIONS.push(`ALTER TABLE license_ai_usage ADD COLUMN IF NOT EXISTS pages INTEGER NOT NULL DEFAULT 0`);
+// Pages lues par l'IA, par dossier (gardées même si le document est supprimé).
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS ai_page_reads (
+   id          SERIAL PRIMARY KEY,
+   company_id  INTEGER REFERENCES companies(id) ON DELETE SET NULL,
+   cabinet_id  INTEGER REFERENCES cabinets(id) ON DELETE SET NULL,
+   document_id INTEGER,
+   pages       INTEGER NOT NULL,
+   at          TIMESTAMPTZ NOT NULL DEFAULT now()
+ )`);
+MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS ai_page_reads_idx ON ai_page_reads(company_id, at)`);
+// Une seule fois : documents déjà lus avant ce compteur.
+MIGRATIONS.push(`INSERT INTO ai_page_reads (company_id, cabinet_id, document_id, pages, at)
+  SELECT d.company_id, c.cabinet_id, d.id, GREATEST(d.page_count, 1), COALESCE(d.processed_at, d.created_at)
+    FROM documents d JOIN companies c ON c.id = d.company_id
+   WHERE d.extracted IS NOT NULL AND d.parent_id IS NULL
+     AND NOT EXISTS (SELECT 1 FROM app_flags WHERE name = 'ai_page_reads')`);
+MIGRATIONS.push(`INSERT INTO app_flags (name) VALUES ('ai_page_reads') ON CONFLICT DO NOTHING`);
+
 // Numérote (Mvt) les écritures qui n'ont pas encore de numéro : à la suite du plus grand numéro
 // du même journal et du même mois, dans l'ordre des dates. Référence vide → « mois-Mvt » (ex. 1-12),
 // comme Axeane. Appelé après chaque modification des écritures (et au démarrage pour l'existant).

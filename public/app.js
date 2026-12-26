@@ -2,7 +2,8 @@ import { amountText, bindGrid } from './grid.js';
 import { portfolioModes, portfolioToolbar, portfolioView, cardProgress } from './portfolio.js';
 import { createDesk, deskHeader, applyTheme } from './desk.js';
 import { icon, invoicePreview } from './interface.js';
-import { api, esc, money, fmtDate, fmtDateTime, badge, toast, compressImage, uploadWithProgress, DOC_TYPE_LABELS, STATUS_LABELS as STATUS_TEXT, logo, countUp, downloadExcel, downloadReport, autocomplete } from './common.js';
+import { plans, planOf } from './packs.js';
+import { api, esc, money, fmtDate, fmtDateTime, badge, toast, compressImage, uploadWithProgress, DOC_TYPE_LABELS, docBadge, docStatusText, logo, countUp, downloadExcel, downloadReport, autocomplete } from './common.js';
 
 const root = document.getElementById('root');
 const state = { user: null, companies: [], companyId: null, plan: null, year: new Date().getFullYear() };
@@ -68,7 +69,7 @@ async function boot() {
         Object.assign(period, { preset: 'year', from: `${state.year}-01-01`, to: `${state.year}-12-31` });
       }
       const status = embedParams.get('status');
-      if (['review', 'error', 'pending', 'done', 'processing'].includes(status)) docFilter = status;
+      if (['review', 'error', 'pending', 'done', 'processing', 'todo', 'done_agent', 'done_ia'].includes(status)) docFilter = status;
     }
     await route();
     if (tabFrame) {
@@ -450,7 +451,7 @@ async function renderLicences() {
   const late = data.licenses.filter((l) => !l.revoked_at && older(l.instance_version));
   const seatsTxt = (l) => (l.seats ? `${l.users_count ?? '–'} / ${l.seats}` : `${l.users_count ?? '–'} / sans limite`);
   root.innerHTML = `
-    <div style="max-width:1200px;margin:0 auto;padding:20px 16px 60px">
+    <div style="max-width:1480px;margin:0 auto;padding:20px 16px 60px">
       <div class="page-head"><span style="display:inline-flex">${logo()}</span><h1 style="margin-left:12px">Licences</h1><span class="spacer"></span>
         <button class="ghost" id="lic-logout">Fermer</button></div>
       <div class="row" style="gap:12px;margin-bottom:16px;flex-wrap:wrap">
@@ -484,6 +485,8 @@ async function renderLicences() {
           <div class="field"><label>Cabinet</label><input name="cabinet" required placeholder="Cabinet Ben Ali"></div>
           <div class="field"><label>Email de connexion (compte administrateur du cabinet)</label><input name="email" type="email" required placeholder="contact@cabinet.tn"></div>
           <div class="field"><label>Nombre d'utilisateurs (comptes du cabinet, administrateur compris)</label><input name="seats" type="number" min="1" max="500" value="1" required></div>
+          <div class="field"><label>Pack</label><select name="plan" required><option value="">Choisir le pack</option>${plans.map((p) => `<option value="${p.name}">${p.name} · ${(p.subscription + p.training) / 1000} DT / mois · ${p.companies} sociétés · ${p.pages} pages IA</option>`).join('')}<option value="Sur mesure">Sur mesure</option></select></div>
+          <div class="field"><label>Pages IA par mois (vide : sans limite)</label><input name="ai_pages" type="number" min="0" step="1" placeholder="Rempli selon le pack"></div>
           <div class="field"><label>Durée</label><select name="months"><option value="1">1 mois</option><option value="3">3 mois</option><option value="6">6 mois</option><option value="12" selected>12 mois</option><option value="24">24 mois</option></select></div>
           <div class="field"><label>Notes (facture, contact…)</label><input name="notes"></div>
           <label class="row small" style="gap:6px"><input type="checkbox" name="ai" checked style="width:auto"> Lecture IA (clé Claude de l'éditeur, via la passerelle)</label>
@@ -506,7 +509,7 @@ async function renderLicences() {
       <div class="card">
         <h2>Licences (${data.licenses.length})</h2>
         <div class="table-wrap"><table>
-          <thead><tr><th>Licence</th><th>Cabinet</th><th>Validité</th><th>Ordinateur</th><th>Dernier contact</th><th class="num">Utilisateurs</th><th class="num">Dossiers</th><th class="num">Téléphones</th><th class="num">Coût IA ce mois</th><th></th></tr></thead>
+          <thead><tr><th>Licence</th><th>Cabinet</th><th>Validité</th><th>Ordinateur</th><th>Dernier contact</th><th class="num">Utilisateurs</th><th class="num">Dossiers</th><th class="num">Téléphones</th><th>Pack et pages IA</th><th class="num">Coût IA ce mois</th><th></th></tr></thead>
           <tbody>${data.licenses.map((l) => { const [cls, txt] = statusOf(l); return `<tr>
             <td class="mono">${esc(l.id)}<br><span class="badge ${cls}">${txt}</span></td>
             <td><b>${esc(l.cabinet)}</b><br><span class="small muted">${esc(l.email)}${l.notes ? ` · ${esc(l.notes)}` : ''}</span><br><span class="small muted">${l.ai ? 'IA' : 'sans IA'} · ${l.relay ? 'relais' : 'sans relais'}</span></td>
@@ -516,6 +519,9 @@ async function renderLicences() {
             <td class="num">${seatsTxt(l)}<br><button class="small ghost" data-seats="${esc(l.id)}" title="Changer le nombre d'utilisateurs">Modifier</button></td>
             <td class="num">${l.dossiers}</td>
             <td class="num">${l.telephones}${l.en_attente ? `<br><span class="small muted">${l.en_attente} doc. en attente</span>` : ''}</td>
+            <td class="nowrap">${l.plan ? `<b>${esc(l.plan)}</b>` : '<span class="badge review">Pack à choisir</span>'}<br>
+              <span class="${l.ai_pages !== null && l.ia_pages_mois >= l.ai_pages + l.ai_extra ? 'badge error' : 'small'}">${tokens(l.ia_pages_mois)} / ${l.ai_pages === null ? 'sans limite' : tokens(l.ai_pages + l.ai_extra)}</span>${l.ai_extra ? `<br><span class="small muted">dont ${tokens(l.ai_extra)} ajoutées ce mois</span>` : ''}
+              <br><button class="small ghost" data-pages="${esc(l.id)}" title="Changer le pack ou ajouter des pages IA, sans nouvelle licence">Modifier</button></td>
             <td class="num"><b>${usd(l.ia_cout_mois)}</b><br><span class="small muted">${l.ia_appels_mois} appel${l.ia_appels_mois > 1 ? 's' : ''} · mois dernier ${usd(l.ia_cout_mois_dernier)}</span><br><span class="small muted" title="Jetons d'entrée + de sortie">${tokens(l.ia_entree_mois)} + ${tokens(l.ia_sortie_mois)} jetons</span></td>
             <td><div class="row" style="justify-content:flex-end;gap:6px;flex-wrap:wrap">
               <button class="small" data-copy="${esc(l.id)}">📋 Clé</button>
@@ -524,9 +530,9 @@ async function renderLicences() {
               <button class="small" data-renew="${esc(l.id)}">Renouveler</button>
               ${l.activated_at ? `<button class="small" data-release="${esc(l.id)}" title="Autoriser une nouvelle activation (changement d'ordinateur)">Libérer l'ordinateur</button>` : ''}
               <button class="small ${l.revoked_at ? '' : 'danger'}" data-revoke="${esc(l.id)}" data-on="${l.revoked_at ? 0 : 1}">${l.revoked_at ? 'Réactiver' : 'Suspendre'}</button>
-            </div></td></tr>`; }).join('') || '<tr><td colspan="10" class="muted">Aucune licence.</td></tr>'}</tbody>
+            </div></td></tr>`; }).join('') || '<tr><td colspan="11" class="muted">Aucune licence.</td></tr>'}</tbody>
         </table></div>
-        <p class="small muted">« Coût IA » : appels à la passerelle IA (clé Claude de l'éditeur), au prix public du modèle utilisé, en dollars (crédits Claude). « Utilisateurs » : comptes créés dans l'installation du cabinet / nombre permis par la licence. Une licence suspendue garde sa comptabilité locale en lecture, sans IA ni relais.</p>
+        <p class="small muted">« Coût IA » : appels à la passerelle IA (clé Claude de l'éditeur), au prix public du modèle utilisé, en dollars (crédits Claude). « Utilisateurs » : comptes créés dans l'installation du cabinet / nombre permis par la licence. « Pages IA » : pages lues ce mois / pages permises. À la limite, l'IA s'arrête pour ce cabinet ; ajoutez des pages avec « Modifier », la licence ne change pas. Une licence suspendue garde sa comptabilité locale en lecture, sans IA ni relais.</p>
       </div>
     </div>`;
   const byId = Object.fromEntries(data.licenses.map((l) => [l.id, l]));
@@ -547,7 +553,9 @@ async function renderLicences() {
     f.cabinet.value = r.cabinet;
     f.email.value = r.email;
     if (r.users) f.seats.value = r.users;
-    f.notes.value = [r.plan && `Forfait ${r.plan}`, r.name, r.phone, r.city].filter(Boolean).join(' · ');
+    f.plan.value = planOf(r.plan) ? r.plan : r.plan ? 'Sur mesure' : '';
+    f.ai_pages.value = planOf(r.plan)?.pages ?? '';
+    f.notes.value = [r.name, r.phone, r.city].filter(Boolean).join(' · ');
     f.scrollIntoView({ behavior: 'smooth', block: 'center' });
     f.cabinet.focus();
   }));
@@ -558,11 +566,33 @@ async function renderLicences() {
     } catch (err) { toast(err.message, 'error'); }
   }));
   root.querySelector('#lic-logout').addEventListener('click', () => { try { sessionStorage.removeItem('ec_vendor_key'); } catch { /* ignoré */ } renderLicences(); });
+  root.querySelector('#lic-new').plan.addEventListener('change', (e) => { e.target.form.ai_pages.value = planOf(e.target.value)?.pages ?? ''; });
+  root.querySelectorAll('[data-pages]').forEach((b) => b.addEventListener('click', () => {
+    const l = byId[b.dataset.pages];
+    const m = openModal('Pack et pages IA', `<form class="modal-pad" id="pages-form">
+      <p style="margin-top:0"><b>${esc(l.cabinet)}</b> <span class="mono small muted">${esc(l.id)}</span><br><span class="small muted">${tokens(l.ia_pages_mois)} page(s) lue(s) ce mois-ci</span></p>
+      <div class="field"><label for="pg-plan">Pack</label><select id="pg-plan" name="plan"><option value="">Non précisé</option>${[...plans.map((p) => p.name), 'Sur mesure'].map((n) => `<option ${n === l.plan ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      <div class="field"><label for="pg-pages">Pages IA par mois (vide : sans limite)</label><input id="pg-pages" name="ai_pages" type="number" min="0" step="1" value="${l.ai_pages ?? ''}"></div>
+      <div class="field"><label for="pg-extra">Pages ajoutées pour ce mois seulement</label><input id="pg-extra" name="ai_extra" type="number" min="0" step="1" value="${l.ai_extra || 0}"></div>
+      <p class="small muted">Pris en compte par le cabinet en 10 minutes au plus, sans nouvelle licence. Les documents en attente sont alors lus tout seuls.</p>
+      <div class="row"><span class="spacer"></span><button type="button" data-close>Annuler</button><button class="primary">Enregistrer</button></div></form>`, { width: 480 });
+    const f = m.el.querySelector('form');
+    f.plan.addEventListener('change', () => { if (planOf(f.plan.value)) f.ai_pages.value = planOf(f.plan.value).pages; });
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await vendorApi(`/licenses/${encodeURIComponent(l.id)}`, { method: 'PUT', body: { plan: f.plan.value, ai_pages: f.ai_pages.value === '' ? null : Number(f.ai_pages.value), ai_extra: Number(f.ai_extra.value) || 0 } });
+        m.close();
+        toast('Pages IA enregistrées');
+        renderLicences();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+  }));
   root.querySelector('#lic-new').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     try {
-      const { license } = await vendorApi('/licenses', { method: 'POST', body: { cabinet: f.get('cabinet'), email: f.get('email'), seats: Number(f.get('seats')), months: Number(f.get('months')), notes: f.get('notes'), ai: f.get('ai') === 'on', relay: f.get('relay') === 'on' } });
+      const { license } = await vendorApi('/licenses', { method: 'POST', body: { cabinet: f.get('cabinet'), email: f.get('email'), seats: Number(f.get('seats')), months: Number(f.get('months')), notes: f.get('notes'), plan: f.get('plan'), ai_pages: f.get('ai_pages') === '' ? null : Number(f.get('ai_pages')), ai: f.get('ai') === 'on', relay: f.get('relay') === 'on' } });
       toast(`Licence ${license.id} créée`);
       await renderLicences();
       root.querySelector('#lic-created').innerHTML = `<div class="alert info" style="margin-top:12px">Licence <b>${esc(license.id)}</b> pour ${esc(license.cabinet)} (${license.seats} utilisateur${license.seats > 1 ? 's' : ''}), valable jusqu'au ${fmtDate(license.expires)}.
@@ -830,7 +860,7 @@ function setYear(y, rerender = true) {
 function switchCompany(id) {
   if (!id || id === state.companyId) return;
   if (desk) return desk.open(['clients', 'dossiers', 'ledger'].includes(pageKey(location.hash)) ? '#/dashboard' :
-    location.hash.split('/').slice(0, 2).join('/'), { id });
+    location.hash.split('/').slice(0, 2).join('/'), { id, folder: true });
   state.companyId = id;
   store('ec_company', String(id));
   const page = location.hash.replace(/^#\/?/, '').split('/')[0];
@@ -946,7 +976,7 @@ async function viewDashboard(seq = routeSeq) {
   if (isClient()) return viewClientHome(seq);
   const c = company();
   const year = state.year;
-  const [stats, { documents, ai_ready }, evo, { checks }] = await Promise.all([
+  const [stats, { documents, ai_ready, ai_pages: aiPages }, evo, { checks }] = await Promise.all([
     api(`/companies/${c.id}/stats?year=${year}`),
     api(`/companies/${c.id}/documents?limit=8`),
     api(`/companies/${c.id}/evolution?year=${year}`),
@@ -956,11 +986,11 @@ async function viewDashboard(seq = routeSeq) {
   const d = stats.documents;
   const inQueue = (d.pending || 0) + (d.processing || 0);
   if (seq !== routeSeq) return; // l'utilisateur a changé de page entre-temps
-  const metrics = [
-    ['up', 'Chiffre d’affaires', stats.totals.produits],
-    ['down', 'Charges', stats.totals.charges],
-    ['bank', 'Mouvements bancaires', stats.totals.banque],
-  ];
+  const produits = Number(stats.totals.produits);
+  const charges = Number(stats.totals.charges);
+  const resultat = produits - charges;
+  // Montant signé : vert « + » ou rouge « − » (le signe suit la valeur, jamais la couleur seule).
+  const signed = (n, plus = 'plus', minus = 'minus') => `<span class="${n < 0 ? minus : n > 0 ? plus : ''}">${n < 0 ? '−' : n > 0 ? '+' : ''} ${money(Math.abs(n))} <small>DT</small></span>`;
   main().innerHTML = `
     <div class="page-head dash-head">
       <div><div class="eyebrow">Tableau de bord · Exercice ${year}</div><h1>${esc(c.name)}</h1></div>
@@ -971,12 +1001,13 @@ async function viewDashboard(seq = routeSeq) {
     </div>
     ${ai_ready ? '' : isLocal() ? '<div class="alert warn">La lecture IA est indisponible (licence non valide ou sans IA). Les documents restent en attente.</div>' : '<div class="alert warn">L\'IA n\'est pas encore configurée sur le serveur (variable <b>GEMINI_API_KEY</b> ou <b>ANTHROPIC_API_KEY</b>). Les documents restent en attente.</div>'}
     <div class="kpis financials">
-      ${metrics.map(([symbol, label, value]) => `
-        <div class="card kpi ${symbol === 'up' ? 'hero' : ''}">
-          <div class="label"><span class="symbol ${symbol}">${icon(symbol)}</span>${label}</div>
-          <div class="value">${money(value)} <small>DT</small></div>
-        </div>`).join('')}
+      <div class="card kpi"><div class="label"><span class="symbol up">${icon('up')}</span>Chiffre d’affaires</div><div class="value">${signed(produits)}</div></div>
+      <div class="card kpi"><div class="label"><span class="symbol down">${icon('down')}</span>Charges</div><div class="value">${signed(-charges)}</div></div>
+      <div class="card kpi result ${resultat < 0 ? 'loss' : 'gain'}"><div class="label"><span class="symbol">${icon('etats')}</span>Résultat${resultat ? ` · ${resultat < 0 ? 'perte' : 'bénéfice'}` : ''}</div><div class="value">${signed(resultat)}</div></div>
+      <div class="card kpi bank"><div class="label"><span class="symbol bank">${icon('bank')}</span>Mouvements bancaires</div>
+        <dl class="bank-moves"><div><dt>Débit</dt><dd>${signed(Number(stats.totals.banque_debit))}</dd></div><div><dt>Crédit</dt><dd>${signed(-Number(stats.totals.banque_credit))}</dd></div></dl></div>
     </div>
+    ${entryProgress(evo.saisie || [], year)}
     <div class="summary-grid">
       <section class="card monthly">
         <div class="block-heading"><h2>Activité mensuelle</h2><span class="muted small">En DT</span></div>
@@ -1024,10 +1055,49 @@ async function viewDashboard(seq = routeSeq) {
   main().querySelectorAll('[data-status]').forEach((link) => {
     link.onclick = () => { docFilter = link.dataset.status; };
   });
-  bindUpload(() => viewDashboard());
+  main().querySelectorAll('[data-progress]').forEach((link) => {
+    link.onclick = () => {
+      const [journal, month] = link.dataset.progress.split('|');
+      Object.assign(period, { preset: 'custom', from: `${month}-01`, to: `${month}-${daysIn(month)}`, journal });
+    };
+  });
+  aiQuotaPopup(aiPages?.forfait);
+  bindUpload(() => viewDashboard().then(() => aiQuotaPopup(aiPages?.forfait, { force: true })));
   bindDocRows();
   if (inQueue) startPolling(viewDashboard, 4000);
   else stopPolling();
+}
+
+// Jusqu'à quel mois chaque type de pièce est saisi : une ligne par journal, une case par mois.
+const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+const MONTHS_SHORT = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
+function entryProgress(saisie, year) {
+  const now = new Date();
+  const current = year < now.getFullYear() ? 13 : year > now.getFullYear() ? 0 : now.getMonth() + 1; // mois en cours
+  const rows = [['ACH', 'Achats', 'balance'], ['VTE', 'Ventes', 'up'], ['BQ', 'Relevés bancaires', 'bank'], ['OD', 'Opérations diverses', 'journal']].map(([journal, label, glyph]) => {
+    const months = Array.from({ length: 12 }, (_, i) => saisie.find((x) => x.journal === journal && Number(x.month) === i + 1) || null);
+    const last = months.findLastIndex(Boolean);
+    // Mois sautés avant le dernier mois saisi (les OD ne sont pas forcément mensuelles).
+    const gaps = journal === 'OD' ? [] : months.map((m, i) => (!m && i < last ? i : -1)).filter((i) => i >= 0);
+    const drafts = months.reduce((a, m) => a + (m?.drafts || 0), 0);
+    const cells = months.map((m, i) => {
+      const id = `${year}-${String(i + 1).padStart(2, '0')}`;
+      const state = m ? (m.drafts ? 'part' : 'ok') : gaps.includes(i) ? 'gap' : i + 1 > current ? 'future' : 'none';
+      const text = `${label}, ${MONTHS[i]} ${year} : ${m ? `${plural(m.n, 'écriture')}${m.drafts ? `, dont ${m.drafts} à valider` : ''}` : 'rien de saisi'}`;
+      const inner = `<i class="${state}">${m ? (m.drafts ? '!' : '✓') : state === 'gap' ? '?' : ''}</i>`;
+      return m ? `<a href="#/journal" data-progress="${journal}|${id}" title="${esc(text)}" aria-label="${esc(text)}">${inner}</a>` : `<span title="${esc(text)}">${inner}</span>`;
+    }).join('');
+    return `<div class="prog-row">
+      <div class="prog-name"><span class="symbol ${journal.toLowerCase()}">${icon(glyph)}</span><div><b>${label}</b>
+        <div class="small ${gaps.length ? 'prog-gap' : 'muted'}">${last < 0 ? 'Rien de saisi' : gaps.length ? `Manque : ${gaps.slice(0, 3).map((i) => MONTHS[i]).join(', ')}${gaps.length > 3 ? '…' : ''}` : drafts ? `${drafts} à valider` : 'Tout est validé'}</div></div></div>
+      <div class="prog-cells">${cells}</div>
+      <div class="prog-until">${last < 0 ? '<span class="muted">—</span>' : `<span class="small muted">jusqu'à</span> <b>${MONTHS[last]}</b>`}</div></div>`;
+  }).join('');
+  return `<section class="card entry-progress">
+    <div class="block-heading"><h2>Avancement de la saisie ${year}</h2>
+      <div class="prog-key small muted"><span><i class="ok">✓</i>Validé</span><span><i class="part">!</i>À valider</span><span><i class="gap">?</i>Mois manquant</span></div></div>
+    <div class="prog-row prog-months" aria-hidden="true"><div></div><div class="prog-cells">${MONTHS_SHORT.map((m, i) => `<span class="${i + 1 === current ? 'now' : ''}">${m}</span>`).join('')}</div><div></div></div>
+    ${rows}</section>`;
 }
 
 // Rafraîchissement automatique pendant que l'IA lit des documents. Une seule
@@ -1274,7 +1344,7 @@ function documentsTable(documents) {
           ? `<div class="small muted">⏳ Nouvel essai automatique dans quelques minutes (${esc(d.error)})</div>`
           : `<div class="small" style="color:var(--danger)">${esc(d.error)}</div>`) : ''}</td>
         <td class="small">${esc(DOC_TYPE_LABELS[d.doc_type] || (d.status === 'pending' || d.status === 'processing' ? '…' : ''))}</td>
-        <td>${badge(d.status)}</td>
+        <td>${docBadge(d)}</td>
       </tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -1285,6 +1355,45 @@ function bindDocRows() {
 }
 
 let docFilter = '';
+
+// --- Pages IA : compteur et forfait ---------------------------------------------
+const plural = (n, word) => `${new Intl.NumberFormat('fr-FR').format(n)} ${word}${n > 1 ? 's' : ''}`;
+const nextMonth = () => { const d = new Date(); return fmtDate(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString().slice(0, 10)); };
+// Barre « pages lues / forfait », avec l'alerte à 80 % puis au blocage.
+function pagesMeter(f) {
+  const pct = f.limit ? Math.min(100, Math.round((f.used / f.limit) * 100)) : 100;
+  const level = f.exhausted ? 'full' : pct >= 80 ? 'high' : '';
+  return `<div class="pages-meter ${level}" role="meter" aria-label="Pages IA ce mois" aria-valuemin="0" aria-valuemax="${f.limit}" aria-valuenow="${f.used}"><i style="width:${pct}%"></i></div>`;
+}
+function aiPagesCard(p) {
+  if (!p) return '';
+  const f = p.forfait;
+  if (!f || f.limit === null) {
+    return `<div class="card pages-card"><span class="symbol reading">${icon('documents')}</span>
+      <div><b>Pages lues par l'IA</b><div class="small muted">${plural(p.dossier, 'page')} pour ce dossier, dont ${p.dossier_month} ce mois-ci · cabinet : ${plural(p.cabinet_month, 'page')} ce mois-ci</div></div></div>`;
+  }
+  const left = Math.max(0, f.limit - f.used);
+  return `<div class="card pages-card"><span class="symbol reading">${icon('documents')}</span>
+    <div class="pages-body"><div class="row"><b>Pages lues par l'IA ce mois</b><span class="spacer"></span><b class="pages-count">${new Intl.NumberFormat('fr-FR').format(f.used)} / ${new Intl.NumberFormat('fr-FR').format(f.limit)}</b></div>
+      ${pagesMeter(f)}
+      <div class="small muted">${f.exhausted ? `Forfait atteint : la lecture par l'IA est arrêtée jusqu'au ${nextMonth()}, ou dès que l'éditeur ajoute des pages.` : `Reste ${plural(left, 'page')} pour tout le cabinet`}
+        · ce dossier : ${plural(p.dossier, 'page')}, dont ${p.dossier_month} ce mois-ci</div></div></div>`;
+}
+// Forfait atteint : message affiché une fois par jour, et à chaque nouvel envoi de documents.
+function aiQuotaPopup(f, { force = false } = {}) {
+  if (!f?.exhausted || document.querySelector('.modal-backdrop')) return false;
+  const key = `${new Date().toISOString().slice(0, 10)}|${f.limit}`;
+  if (!force && store('ec_ai_quota_seen') === key) return false;
+  store('ec_ai_quota_seen', key);
+  const m = openModal('Forfait de pages IA atteint', `<div class="modal-pad">
+    <p>${f.limit === null ? 'Votre cabinet a utilisé toutes ses pages IA du mois.' : `Votre cabinet a utilisé <b>${plural(f.used, 'page')} IA</b> sur les <b>${new Intl.NumberFormat('fr-FR').format(f.limit)}</b> de ce mois${f.plan ? ` (Pack ${esc(f.plan)})` : ''}.`}</p>
+    <p>L'IA ne lit plus les documents. Ceux que vous importez restent « En attente » : rien n'est perdu, et vous pouvez toujours saisir les écritures à la main.</p>
+    <p>La lecture reprend toute seule le <b>${nextMonth()}</b>, ou dès que l'éditeur ajoute des pages à votre licence. Aucune nouvelle clé n'est nécessaire.</p>
+    <div class="row"><span class="spacer"></span>${isCabinetAdmin() ? '<a class="btn" href="#/licence" data-close>Voir ma licence</a>' : ''}<button class="primary" data-close>J'ai compris</button></div></div>`, { width: 520 });
+  m.el.querySelector('button.primary').focus();
+  return true;
+}
+
 // Compteur des documents importés du dossier : total, par type, ce mois-ci.
 function docCounters(counts) {
   const sum = (f, k = 'n') => counts.filter(f).reduce((a, x) => a + x[k], 0);
@@ -1303,8 +1412,16 @@ function docCounters(counts) {
 
 async function viewDocuments(seq = routeSeq) {
   const c = company();
-  const { documents, counts = [] } = await api(`/companies/${c.id}/documents?limit=300${docFilter ? `&status=${docFilter}` : ''}`);
-  const filters = [['', 'Tous'], ['review', 'À vérifier'], ['pending', 'En attente'], ['processing', 'En cours'], ['done', 'Comptabilisés'], ['duplicate', 'Doublons'], ['error', 'Erreurs']];
+  const { documents, counts = [], ai_pages: aiPages } = await api(`/companies/${c.id}/documents?limit=300${docFilter ? `&status=${docFilter}` : ''}`);
+  const isTodo = (x) => ['review', 'pending', 'processing', 'error'].includes(x.status);
+  // [valeur, libellé, lignes comptées]
+  const filters = [['', 'Tous', () => true], ['todo', 'Reste à faire', isTodo],
+    ...(isClient() ? [['done', 'Comptabilisés', (x) => x.status === 'done']] : [
+      ['done_agent', 'Comptabilisés par agent', (x) => x.done_by === 'agent'], ['done_ia', 'Comptabilisés avec IA', (x) => x.done_by === 'ia']]),
+    ...[['review', 'À vérifier'], ['pending', 'En attente'], ['processing', 'En cours'], ['error', 'Erreurs'], ['duplicate', 'Doublons']]
+      .map(([v, l]) => [v, l, (x) => x.status === v])];
+  // Arrivée depuis le tableau de bord avec « Comptabilisés » : les deux ensemble.
+  if (docFilter === 'done' && !isClient()) filters.splice(2, 0, ['done', 'Tous les comptabilisés', (x) => x.status === 'done']);
   if (seq !== routeSeq) return;
   main().innerHTML = `
     <div class="page-head"><h1>Documents</h1><span class="spacer"></span>
@@ -1312,18 +1429,20 @@ async function viewDocuments(seq = routeSeq) {
       <button id="docs-export">⬇ Exporter la liste</button></div>
     ${closedBanner('Les documents datés de cette année ne seront plus passés en écriture')}
     ${docCounters(counts)}
+    ${aiPagesCard(aiPages)}
     ${uploadCard()}
     <div class="card" style="margin-top:16px">
-      <div class="row" style="margin-bottom:10px">${filters.map(([v, l]) => {
-        const n = counts.filter((x) => !v || x.status === v).reduce((a, x) => a + x.n, 0);
+      <div class="row doc-filters" style="margin-bottom:10px" role="group" aria-label="Filtrer par statut">${filters.map(([v, l, match]) => {
+        const n = counts.filter(match).reduce((a, x) => a + x.n, 0);
         return `<button class="${docFilter === v ? 'primary' : ''}" data-filter="${v}" aria-pressed="${docFilter === v}">${l} <span class="count-chip">${n}</span></button>`;
       }).join('')}
         ${!isClient() && documents.some((d) => d.status === 'error') ? '<span class="spacer"></span><button id="retry-errors">↻ Relancer les documents en erreur</button>' : ''}</div>
       ${documentsTable(documents)}
     </div>`;
   main().querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { docFilter = b.dataset.filter; viewDocuments(); }));
-  bindUpload(() => viewDocuments());
+  bindUpload(() => viewDocuments().then(() => aiQuotaPopup(aiPages?.forfait, { force: true })));
   bindDocRows();
+  aiQuotaPopup(aiPages?.forfait);
   main().querySelector('#docs-rebuild')?.addEventListener('click', async (ev) => {
     if (!confirm('Recalculer les écritures des documents déjà lus avec les règles actuelles (libellé unique, retenues à la source, devises) ?\n\nL\'IA n\'est pas relancée (aucun crédit utilisé). Les documents dont une écriture a été validée par le cabinet (en vert) ne sont pas modifiés.')) return;
     ev.target.disabled = true;
@@ -1338,7 +1457,7 @@ async function viewDocuments(seq = routeSeq) {
     downloadExcel(c.id, {
       filename: `documents-${c.name}`, title: 'Documents reçus', subtitle: `${documents.length} documents`,
       columns: [{ header: 'N°', type: 'int' }, { header: 'Reçu le', type: 'datetime' }, 'Source', 'Type', { header: 'Document', width: 45 }, 'Statut', { header: 'Erreur', width: 40 }],
-      rows: documents.map((d) => [d.id, d.created_at, d.source === 'mobile' ? 'Téléphone' : 'Web', DOC_TYPE_LABELS[d.doc_type] || '', d.summary || d.original_name, STATUS_TEXT[d.status] || d.status, d.error || '']),
+      rows: documents.map((d) => [d.id, d.created_at, d.source === 'mobile' ? 'Téléphone' : 'Web', DOC_TYPE_LABELS[d.doc_type] || '', d.summary || d.original_name, docStatusText(d), d.error || '']),
     }, ev.currentTarget);
   });
   main().querySelector('#retry-errors')?.addEventListener('click', async () => {
@@ -1401,7 +1520,7 @@ async function viewDocument(id) {
     <div class="page-head sticky-head">
       <a href="#/documents" class="btn">← Documents</a>
       <h1>${esc(doc.summary || doc.original_name)}</h1>
-      ${badge(doc.status)}
+      ${docBadge(doc)}
       <span class="spacer"></span>
       ${peekAvailable() ? '<button id="compare-side" title="Garder ce document ouvert et afficher un autre dossier (ou un autre document de ce client) à droite">⧉ Comparer à côté</button>' : ''}
     </div>
@@ -2555,7 +2674,7 @@ async function viewJournal() {
   }).join('');
   main().innerHTML = `
     <div class="page-head"><h1>Écritures comptables</h1><span class="spacer"></span>
-      ${!isClient() ? '<button id="gl-undo" class="ghost" hidden></button><button id="gl-import" title="Reprise : importe un grand livre Excel ou CSV (Axeane, EasyCompta…) en écritures validées">⬆ Importer un grand livre</button><input type="file" id="gl-file" accept=".xlsx,.xls,.csv,.txt" hidden>' : ''}
+      ${!isClient() ? '<button id="gl-undo" class="ghost" hidden></button><button id="gl-import" title="Reprise : importe un grand livre Excel ou CSV en écritures validées">⬆ Importer un grand livre</button><input type="file" id="gl-file" accept=".xlsx,.xls,.csv,.txt" hidden>' : ''}
       <button class="primary" id="new-entry" ${isClosedYear() ? 'disabled title="Exercice clôturé"' : ''}>＋ Nouvelle écriture</button>
       <a class="btn" href="/api/companies/${c.id}/export.xlsx?${qs}" download>⬇ Exporter (Excel)</a></div>
     ${closedBanner()}
@@ -3952,9 +4071,29 @@ async function refreshConfig() {
   if (location.hash === keep) route();
 }
 
+// Forfait choisi par le cabinet : prix, contenu et pages IA du mois.
+function packBlock(l, companies) {
+  const f = l.pages;
+  if (!f) return '';
+  const pack = planOf(f.plan);
+  const nb = (n) => new Intl.NumberFormat('fr-FR').format(n);
+  const dt = (m) => `${nb(m / 1000)} DT`;
+  return `<div class="pack-block">
+    <div class="row"><h3 style="margin:0">${f.plan ? (pack ? `Pack ${esc(f.plan)}` : esc(f.plan)) : 'Forfait'}</h3><span class="spacer"></span>${pack ? `<b>${dt(pack.subscription + pack.training)} / mois</b>` : ''}</div>
+    ${pack ? `<dl class="kv">
+      <dt>Sociétés</dt><dd>${nb(companies)} <span class="muted small">sur ${pack.companies} comprises</span></dd>
+      <dt>Forfait IA</dt><dd>${dt(pack.subscription)}</dd><dt>Apprentissage</dt><dd>${dt(pack.training)}</dd>
+    </dl>` : ''}
+    <div class="row" style="margin-top:10px"><b>Pages IA ce mois</b><span class="spacer"></span><b>${nb(f.used)}${f.limit === null ? '' : ` / ${nb(f.limit)}`}</b></div>
+    ${f.limit === null ? '<p class="small muted">Pas de limite de pages sur cette licence.</p>' : `${pagesMeter(f)}
+    <p class="small muted">${nb(f.quota)} pages comprises${f.extra ? ` + ${nb(f.extra)} ajoutées par l'éditeur ce mois` : ''}. ${f.exhausted ? 'Forfait atteint : la lecture par l\'IA est arrêtée.' : `Reste ${plural(Math.max(0, f.limit - f.used), 'page')}.`} Le compteur repart à zéro le ${nextMonth()}.</p>
+    ${f.exhausted ? '<div class="alert error small">Pour continuer ce mois-ci, contactez l\'éditeur : il ajoute des pages à votre licence, sans nouvelle clé.</div>' : ''}`}
+  </div>`;
+}
+
 async function viewLicence() {
   if (!isLocal()) { main().innerHTML = '<div class="card"><p>La licence ne concerne que la version installée au cabinet.</p></div>'; return; }
-  const { license: l, cloud_url: cloudUrl, version } = await api('/local/license');
+  const { license: l, cloud_url: cloudUrl, version, companies } = await api('/local/license');
   const STATUS = { not_activated: ['review', 'À activer'], valid: ['done', 'Valide'], expired: ['error', 'Expirée'], suspended: ['error', 'Suspendue'], invalid: ['error', 'Clé non reconnue'], missing: ['review', 'Aucune licence'] };
   const [cls, label] = STATUS[l.status] || ['review', l.status];
   main().innerHTML = `
@@ -3970,6 +4109,7 @@ async function viewLicence() {
           <dt>Scan par téléphone</dt><dd>${l.relay ? '✓ compris' : '✕ non compris'}</dd>
           <dt>Dernière vérification</dt><dd>${l.checked_at ? fmtDateTime(l.checked_at) : '<span class="muted">jamais (connexion internet ?)</span>'}</dd>
         </dl>` : ''}
+        ${l.id && l.ai ? packBlock(l, companies) : ''}
         ${l.ok ? '' : `<div class="alert ${l.status === 'missing' ? 'info' : 'error'}" style="margin-top:12px">${esc(l.message || '')} Sans licence valide, la comptabilité reste consultable et exportable, mais rien ne peut être modifié et l'IA ne lit plus les documents.</div>`}
         <p class="small muted" style="margin-top:12px">Le renouvellement est automatique : dès que l'éditeur prolonge la licence, la nouvelle clé arrive ici toute seule (ordinateur connecté à internet).</p>
       </div>
@@ -4098,9 +4238,9 @@ function viewHelp() {
       <li><b>Scan</b> : photographiez le document avec le téléphone (ou déposez un PDF sur le site).</li>
       <li><b>Lecture par l'IA</b> : en arrière-plan, l'IA identifie le type de document, le fournisseur ou le client, la date, le HT, la TVA, le timbre, le TTC, ou chaque ligne du relevé.</li>
       <li><b>Écritures automatiques</b> : le logiciel crée les écritures selon le plan comptable tunisien, toujours équilibrées (total débit = total crédit).</li>
-      <li><b>Contrôle</b> : si tout est cohérent, c'est <span class="badge done">Comptabilisé</span>. En cas de doute (photo floue, totaux qui ne collent pas…), le document passe <span class="badge review">À vérifier</span> avec l'explication.</li>
+      <li><b>Contrôle</b> : si tout est cohérent, c'est <span class="badge done by-ia">Comptabilisé avec IA</span>. Quand une personne du cabinet valide, c'est <span class="badge done">Comptabilisé par agent</span>. En cas de doute (photo floue, totaux qui ne collent pas…), le document passe <span class="badge review">À vérifier</span> avec l'explication.</li>
       <li><b>Apprentissage</b> : si vous corrigez le compte d'un fournisseur, EasyCompta le retient pour ses prochaines factures.</li>
-      <li><b>Plusieurs clients</b> : chaque client a son dossier (page « Mes clients »). Invitez-le avec un lien : il envoie lui-même ses factures depuis son téléphone et ne voit que son dossier.</li>
+      <li><b>Plusieurs clients</b> : chaque client a son dossier (page « Mes clients »).${CLIENT_ACCESS ? ' Invitez-le avec un lien : il envoie lui-même ses factures depuis son téléphone et ne voit que son dossier.' : ' Ses documents, son plan comptable et sa comptabilité sont séparés des autres.'}</li>
       <li><b>Lettrage</b> : chaque paiement trouvé sur un relevé bancaire est relié à sa facture. L'<b>échéancier</b> montre qui vous doit de l'argent et qui vous devez payer.</li>
       <li><b>Immobilisations</b> : un achat de matériel durable est amorti automatiquement sur plusieurs années.</li>
       <li><b>Contrôles</b> : EasyCompta signale les doublons, les relevés manquants, les factures en retard…</li>
@@ -5099,6 +5239,9 @@ function openModal(title, html, { width = 720 } = {}) {
 // --- Mes clients (cabinet) ---------------------------------------------------------------
 
 const SALES_LABEL = { services: 'Prestations de services (705)', marchandises: 'Vente de marchandises (707)', produits: 'Vente de produits fabriqués (701)' };
+// Accès du client à son dossier (lien d'invitation) : masqué pour l'instant. Les liens déjà
+// envoyés continuent de fonctionner. Passer à true pour le remettre.
+const CLIENT_ACCESS = false;
 const clientsFilter = { q: '', only: '' };
 
 function sinceText(date) {
@@ -5154,12 +5297,12 @@ async function viewClients() {
           ${!c.to_review && !c.in_progress && !c.errors && c.documents ? '<span class="badge done">À jour</span>' : ''}
           <span class="muted">${c.documents} document${c.documents > 1 ? 's' : ''}</span>
         </div>
-        <div class="small muted">${sinceText(c.last_document)} · ${c.client_users ? `${c.client_users} accès client` : 'Client pas encore invité'}</div>
+        <div class="small muted">${sinceText(c.last_document)}${!CLIENT_ACCESS ? '' : c.client_users ? ` · ${c.client_users} accès client` : ' · Client pas encore invité'}</div>
         ${data ? cardProgress(c, monthly.get(c.id)) : ''}
         <div class="client-actions">
           <button class="primary small" data-open="${c.id}">Ouvrir ${icon('arrow')}</button>
           <button class="small" data-side="${c.id}" title="Ouvrir à côté du dossier actuel">${icon('split')} À côté</button>
-          <button class="small" data-invite="${c.id}" title="Gérer les accès client">${icon('clients')} Accès</button>
+          ${CLIENT_ACCESS ? `<button class="small" data-invite="${c.id}" title="Gérer les accès client">${icon('clients')} Accès</button>` : ''}
         </div>
       </div>`).join('') || `<div class="card muted">${cabinet.length ? 'Aucun client ne correspond.' : 'Aucun client pour l\'instant : ajoutez le premier.'}</div>`;
     main().querySelectorAll('[data-only]').forEach((b) => {
@@ -5173,7 +5316,7 @@ async function viewClients() {
         month, action: ['saisie','bank','declaration'][task] });
     });
     main().querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => {
-      if (tabFrame) return emitTab('open', { id: Number(b.dataset.open), hash: '#/dashboard' });
+      if (tabFrame) return emitTab('open', { id: Number(b.dataset.open), hash: '#/dashboard', folder: true });
       state.companyId = Number(b.dataset.open);
       store('ec_company', String(state.companyId));
       location.hash = '#/dashboard';
@@ -5243,7 +5386,7 @@ function openClientModal(c) {
       if (isNew) { state.companyId = res.company.id; store('ec_company', String(res.company.id)); }
       m.close();
       toast(isNew ? 'Dossier client créé' : 'Client enregistré');
-      if (isNew) openAccessModal(res.company, true);
+      if (isNew && CLIENT_ACCESS) openAccessModal(res.company, true);
       viewClients();
     } catch (err) { toast(err.message, 'error'); }
   });
@@ -5706,7 +5849,11 @@ async function viewCabinet() {
         <select id="cab-act-user" style="width:auto" aria-label="Filtrer l'activité par utilisateur">
           <option value="">Toute l'équipe</option>
           ${members.map((m) => `<option value="${m.id}" ${String(m.id) === String(cabinetActivityUser) ? 'selected' : ''}>${nameOf(m)}</option>`).join('')}
-        </select></div>
+        </select>
+        <select id="cab-act-days" style="width:auto" aria-label="Période à exporter">
+          <option value="30">30 derniers jours</option><option value="90" selected>90 derniers jours</option><option value="365">12 derniers mois</option><option value="0">Toutes les dates</option>
+        </select>
+        <button id="cab-act-export" title="Journal des activités en Excel, pour l'utilisateur et la période choisis">⬇ Exporter en Excel</button></div>
       ${act.activity.length ? `<div class="table-wrap"><table class="activity-table"><tbody>${act.activity.map((a) => `<tr class="${a.document_id ? 'clickable' : ''}" ${a.document_id ? `data-open-doc="${a.document_id}" data-company="${a.company_id}"` : ''}>
           <td class="small nowrap">${fmtDateTime(a.at)}</td>
           <td><b>${esc(a.who_name)}</b> ${activityText(a)}</td>
@@ -5723,6 +5870,9 @@ async function viewCabinet() {
       toast(`Droits de ${tr.querySelector('b').textContent} enregistrés`);
     } catch (err) { toast(err.message, 'error'); viewCabinet(); }
   }));
+  main().querySelector('#cab-act-export').addEventListener('click', (e) => downloadReport(
+    `/api/cabinet/activity/export.xlsx?days=${main().querySelector('#cab-act-days').value}${cabinetActivityUser ? `&user=${cabinetActivityUser}` : ''}`,
+    e.currentTarget, 'journal-activites.xlsx'));
   main().querySelector('#agent-save')?.addEventListener('click', async () => {
     try {
       await api('/cabinet/agent', { method: 'PUT', body: { level: main().querySelector('input[name=agent-level]:checked')?.value, ai: main().querySelector('#agent-ai').checked } });

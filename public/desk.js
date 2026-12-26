@@ -3,6 +3,9 @@ import { icon } from './interface.js';
 
 const normal = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const pageOf = (hash) => hash.split('/')[1] || 'dashboard';
+// Pages du cabinet, communes à tous les dossiers : leur onglet reste affiché partout.
+const COMMON = ['clients', 'dossiers', 'cabinet', 'aide', 'licence', 'sauvegardes'];
+const AWAKE = 4; // dossiers récents dont les pages restent chargées ; les autres se rechargent au retour
 const themes = ['auto', 'light', 'dark'];
 export function applyTheme(mode) {
   // Les mêmes règles s'appliquent au bureau, aux onglets et au dossier à côté.
@@ -52,8 +55,12 @@ export function createDesk({ state, items, company, can, isClient, store, redraw
   const favorites = new Set(read('favorites'));
   const folded = new Set(read('folded'));
   let recent = read('recent');
+  // Les onglets de tous les dossiers ouverts ; la barre n'affiche que ceux du dossier choisi.
   const tabs = [];
   let active;
+  const visits = new Map(); // dossier → dernier onglet consulté, du plus ancien au plus récent
+  const common = (t) => COMMON.includes(pageOf(t.hash));
+  const shown = (t) => common(t) || t.id === state.companyId;
   const access = (id) => state.companies.find((c) => c.id === id);
   const setCompact = (on) => {
     document.body.classList.toggle('compact-nav', on);
@@ -69,7 +76,7 @@ export function createDesk({ state, items, company, can, isClient, store, redraw
   theme.onchange = () => {
     store('ec_theme', theme.value);
     applyTheme(theme.value);
-    for (const tab of tabs) tab.frame.dispatchEvent(new Event('ec-theme'));
+    for (const tab of tabs) tab.frame?.dispatchEvent(new Event('ec-theme'));
     $('peek-frame')?.dispatchEvent(new Event('ec-theme'));
   };
   const profile = document.querySelector('.desk-head .profile');
@@ -88,17 +95,19 @@ export function createDesk({ state, items, company, can, isClient, store, redraw
       const section = page === 'declaration' ? 'Déclaration' : tab.action === 'bank' ? 'Banque' : 'Saisie';
       name = `${section} · ${tab.context.slice(5)}/${tab.context.slice(0,4)}`;
     }
-    const folder = ['clients','dossiers','cabinet','aide','licence','sauvegardes'].includes(page) ? '' : access(tab.id)?.name;
+    const folder = common(tab) ? '' : access(tab.id)?.name;
     const showYear = tabs.some((other) => other.hash === tab.hash && other.id === tab.id && other.year !== tab.year);
     return [name, showYear && tab.year, folder].filter(Boolean).join(' · ');
   };
   function drawTabs() {
+    const closable = tabs.filter(shown).length > 1;
     $('desk-tabs').innerHTML = tabs.map((t, i) => {
+      if (!shown(t)) return '';
       const title = label(t);
-      t.frame.title = title;
+      if (t.frame) t.frame.title = title;
       return `<div class="desk-tab ${t === active ? 'selected' : ''}">
         <button data-tab="${i}" aria-pressed="${t === active}" title="${esc(title)} · ${t.year}">${icon(t.symbol)}<span>${esc(title)}</span></button>
-        ${tabs.length > 1 ? `<button data-close-tab="${i}" aria-label="Fermer ${esc(title)}">${icon('close')}</button>` : ''}
+        ${closable ? `<button data-close-tab="${i}" aria-label="Fermer ${esc(title)}">${icon('close')}</button>` : ''}
       </div>`;
     }).join('');
     $('desk-tabs').querySelector('.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -113,10 +122,18 @@ export function createDesk({ state, items, company, can, isClient, store, redraw
     active = t;
     profile.open = false;
     menu(false);
-    for (const tab of tabs) tab.frame.hidden = t !== tab;
-    state.companyId = t.id;
+    if (!t.frame) mount(t, { month: t.context, action: t.context && t.action });
+    for (const tab of tabs) if (tab.frame) tab.frame.hidden = t !== tab;
+    // Une page du cabinet ne change pas le dossier choisi.
+    if (!common(t)) state.companyId = t.id;
     state.year = t.year;
-    if (t.id) store('ec_company', String(t.id));
+    if (state.companyId) {
+      const last = common(t) ? visits.get(state.companyId) : t;
+      visits.delete(state.companyId);
+      visits.set(state.companyId, last);
+      rest();
+    }
+    if (state.companyId) store('ec_company', String(state.companyId));
     store('ec_year', String(t.year));
     const page = pageOf(t.hash);
     t.label = items().find(([id]) => id === page)?.[1];
@@ -130,30 +147,59 @@ export function createDesk({ state, items, company, can, isClient, store, redraw
     redraw();
     if (changed) t.frame.dispatchEvent(new Event('ec-active'));
   }
+  // Dossiers laissés de côté depuis longtemps : pages déchargées, onglets gardés. Une saisie
+  // en cours n'est jamais déchargée.
+  function rest() {
+    const recentFolders = new Set([...visits.keys()].slice(-AWAKE));
+    for (const t of tabs) {
+      if (!t.frame || t === active || common(t) || recentFolders.has(t.id) || busy(t)) continue;
+      t.frame.remove();
+      t.frame = null;
+    }
+  }
+  // Revenir à un dossier : ses onglets réapparaissent, sur le dernier consulté.
+  function openFolder(id, hash) {
+    const last = visits.get(id);
+    const own = tabs.filter((t) => t.id === id && !common(t));
+    const back = own.includes(last) ? last : own.at(-1);
+    if (back) activate(back);
+    else open(hash, { id });
+  }
   function open(hash, opts = {}) {
+    if (opts.folder) return openFolder(opts.id, hash);
     const id = opts.id ?? state.companyId;
     const year = opts.year || state.year;
     if (id && !access(id)) return toast('Dossier indisponible', 'error');
     if (!/^#\/[\w-]+(\/[\w.-]*)?$/.test(hash)) hash = '#/' + home();
-    const found = tabs.find((t) => t.hash === hash && t.id === id && t.year === year && t.context === (opts.month || ''));
+    const found = tabs.find((t) => t.hash === hash && (t.id === id || common(t)) && t.year === year && t.context === (opts.month || ''));
     if (found && !opts.duplicate && !opts.action && !opts.status) return activate(found);
+    const tab = { hash, id, year, context: opts.month || '', action: opts.action };
+    tabs.push(tab);
+    mount(tab, opts);
+    activate(tab);
+  }
+  function mount(tab, opts = {}) {
     const frame = document.createElement('iframe');
     frame.className = 'desk-frame';
-    const tab = { frame, hash, id, year, context: opts.month || '', action: opts.action };
-    const query = new URLSearchParams({ tab: '1', company: id || '', year });
+    tab.frame = frame;
+    const query = new URLSearchParams({ tab: '1', company: tab.id || '', year: tab.year });
     for (const k of ['action','month','status']) if (opts[k]) query.set(k, opts[k]);
-    frame.src = `/?${query}${hash}`;
+    frame.src = `/?${query}${tab.hash}`;
     frame.addEventListener('ec-context', ({ detail }) => {
-      if (!tabs.includes(tab)) return;
+      if (!tabs.includes(tab) || tab.frame !== frame) return;
       if (detail.user !== state.user.id) return logout();
       if (detail.companies && active === tab) {
         state.companies = detail.companies;
         for (const old of [...tabs]) {
-          if (old !== tab && old.id && !access(old.id)) remove(old);
+          if (old !== tab && !common(old) && old.id && !access(old.id)) remove(old);
         }
       }
       if (detail.hash !== tab.hash || detail.year !== tab.year) tab.context = '';
+      const moved = detail.id !== tab.id;
       Object.assign(tab, { id: detail.id, year: detail.year, hash: detail.hash });
+      // Page du cabinet : le dossier choisi ne suit que s'il change dans la page (client créé)
+      // ou s'il n'existe plus.
+      if (active === tab && common(tab) && (moved || !access(state.companyId))) state.companyId = detail.id;
       if (active === tab) activate(tab);
     });
     frame.addEventListener('ec-open', ({detail}) => open(detail.hash, detail));
@@ -161,18 +207,17 @@ export function createDesk({ state, items, company, can, isClient, store, redraw
     frame.addEventListener('ec-logout', logout);
     frame.addEventListener('ec-peek', ({detail}) => openPeek(detail));
     frame.addEventListener('ec-content', () => { profile.open = false; });
-    tabs.push(tab);
     $('main').append(frame);
-    activate(tab);
   }
   function remove(t) {
     const i = tabs.indexOf(t);
     if (i < 0) return;
     tabs.splice(i, 1);
-    t.frame.remove();
+    t.frame?.remove();
   }
+  const busy = (t) => t.frame?.contentDocument?.querySelector('.modal-backdrop, [data-unsaved="true"]');
   function safe(t) {
-    return !t.frame.contentDocument?.querySelector('.modal-backdrop, [data-unsaved="true"]') ||
+    return !busy(t) ||
       confirm('Cette page contient une saisie en cours. Quitter cet onglet et perdre les modifications non enregistrées ?');
   }
   $('desk-tabs').onclick = (event) => {
@@ -181,9 +226,11 @@ export function createDesk({ state, items, company, can, isClient, store, redraw
     if (button.hasAttribute('data-tab')) return activate(tabs[button.dataset.tab]);
     const i = Number(button.dataset.closeTab);
     const t = tabs[i];
-    if (!t || tabs.length < 2 || !safe(t)) return;
+    const strip = tabs.filter(shown);
+    if (!t || strip.length < 2 || !safe(t)) return;
+    const next = strip[strip.indexOf(t) + 1] || strip[strip.indexOf(t) - 1];
     remove(t);
-    if (active === t) activate(tabs[Math.min(i, tabs.length - 1)]);
+    if (active === t) activate(next);
     else drawTabs();
   };
   $('reload-tab').onclick = () => {
@@ -299,7 +346,7 @@ export function createDesk({ state, items, company, can, isClient, store, redraw
       for (const client of state.companies) {
         if (!normal([client.name,client.activity,client.matricule_fiscal].join(' ')).includes(q)) continue;
         const page = mode === 'folders' && !['clients','dossiers','cabinet','aide','ledger'].includes(pageOf(active.hash)) && client.role !== 'client' ? pageOf(active.hash) : 'dashboard';
-        add('Dossiers','cabinet',[client.name,client.matricule_fiscal].filter(Boolean).join(' · '),go('#/'+page,{id:client.id}));
+        add('Dossiers','cabinet',[client.name,client.matricule_fiscal].filter(Boolean).join(' · '),() => openFolder(client.id, '#/' + page));
       }
       if (q.length < 2 || !c || isClient() || mode === 'folders') return paint();
       paint('Recherche dans ' + group + '…');

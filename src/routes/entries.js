@@ -439,6 +439,8 @@ entriesRouter.get('/companies/:companyId/stats', loadCompany, async (req, res) =
         COALESCE(sum(CASE WHEN l.account LIKE '6%' THEN l.debit - l.credit END), 0) AS charges,
         COALESCE(sum(CASE WHEN l.account LIKE '7%' THEN l.credit - l.debit END), 0) AS produits,
         COALESCE(sum(CASE WHEN l.account ~ '^53[2-9]' THEN l.debit - l.credit END), 0) AS banque,
+        COALESCE(sum(CASE WHEN l.account ~ '^53[2-9]' THEN l.debit END), 0) AS banque_debit,
+        COALESCE(sum(CASE WHEN l.account ~ '^53[2-9]' THEN l.credit END), 0) AS banque_credit,
         count(DISTINCT e.id)::int AS entries
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
       WHERE e.company_id = $1 AND e.journal <> 'AN' AND date_part('year', e.entry_date) = $2`,
