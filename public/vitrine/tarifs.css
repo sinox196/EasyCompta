@@ -118,6 +118,17 @@
 .askGrid textarea{resize:vertical}
 .askGrid input:focus,.askGrid select:focus,.askGrid textarea:focus{outline:2px solid #47b8ab;outline-offset:0;border-color:#47b8ab}
 .askGrid .trap{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+.consent{display:flex;gap:12px;align-items:flex-start;margin-bottom:16px;padding:14px 16px;border:1px solid #c9dcdf;border-radius:14px;background:white;font-family:Cairo,'Segoe UI',Tahoma,sans-serif;font-size:15px;font-weight:600;line-height:1.75}
+.consent input{flex:none;width:22px;height:22px;margin:3px 0 0;accent-color:var(--sea);cursor:pointer}
+.consent label{cursor:pointer}
+#policyOpen{display:block;margin-top:4px;padding:4px 0;border:0;background:none;color:var(--sea);font:inherit;font-weight:800;text-decoration:underline;text-underline-offset:4px;cursor:pointer}
+#policy{width:min(720px,calc(100vw - 24px));max-height:min(86vh,900px);font-family:Cairo,'Segoe UI',Tahoma,sans-serif}
+.policyText{padding:20px 26px 26px;font-size:16px;line-height:1.85;color:var(--ink)}
+.policyText h3{margin:18px 0 4px;font-family:inherit;font-size:17px;font-weight:800;color:var(--sea)}
+.policyText p,.policyText ul{margin:0 0 8px}
+.policyText ul{padding-inline-start:22px;display:grid;gap:6px}
+.policyText li{display:list-item;font-weight:inherit;font-size:inherit}
+.policyDate{margin-top:18px!important;font-size:14px;color:var(--muted)}
 #askForm .mainBtn{width:100%}
 #askForm .mainBtn[disabled]{opacity:.6;cursor:wait}
 #askMsg:not(:empty){margin-bottom:14px;padding:12px 14px;border-radius:12px;font-size:14px;font-weight:650}

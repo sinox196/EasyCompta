@@ -44,18 +44,16 @@ Var BackupDir
 Var LicenceKey
 Var Updating
 Var Port
-Var hData
 Var hBackup
 Var hKey
 Var PcName
-Var OldDataDir
 
 !define MUI_WELCOMEPAGE_TITLE "Bienvenue dans l'installation d'EasyCompta"
 !define MUI_WELCOMEPAGE_TEXT "EasyCompta va être installé sur cet ordinateur : la comptabilité de vos dossiers reste chez vous, dans le dossier de votre choix.$\r$\n$\r$\nGardez à portée de main la clé de licence reçue de l'éditeur (elle commence par EC1.). Une connexion internet est nécessaire pour l'activer.$\r$\n$\r$\nCliquez sur Suivant pour continuer."
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_PAGE_HEADER_TEXT "Dossier d'installation"
 !define MUI_PAGE_HEADER_SUBTEXT "Où installer le programme EasyCompta ?"
-!define MUI_DIRECTORYPAGE_TEXT_TOP "Le programme EasyCompta sera installé dans ce dossier. Vos données comptables seront rangées à part (étape suivante)."
+!define MUI_DIRECTORYPAGE_TEXT_TOP "Le programme EasyCompta sera installé dans ce dossier. Vos dossiers clients seront rangés à part (étape suivante)."
 !insertmacro MUI_PAGE_DIRECTORY
 Page custom DataPage DataPageLeave
 Page custom LicencePage LicencePageLeave
@@ -89,7 +87,6 @@ Function .onInit
   ${If} $0 != ""
     StrCpy $Port $0
   ${EndIf}
-  StrCpy $OldDataDir $DataDir
   ${If} $DataDir != ""
     StrCpy $Updating "1"
   ${Else}
@@ -100,45 +97,33 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
-; --- Page « Données et sauvegardes » ------------------------------------------------
+; --- Page « Dossier de vos clients » ---------------------------------------------------
+; Un seul dossier à choisir : celui des clients et des sauvegardes. La base de travail reste sur
+; ce PC (C:\EasyCompta\Donnees) : sur une clé USB ou un dossier synchronisé, elle s'abîmerait.
 
 Function DataPage
-  !insertmacro MUI_HEADER_TEXT "Données et sauvegardes" "Où ranger la comptabilité et ses sauvegardes ?"
+  !insertmacro MUI_HEADER_TEXT "Dossier de vos clients" "Où ranger la comptabilité de vos clients ?"
   nsDialogs::Create 1018
   Pop $0
-  ${NSD_CreateLabel} 0 0 100% 24u "Dossier des données : toute la comptabilité de vos dossiers (base de données). Choisissez un disque avec de la place."
+  ${NSD_CreateLabel} 0 0 100% 42u "EasyCompta y crée un dossier par client (balance, grand livre, écritures, états financiers, déclarations et documents) et le tient à jour tout seul à chaque modification. La sauvegarde complète de chaque jour y est aussi."
   Pop $0
-  ${NSD_CreateText} 0 26u 76% 13u "$DataDir"
-  Pop $hData
-  ${NSD_CreateButton} 78% 25u 22% 15u "Parcourir…"
-  Pop $0
-  ${NSD_OnClick} $0 BrowseData
-  ${NSD_CreateLabel} 0 52u 100% 32u "Dossier des sauvegardes : une sauvegarde complète y est faite chaque jour. De préférence un disque externe, une clé USB ou un dossier synchronisé (OneDrive, Google Drive…)."
-  Pop $0
-  ${NSD_CreateText} 0 86u 76% 13u "$BackupDir"
+  ${NSD_CreateText} 0 48u 76% 13u "$BackupDir"
   Pop $hBackup
-  ${NSD_CreateButton} 78% 85u 22% 15u "Parcourir…"
+  ${NSD_CreateButton} 78% 47u 22% 15u "Parcourir…"
   Pop $0
   ${NSD_OnClick} $0 BrowseBackup
+  ${NSD_CreateLabel} 0 72u 100% 26u "De préférence un disque externe, une clé USB ou un dossier synchronisé (OneDrive, Google Drive…) : vos dossiers sont à l'abri si ce PC tombe en panne."
+  Pop $0
   ${If} $Updating == "1"
-    ${NSD_CreateLabel} 0 112u 100% 20u "Mise à jour : vos données actuelles sont gardées."
+    ${NSD_CreateLabel} 0 108u 100% 20u "Mise à jour : vos données actuelles sont gardées."
     Pop $0
   ${EndIf}
   nsDialogs::Show
 FunctionEnd
 
-Function BrowseData
-  ${NSD_GetText} $hData $0
-  nsDialogs::SelectFolderDialog "Dossier des données EasyCompta" "$0"
-  Pop $0
-  ${If} $0 != "error"
-    ${NSD_SetText} $hData "$0"
-  ${EndIf}
-FunctionEnd
-
 Function BrowseBackup
   ${NSD_GetText} $hBackup $0
-  nsDialogs::SelectFolderDialog "Dossier des sauvegardes EasyCompta" "$0"
+  nsDialogs::SelectFolderDialog "Dossier de vos clients" "$0"
   Pop $0
   ${If} $0 != "error"
     ${NSD_SetText} $hBackup "$0"
@@ -146,30 +131,23 @@ Function BrowseBackup
 FunctionEnd
 
 Function DataPageLeave
-  ${NSD_GetText} $hData $DataDir
   ${NSD_GetText} $hBackup $BackupDir
-  ${If} $DataDir == ""
-  ${OrIf} $BackupDir == ""
-    MessageBox MB_ICONEXCLAMATION "Choisissez le dossier des données et celui des sauvegardes."
+  ${If} $BackupDir == ""
+    MessageBox MB_ICONEXCLAMATION "Choisissez le dossier de vos clients."
     Abort
   ${EndIf}
-  ${If} $DataDir == $BackupDir
-    MessageBox MB_ICONEXCLAMATION "Les sauvegardes doivent être dans un autre dossier que les données."
-    Abort
-  ${EndIf}
-  ${If} $Updating == "1"
-  ${AndIf} $DataDir != $OldDataDir
-    MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "Vous changez le dossier des données.$\r$\n$\r$\nLa comptabilité actuelle reste dans $OldDataDir et EasyCompta démarrera avec un dossier vide (vous pourrez restaurer une sauvegarde depuis le menu Sauvegardes).$\r$\n$\r$\nContinuer ?" IDYES +2
+  ${If} $BackupDir == $DataDir
+    MessageBox MB_ICONEXCLAMATION "Ce dossier est réservé au fonctionnement d'EasyCompta. Choisissez-en un autre."
     Abort
   ${EndIf}
   CreateDirectory "$DataDir"
   CreateDirectory "$BackupDir"
   ${IfNot} ${FileExists} "$DataDir\*.*"
-    MessageBox MB_ICONEXCLAMATION "Impossible de créer le dossier des données : $DataDir"
+    MessageBox MB_ICONEXCLAMATION "Impossible de créer le dossier : $DataDir"
     Abort
   ${EndIf}
   ${IfNot} ${FileExists} "$BackupDir\*.*"
-    MessageBox MB_ICONEXCLAMATION "Impossible de créer le dossier des sauvegardes : $BackupDir"
+    MessageBox MB_ICONEXCLAMATION "Impossible de créer le dossier : $BackupDir"
     Abort
   ${EndIf}
 FunctionEnd

@@ -13,6 +13,7 @@ import { lockDataDir } from './lock.js';
 const { Pool } = pg;
 
 export const DATA_DIR = process.env.DATABASE_URL ? null : process.env.EC_DATA_DIR || null;
+const MEMORY = DATA_DIR === 'memory://'; // copie de travail du fil backup-files-worker.js
 
 if (!process.env.DATABASE_URL && !DATA_DIR) {
   console.error(
@@ -47,9 +48,24 @@ function asPg(r) {
   return { rows: r.rows, rowCount: r.affectedRows ?? r.rows.length, fields: r.fields };
 }
 
+// Prévient quand la comptabilité change (dossiers des clients, voir backup-files.js).
+let listener = null;
+export const onDataChange = (fn) => { listener = fn; };
+const TRACKED = /\b(companies|documents|document_pages|entries|entry_lines|accounts|declarations|declaration_mappings|closed_years|immobilisations)\b/i;
+async function liteQuery(db, text, params) {
+  const r = await db.query(text, params);
+  if (listener && r.affectedRows > 0 && TRACKED.test(text)) txStore.exit(listener); // hors de la transaction en cours
+  return asPg(r);
+}
+
 export const dbFile = () => (DATA_DIR ? path.join(DATA_DIR, 'base') : null);
 
 async function openLite() {
+  if (MEMORY) {
+    const { PGlite } = await import('@electric-sql/pglite');
+    lite = await PGlite.create({ parsers: { 20: (v) => v } });
+    return lite;
+  }
   await lockDataDir(DATA_DIR); // jamais deux programmes sur la même base
   const { PGlite } = await import('@electric-sql/pglite');
   fs.mkdirSync(dbFile(), { recursive: true });
@@ -98,18 +114,17 @@ export const liteDb = () => getLite();
 export async function query(text, params) {
   if (!DATA_DIR) return pool.query(text, params);
   const tx = txStore.getStore();
-  if (tx) return asPg(await tx.query(text, params));
-  const db = await getLite();
-  return asPg(await db.query(text, params));
+  if (tx) return liteQuery(tx, text, params);
+  return liteQuery(await getLite(), text, params);
 }
 
 export async function withTransaction(fn) {
   if (DATA_DIR) {
     const current = txStore.getStore();
-    if (current) return fn({ query: async (text, params) => asPg(await current.query(text, params)) });
+    if (current) return fn({ query: (text, params) => liteQuery(current, text, params) });
     const db = await getLite();
     return db.transaction((tx) => {
-      const client = { query: async (text, params) => asPg(await tx.query(text, params)) };
+      const client = { query: (text, params) => liteQuery(tx, text, params) };
       return txStore.run(tx, () => fn(client));
     });
   }
@@ -559,6 +574,10 @@ MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS license_requests (
    status     TEXT NOT NULL DEFAULT 'new',
    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
  )`);
+
+// Accord donné avec la demande : politique de protection des données acceptée (version) et date.
+MIGRATIONS.push(`ALTER TABLE license_requests ADD COLUMN IF NOT EXISTS consent_version TEXT`);
+MIGRATIONS.push(`ALTER TABLE license_requests ADD COLUMN IF NOT EXISTS consent_at TIMESTAMPTZ`);
 
 // Pages IA : forfait choisi par le cabinet, pages comprises par mois (NULL : sans limite) et
 // pages ajoutées pour un mois. Changés par l'éditeur sans nouvelle clé de licence.

@@ -6,7 +6,8 @@ import path from 'node:path';
 import { DATA_DIR, liteDb, replaceDb, migrate } from './db.js';
 import { getSetting, setSetting, loadLicense } from './local.js';
 import { setSessionsNotBefore } from './auth.js';
-import { exportFiles, stopFiles } from './backup-files.js';
+import { randomUUID } from 'node:crypto';
+import { filesChanged, idle, stopFiles, watchFiles } from './backup-files.js';
 
 export const BACKUPS = Boolean(DATA_DIR);
 const KEEP_DAYS = 60;
@@ -26,6 +27,7 @@ export async function setBackupDir(dir) {
     throw Object.assign(new Error(`Dossier inaccessible en écriture : ${d}`), { status: 400 });
   }
   await setSetting('backup_dir', d);
+  filesChanged();
   return d;
 }
 
@@ -111,27 +113,26 @@ export async function restoreBackup(name) {
   // Licence, activation et dossier de sauvegarde : ceux de cette installation, pas ceux
   // de la sauvegarde (restauration sur un nouvel ordinateur, licence renouvelée depuis…).
   for (const [k, v] of Object.entries(keep)) await setSetting(k, v);
+  await setSetting('files_reads', randomUUID()); // dossiers des clients : tout relire
+  filesChanged();
   const now = Date.now();
   await setSetting('sessions_not_before', now);
   setSessionsNotBefore(now);
   await loadLicense();
 }
 
-/** Dossier « Excel et PDF », à côté des sauvegardes. */
-export const updateFiles = async () => exportFiles(await backupDir());
-
-// Une sauvegarde par jour : vérification toutes les heures (et 2 minutes après le démarrage).
+// Une sauvegarde par jour : vérification toutes les heures (et 2 minutes après le démarrage). La
+// base ne répond pas pendant la copie (quelques secondes) : on attend une pause dans la saisie.
 export function startBackups() {
   if (!BACKUPS) return;
   const check = async () => {
-    const today = async (key) => {
-      const last = await getSetting(key);
-      return Boolean(last) && new Date(last).toDateString() === new Date().toDateString();
-    };
-    if (!await today('backup_last')) await backupNow();
-    if (!await today('files_last')) await updateFiles();
+    const last = await getSetting('backup_last');
+    if (last && new Date(last).toDateString() === new Date().toDateString()) return;
+    await idle();
+    await backupNow();
   };
-  const run = () => check().catch((err) => console.error('[sauvegarde] échec :', err.message));
-  setTimeout(run, Number(process.env.BACKUP_FIRST_MS) || 2 * 60 * 1000);
+  let busy = null;
+  const run = () => { busy ||= check().catch((err) => console.error('[sauvegarde] échec :', err.message)).finally(() => { busy = null; }); };
+  setTimeout(() => { run(); watchFiles(backupDir); }, Number(process.env.BACKUP_FIRST_MS) || 2 * 60 * 1000);
   setInterval(run, 60 * 60 * 1000);
 }

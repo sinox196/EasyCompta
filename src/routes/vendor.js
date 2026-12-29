@@ -111,6 +111,7 @@ async function aiCosts() {
 
 // --- Demandes de licence (formulaire public de /decouvrir) ---------------------------
 const PLANS = ['Starter', 'Pro', 'Business', 'Premium', 'Sur devis'];
+const POLICY = /^\d{4}-\d{2}-\d{2}$/; // version de la politique affichée (public/decouvrir.html)
 const requestHits = new Map();
 const clip = (v, n) => String(v ?? '').trim().slice(0, n);
 vendorRouter.post('/public/license-requests', async (req, res) => {
@@ -129,11 +130,12 @@ vendorRouter.post('/public/license-requests', async (req, res) => {
   if (!row.cabinet) return res.status(400).json({ error: 'Indiquez le nom du cabinet.' });
   if (!/^\S+@\S+\.\S+$/.test(row.email)) return res.status(400).json({ error: 'Adresse e-mail invalide.' });
   if (!/^[+\d][\d\s.-]{6,}$/.test(row.phone)) return res.status(400).json({ error: 'Numéro de téléphone invalide.' });
+  if (!POLICY.test(b.consent || '')) return res.status(400).json({ error: 'Acceptez la politique de protection des données pour envoyer la demande.' });
   hits.push(now);
   requestHits.set(req.ip, hits);
   await query(
-    `INSERT INTO license_requests (cabinet, name, email, phone, city, plan, users, message) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-    [row.cabinet, row.name, row.email, row.phone, row.city, row.plan, row.users, row.message]
+    `INSERT INTO license_requests (cabinet, name, email, phone, city, plan, users, message, consent_version, consent_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now())`,
+    [row.cabinet, row.name, row.email, row.phone, row.city, row.plan, row.users, row.message, b.consent]
   );
   console.log(`[licences] nouvelle demande de licence (${row.plan || 'forfait non précisé'})`);
   res.json({ ok: true });

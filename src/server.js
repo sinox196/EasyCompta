@@ -30,11 +30,13 @@ import { lockDataDir } from './lock.js';
 import { LOCAL, loadLicense, licenseGuard, ensureLicenseAdmin } from './local.js';
 import { startRelayClient, importInstallerLicense } from './relay-client.js';
 import { startBackups } from './backup.js';
+import { haltFiles, trackActivity } from './backup-files.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(here, '..', 'public');
 
 const app = express();
+if (DATA_DIR) app.use(trackActivity);
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
 // Passerelle IA des installations au cabinet : corps relayé tel quel (avant le JSON).
@@ -199,6 +201,7 @@ async function stop(reason) {
   stopping = true;
   console.log(`Arrêt d'EasyCompta (${reason})`);
   const t = setTimeout(() => process.exit(0), 10000);
+  haltFiles();
   try {
     await closeDb();
   } finally {

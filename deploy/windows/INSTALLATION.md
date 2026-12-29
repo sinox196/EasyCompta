@@ -14,9 +14,8 @@ Un seul fichier : **EasyCompta-Setup-1.0.36.exe**. Il contient tout le nécessai
 
 1. Double-cliquez sur **EasyCompta-Setup-1.0.36.exe** et acceptez la demande d'autorisation de Windows.
 2. **Dossier d'installation** : vous pouvez laisser la valeur proposée.
-3. **Données et sauvegardes** : utilisez les boutons **Parcourir…** pour choisir deux dossiers.
-   - **Dossier des données** : c'est là qu'est toute la comptabilité (par défaut `C:\EasyCompta\Donnees`).
-   - **Dossier des sauvegardes** : une sauvegarde complète y est faite chaque jour. Choisissez de préférence un disque externe, une clé USB ou un dossier synchronisé (OneDrive, Google Drive…).
+3. **Dossier de vos clients** : un seul dossier à choisir avec **Parcourir…**. EasyCompta y crée un dossier par client, tenu à jour tout seul, et y fait la sauvegarde complète de chaque jour. Choisissez de préférence un disque externe, une clé USB ou un dossier synchronisé (OneDrive, Google Drive…).
+   - La base de travail d'EasyCompta reste sur le PC, dans `C:\EasyCompta\Donnees` (ou dans le dossier déjà utilisé, pour une mise à jour).
 4. **Clé de licence** : collez la clé ou cliquez sur **Ouvrir le fichier licence…**, puis cliquez sur **Suivant**. La clé est vérifiée et activée pour cet ordinateur.
    - « déjà activée sur un autre ordinateur » : la clé a déjà servi ailleurs. Contactez l'éditeur.
    - « pas de connexion » : vérifiez internet, puis cliquez à nouveau sur **Suivant**.
@@ -45,13 +44,13 @@ Le scan des factures par téléphone fonctionne même hors du cabinet, grâce au
 
 ## Sauvegardes
 
-- Une sauvegarde automatique est faite chaque jour. Les 60 derniers jours sont gardés.
+- Une sauvegarde automatique est faite chaque jour, pendant une pause dans la saisie. Les 60 derniers jours sont gardés.
 - Le menu **💾 Sauvegardes** permet de :
   - changer de dossier ;
   - faire une sauvegarde tout de suite ;
   - télécharger une sauvegarde ;
   - **restaurer** une sauvegarde (une copie de l'état actuel est faite avant).
-- À côté des sauvegardes, le dossier **Excel et PDF** s'ouvre sans EasyCompta : par société, balance, grand livre avec lettrage et écritures en Excel, états financiers et déclarations en PDF, et les documents. Il ne sert pas à restaurer : seuls les fichiers `.tar.gz` le permettent.
+- Dans le même dossier, **Clients** contient un dossier par client, à ouvrir sans EasyCompta : balance, grand livre avec lettrage et écritures en Excel, états financiers et déclarations en PDF, et les documents. Chaque modification y est reportée automatiquement, sans ralentir EasyCompta. Ce dossier ne sert pas à restaurer : seuls les fichiers `.tar.gz` le permettent.
 - Copiez de temps en temps une sauvegarde hors du cabinet.
 
 ## Mise à jour

@@ -167,6 +167,11 @@
             <label class="trap" aria-hidden="true">Site web<input name="website" tabindex="-1" autocomplete="off"></label>
             <label class="wide">Message<textarea name="message" rows="4" maxlength="2000" placeholder="Nombre de sociétés suivies, logiciel actuel, questions…"></textarea></label>
           </div>
+          <div class="consent" lang="ar" dir="rtl">
+            <input type="checkbox" id="consent" name="consent" value="2026-12-29" required>
+            <div><label for="consent">اطّلعت على سياسة حماية المعطيات الشخصية والسرية، وأوافق صراحةً على معالجة معطياتي طبقا للقانون الأساسي عدد 63 لسنة 2004 المؤرخ في 27 جويلية 2004.</label>
+              <button type="button" id="policyOpen">قراءة السياسة كاملة</button></div>
+          </div>
           <div id="askMsg" role="status" aria-live="polite"></div>
           <button class="btn mainBtn" type="submit">Envoyer la demande <i data-i="arrow"></i></button>
         </form>
@@ -174,6 +179,33 @@
     </section>
   </main>
   <footer><div class="wrap"><a href="#accueil"><img class="logo" src="/brand/logo-light.png" alt="EasyCompta" width="900" height="144" loading="lazy"></a><a href="#modules">Fonctionnalités</a><a href="#installation">Installation</a><a href="#tarifs">Tarifs</a><a href="#askForm">Essayer gratuitement</a><span>© EasyCompta 2026</span></div></footer>
+  <dialog id="policy" lang="ar" dir="rtl" aria-labelledby="policyTitle">
+    <div class="dialogTop"><b id="policyTitle">سياسة حماية المعطيات الشخصية والسرية</b><button class="circle" data-close aria-label="إغلاق"><i data-i="close"></i></button></div>
+    <div class="policyText">
+      <p>تُضبط هذه السياسة طبقا للقانون الأساسي عدد 63 لسنة 2004 المؤرخ في 27 جويلية 2004 المتعلق بحماية المعطيات الشخصية. المسؤول عن المعالجة هو ناشر تطبيقة <bdi>EasyCompta</bdi> (<bdi>easycompta.org</bdi>).</p>
+      <h3>1. المعطيات التي نجمعها في هذه الاستمارة</h3>
+      <p>اسم المكتب والبريد الإلكتروني ورقم الهاتف، وهي ضرورية لمعالجة الطلب. أما اسمكم والمدينة والباقة والرسالة فهي اختيارية.</p>
+      <h3>2. الغرض منها</h3>
+      <p>الاتصال بكم، ومعالجة طلبكم، وإعداد رخصتكم ومتابعة اشتراككم. لا نبيع معطياتكم ولا نستعملها لغرض آخر.</p>
+      <h3>3. محاسبتكم ومعطيات حرفائكم</h3>
+      <p>تبقى المحاسبة محفوظة في حاسوب مكتبكم. ولا يغادره إلا ما يلي:</p>
+      <ul>
+        <li><b>القراءة بالذكاء الاصطناعي:</b> تُرسل الوثيقة والبيانات اللازمة لقراءتها عبر خادمنا إلى مزوّد خدمة الذكاء الاصطناعي. ولا يحتفظ خادمنا إلا بعدد الصفحات وحجم الاستعمال.</li>
+        <li><b>التصوير بالهاتف:</b> تمرّ الصفحات عبر خادمنا، وتُحذف منه بمجرد وصولها إلى حاسوبكم، وفي كل الأحوال بعد 30 يوما.</li>
+        <li><b>التثبت من الرخصة وربط الهاتف:</b> يتلقى خادمنا اسم الحاسوب، وعدد المستعملين، وأسماء ملفات الحرفاء وحساباتهم البنكية كما وردت في مخططهم المحاسبي.</li>
+      </ul>
+      <p>يبقى مكتبكم مسؤولا عن معطيات حرفائه، وعن إعلامهم بمعالجتها والحصول على موافقتهم عند الاقتضاء.</p>
+      <h3>4. النقل إلى الخارج</h3>
+      <p>يوجد خادمنا ومزوّد خدمة الذكاء الاصطناعي خارج البلاد التونسية. ويخضع نقل المعطيات إلى الخارج لأحكام الفصلين 51 و52 من القانون.</p>
+      <h3>5. السرية</h3>
+      <p>لا يطّلع على معطياتكم إلا من يحتاج إليها لمعالجة طلبكم أو لتقديم الخدمة. ولا نسلّمها إلى الغير دون موافقتكم الصريحة، إلا في الحالات التي ينص عليها القانون (الفصل 47).</p>
+      <h3>6. مدة الحفظ</h3>
+      <p>نحتفظ بمعطيات الاستمارة طيلة معالجة الطلب ومدة الاشتراك، ثم تُعدم عند انتفاء الحاجة إليها (الفصل 45).</p>
+      <h3>7. حقوقكم</h3>
+      <p>يمكنكم في كل وقت الرجوع في موافقتكم (الفصل 27)، والاطلاع على معطياتكم وطلب إصلاحها أو تحيينها أو التشطيب عليها (الفصل 32)، والاعتراض على معالجتها (الفصل 42). يكفي أن تطلبوا ذلك في ردّكم على رسالتنا أو في خانة الرسالة بهذه الاستمارة. ويمكنكم أيضا اللجوء إلى الهيئة الوطنية لحماية المعطيات الشخصية.</p>
+      <p class="policyDate">نسخة 29 ديسمبر 2026</p>
+    </div>
+  </dialog>
   <dialog id="viewer" aria-labelledby="viewerTitle"><div class="dialogTop"><b id="viewerTitle"></b><button id="close" class="circle" aria-label="Fermer"><i data-i="close"></i></button></div><div id="screen"></div></dialog>
   <dialog id="reader" aria-labelledby="paperTitle">
     <div class="dialogTop"><b id="paperTitle"></b><button class="circle" id="exitReader" aria-label="Fermer le document"><i data-i="close"></i></button></div>

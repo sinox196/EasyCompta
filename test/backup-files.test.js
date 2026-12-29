@@ -11,11 +11,16 @@ process.env.EC_BACKUP_DIR = path.join(tmp, 'sauvegardes');
 process.env.JWT_SECRET ||= 'test';
 process.env.WORKER_DISABLED = '1';
 const { query, migrate, closeDb } = await import('../src/db.js');
-const { backupNow, updateFiles, restoreBackup, listBackups } = await import('../src/backup.js');
-const { fileName, documentName, filesStatus } = await import('../src/backup-files.js');
+process.env.EC_FILES_DELAY_MS = '300';
+const { backupNow, backupDir, restoreBackup, listBackups } = await import('../src/backup.js');
+const { exportFiles, watchFiles, haltFiles } = await import('../src/backup-files.js');
+const { fileName, documentName } = await import('../src/backup-files-worker.js');
+const { withTransaction } = await import('../src/db.js');
 const { default: ExcelJS } = await import('exceljs');
 
-const root = path.join(tmp, 'sauvegardes', 'Excel et PDF');
+const root = path.join(tmp, 'sauvegardes', 'Clients');
+const updateFiles = async () => { const r = await exportFiles(await backupDir(), { full: true }); assert.equal(r.errors, 0); return r; };
+const until = async (fn, ms = 20000) => { for (const end = Date.now() + ms; Date.now() < end;) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 100)); } return false; };
 const tree = (dir = root) => fs.readdirSync(dir, { recursive: true }).map(String).filter((f) => fs.statSync(path.join(dir, f)).isFile()).sort();
 const mtime = (f) => fs.statSync(path.join(root, f)).mtimeMs;
 
@@ -35,7 +40,7 @@ test('Noms acceptés par Windows', () => {
   assert.equal(documentName({ id: 5, original_name: 'scan.pdf' }), 'scan (n° 5)');
 });
 
-test('Dossier Excel et PDF : contenu, mise à jour, suppressions et restauration', async (t) => {
+test('Un dossier par client : contenu, mise à jour, suppressions et restauration', async (t) => {
   t.after(async () => { await closeDb(); fs.rmSync(tmp, { recursive: true, force: true }); });
   await migrate();
   const { rows: u } = await query(`INSERT INTO users (email, name, password_hash) VALUES ('a@demo.tn', 'A', 'x') RETURNING id`);
@@ -50,7 +55,6 @@ test('Dossier Excel et PDF : contenu, mise à jour, suppressions et restauration
 
   const saved = await backupNow();
   await updateFiles();
-  assert.equal((await filesStatus()).errors, 0);
   const files = tree();
   for (const f of ['2025/Balance 2025.xlsx', '2025/Grand livre 2025.xlsx', '2025/Ecritures 2025.xlsx', '2025/Etats financiers 2025.pdf', '2025/Declarations/Declaration 2025-03 (non validee).pdf',
     '2026/Balance 2026.xlsx', `Documents/2025-03/scan (n° ${d[0].id}) page 1.jpg`, `Documents/2025-03/scan (n° ${d[0].id}) page 2.jpg`]) assert.ok(files.includes(path.join('Alpha Démo', f)), f);
@@ -68,6 +72,7 @@ test('Dossier Excel et PDF : contenu, mise à jour, suppressions et restauration
   const before = Object.fromEntries(files.filter((f) => !f.startsWith('.') && !f.startsWith('LISEZ')).map((f) => [f, mtime(f)]));
   await updateFiles();
   for (const [f, m] of Object.entries(before)) assert.equal(mtime(f), m, f);
+  assert.equal((await updateFiles()).done, 0);
   await query(`UPDATE entries SET label = 'Corrigé' WHERE id = $1`, [e26]);
   await updateFiles();
   assert.equal(mtime('Alpha Démo/2025/Balance 2025.xlsx'), before[path.join('Alpha Démo', '2025', 'Balance 2025.xlsx')]);
@@ -100,4 +105,10 @@ test('Dossier Excel et PDF : contenu, mise à jour, suppressions et restauration
   assert.equal((await query('SELECT count(*)::int AS n FROM entries WHERE company_id = $1', [a])).rows[0].n, 3);
   assert.ok(tree().some((f) => f.includes('scan (')));
   assert.ok((await listBackups()).backups.length >= 2);
+
+  // Suivi : une modification validée dans une transaction arrive seule dans le dossier du client.
+  watchFiles(backupDir);
+  await withTransaction((client) => client.query(`UPDATE entries SET label = 'Suivi auto' WHERE company_id = $1 AND label = 'Achat'`, [a]));
+  assert.ok(await until(async () => (await sheet('Alpha Démo/2025/Ecritures 2025.xlsx').catch(() => [])).flat().includes('Suivi auto')), 'mise à jour automatique');
+  haltFiles();
 });

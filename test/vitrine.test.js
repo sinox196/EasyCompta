@@ -67,3 +67,14 @@ test('Les extraits DGI reprennent la TVA et distinguent crédit et solde à paye
   assert.ok(!credit[3].html.includes(dt(600000)));
   assert.ok(credit[3].html.includes(dt(60000)));
 });
+
+test('Réservation : accord explicite, jamais coché d’avance, avec la politique en arabe', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../public/decouvrir.html', import.meta.url), 'utf8');
+  const box = html.match(/<input[^>]*name="consent"[^>]*>/)[0];
+  assert.match(box, /type="checkbox"/);
+  assert.match(box, /value="\d{4}-\d{2}-\d{2}"/);
+  assert.match(box, /\brequired\b/);
+  assert.doesNotMatch(box, /\bchecked\b/);
+  assert.match(html, /<dialog id="policy" lang="ar" dir="rtl"/);
+});

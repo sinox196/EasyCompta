@@ -13,6 +13,11 @@ document.querySelectorAll('[data-try]').forEach((a) => a.addEventListener('click
   if (form && matchMedia('(pointer:fine)').matches) setTimeout(() => form.cabinet.focus({ preventScroll: true }));
 }));
 
+// Politique de protection des données : lue sans quitter le formulaire.
+const policy = document.querySelector('#policy');
+document.querySelector('#policyOpen')?.addEventListener('click', () => policy.showModal());
+policy?.addEventListener('click', (e) => { if (e.target === policy || e.target.closest('[data-close]')) policy.close(); });
+
 const show = (text, ok) => { msg.textContent = text; msg.className = ok ? 'ok' : 'err'; };
 
 form?.addEventListener('submit', async (e) => {
@@ -21,6 +26,7 @@ form?.addEventListener('submit', async (e) => {
   if (!data.cabinet.trim()) return show('Indiquez le nom du cabinet.'), form.cabinet.focus();
   if (!form.email.checkValidity() || !data.email.trim()) return show('Indiquez une adresse e-mail valide.'), form.email.focus();
   if (!/^[+\d][\d\s.-]{6,}$/.test(data.phone.trim())) return show('Indiquez un numéro de téléphone valide.'), form.phone.focus();
+  if (!form.consent.checked) return show('Cochez la case d’acceptation de la politique de protection des données.'), form.consent.focus();
   const button = form.querySelector('button[type=submit]');
   button.disabled = true;
   try {

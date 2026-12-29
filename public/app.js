@@ -4303,15 +4303,11 @@ async function viewBackups() {
         </form>
         <p class="small muted" style="margin-top:8px">Dernière sauvegarde : ${data.last ? fmtDateTime(data.last) : 'aucune pour l\'instant'}</p>
         <button class="primary" id="bk-now">💾 Sauvegarder maintenant</button>
-        <p class="small" style="margin:14px 0 4px"><b>Dossier « ${esc(data.files.name)} »</b></p>
-        <p class="muted small" style="margin:0">À ouvrir sans EasyCompta. Par société : balance, grand livre avec lettrage et écritures en Excel, états financiers et déclarations en PDF, et les documents. Mis à jour après chaque sauvegarde.</p>
-        <p class="small" id="bk-files" style="margin-top:6px"></p>
       </div>
       <div class="card">
         <h2>Restaurer</h2>
         <p class="muted small">Remet toute la comptabilité dans l'état de la sauvegarde choisie (après une panne, ou sur un nouvel ordinateur). L'état actuel est d'abord sauvegardé, par sécurité. La licence de cet ordinateur est gardée.</p>
         <p class="muted small">Pour restaurer la sauvegarde d'un autre ordinateur : copiez le fichier <span class="mono">easycompta-….tar.gz</span> dans le dossier des sauvegardes ci-contre, puis rechargez cette page.</p>
-        <p class="muted small">Seuls les fichiers <span class="mono">.tar.gz</span> servent à restaurer, pas le dossier « ${esc(data.files.name)} ».</p>
       </div>
     </div>
     <div class="card" style="margin-top:16px">
@@ -4321,20 +4317,6 @@ async function viewBackups() {
           <td><div class="row" style="justify-content:flex-end;gap:6px"><a class="btn ghost small" href="/api/local/backups/${encodeURIComponent(b.name)}" download>⬇ Télécharger</a><button class="small danger" data-restore="${esc(b.name)}">Restaurer</button></div></td></tr>`).join('')}
       </tbody></table></div>` : '<p class="muted small">Aucune sauvegarde dans ce dossier pour l\'instant.</p>'}
     </div>`;
-  const slot = main().querySelector('#bk-files');
-  const showFiles = (f) => {
-    const failed = f.errors ? ` ${f.errors} fichier(s) non écrit(s) : fermez-les s'ils sont ouverts dans Excel, puis sauvegardez à nouveau.` : '';
-    slot.textContent = f.running ? `Mise à jour en cours…${f.total ? ` ${f.done} / ${f.total} société(s)` : ''}` : (f.last ? `Dernière mise à jour : ${fmtDateTime(f.last)}.` : 'Créé à la prochaine sauvegarde.') + failed;
-  };
-  const follow = async (f) => {
-    showFiles(f);
-    if (!f.running) return;
-    await new Promise((r) => { setTimeout(r, 2000); });
-    if (!slot.isConnected) return;
-    const next = await api('/local/backups').catch(() => null);
-    if (next && slot.isConnected) follow(next.files);
-  };
-  follow(data.files);
   main().querySelector('#bk-now').addEventListener('click', async (e) => {
     e.target.disabled = true;
     e.target.textContent = 'Sauvegarde en cours…';
