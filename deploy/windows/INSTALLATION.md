@@ -51,6 +51,7 @@ Le scan des factures par téléphone fonctionne même hors du cabinet, grâce au
   - faire une sauvegarde tout de suite ;
   - télécharger une sauvegarde ;
   - **restaurer** une sauvegarde (une copie de l'état actuel est faite avant).
+- À côté des sauvegardes, le dossier **Excel et PDF** s'ouvre sans EasyCompta : par société, balance, grand livre avec lettrage et écritures en Excel, états financiers et déclarations en PDF, et les documents. Il ne sert pas à restaurer : seuls les fichiers `.tar.gz` le permettent.
 - Copiez de temps en temps une sauvegarde hors du cabinet.
 
 ## Mise à jour

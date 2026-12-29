@@ -449,7 +449,7 @@ entriesRouter.get('/companies/:companyId/stats', loadCompany, async (req, res) =
   res.json({ documents: Object.fromEntries(docs.map((d) => [d.status, d.n])), totals: totals[0] });
 });
 
-entriesRouter.get('/companies/:companyId/balance', loadCompany, async (req, res) => {
+async function balanceRows(req) {
   const params = [req.company.id];
   const where = periodFilter(req, params, 'e', { opening: true });
   const { rows } = await query(
@@ -459,7 +459,11 @@ entriesRouter.get('/companies/:companyId/balance', loadCompany, async (req, res)
       GROUP BY l.account ORDER BY l.account`,
     params
   );
-  res.json({ accounts: rows });
+  return rows;
+}
+
+entriesRouter.get('/companies/:companyId/balance', loadCompany, async (req, res) => {
+  res.json({ accounts: await balanceRows(req) });
 });
 
 async function ledgerLines(req) {
@@ -502,6 +506,13 @@ function periodName(q) {
   return from ? `depuis_${from}` : to ? `jusqu_${to}` : 'toutes_dates';
 }
 
+async function titled(company, lines) {
+  // Intitulé du compte : celui du plan comptable de la société, sinon celui de la ligne.
+  const plan = await loadPlan(company.id);
+  for (const l of lines) l.account_title = plan.get(l.account)?.label || l.account_label || accountLabel(l.account) || '';
+  return lines;
+}
+
 // Grand livre en Excel, au format d'export d'Axeane (feuille à plat).
 entriesRouter.get('/companies/:companyId/ledger.xlsx', loadCompany, async (req, res) => {
   if (req.query.account && !/^\d{1,10}$/.test(req.query.account)) return res.status(400).json({ error: 'Compte invalide' });
@@ -510,10 +521,7 @@ entriesRouter.get('/companies/:companyId/ledger.xlsx', loadCompany, async (req, 
   const lines = (await ledgerLines(req)).filter((l) => (!q || [l.label, l.third_party, l.piece_ref, l.account].join(' ').toLowerCase().includes(q))
     && (!side || (side === 'd' ? Number(l.debit) > 0 : Number(l.credit) > 0)));
   const year = (isDate(req.query.from) ? req.query.from : isDate(req.query.to) ? req.query.to : new Date().toISOString()).slice(0, 4);
-  // Intitulé du compte : celui du plan comptable de la société, sinon celui de la ligne.
-  const plan = await loadPlan(req.company.id);
-  for (const l of lines) l.account_title = plan.get(l.account)?.label || l.account_label || accountLabel(l.account) || '';
-  const buffer = await axeaneLedgerWorkbook(lines, `Grand_Livre_${year}`);
+  const buffer = await axeaneLedgerWorkbook(await titled(req.company, lines), `Grand_Livre_${year}`);
   const company = String(req.company.name || '').trim().replace(/\s+/g, '_');
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="${safeFilename(`Grand_livre_${company}${req.query.account ? `_${req.query.account}` : ''}_${periodName(req.query)}`)}"`);
@@ -554,7 +562,7 @@ export function companyHeader(company) {
 }
 
 // Journal des écritures en Excel : une ligne d'en-tête par écriture puis ses lignes, comme à l'écran.
-entriesRouter.get('/companies/:companyId/export.xlsx', loadCompany, async (req, res) => {
+async function journalSpec(req) {
   const params = [req.company.id];
   const where = journalFilter(req, params);
   const entries = await entriesWithLines(where, params);
@@ -567,7 +575,7 @@ entriesRouter.get('/companies/:companyId/export.xlsx', loadCompany, async (req, 
       rows.push([null, null, null, null, l.account, l.account_label, l.label || e.label, l.third_party, Number(l.debit) || null, Number(l.credit) || null, null]);
     }
   }
-  await sendWorkbook(res, `ecritures-${req.company.name}`, {
+  return {
     company: companyHeader(req.company),
     title: 'Journal des écritures',
     subtitle: `${periodText(req.query)} · ${entries.length} écritures, ${lines} lignes · montants en dinars`,
@@ -582,8 +590,33 @@ entriesRouter.get('/companies/:companyId/export.xlsx', loadCompany, async (req, 
       totals: `Total (${entries.length} écritures)`,
       filter: false,
     }],
-  });
+  };
+}
+
+entriesRouter.get('/companies/:companyId/export.xlsx', loadCompany, async (req, res) => {
+  await sendWorkbook(res, `ecritures-${req.company.name}`, await journalSpec(req));
 });
+
+/** Données de la balance, du grand livre (avec lettrage) et des écritures d'un exercice, à mettre en Excel (sauvegardes). */
+export const yearTables = {
+  async balance(company, query) {
+    const plan = await loadPlan(company.id);
+    const rows = (await balanceRows({ company, query })).map((a) => {
+      const solde = fromMillimes(toMillimes(a.debit) - toMillimes(a.credit));
+      return [a.account, plan.get(a.account)?.label || a.account_label || accountLabel(a.account) || '', Number(a.debit), Number(a.credit), solde > 0 ? Number(solde) : null, solde < 0 ? -solde : null];
+    });
+    return {
+      company: companyHeader(company), title: 'Balance générale', subtitle: `${periodText(query)} · montants en dinars`,
+      sheets: [{
+        name: 'Balance',
+        columns: [{ header: 'Compte', type: 'code' }, { header: 'Intitulé', width: 40 }, { header: 'Débit', type: 'money' }, { header: 'Crédit', type: 'money' }, { header: 'Solde débiteur', type: 'money' }, { header: 'Solde créditeur', type: 'money' }],
+        rows, totals: `Total (${rows.length} comptes)`, zebra: 'row',
+      }],
+    };
+  },
+  ledger: async (company, query) => titled(company, await ledgerLines({ company, query })),
+  journal: (company, query) => journalSpec({ company, query }),
+};
 
 // Export Excel générique des tableaux de l'application (balance, grand livre, TVA, états...).
 // Le navigateur envoie le tableau tel qu'affiché ; le serveur le met en forme.

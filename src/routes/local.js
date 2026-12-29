@@ -9,7 +9,8 @@ import { newer } from '../release.js';
 import { checkIn, cloud, refreshAiPages } from '../relay-client.js';
 import { activateLicense } from '../machine.js';
 import { canInstall, canInstallAlone, startUpdate, updateState } from '../update.js';
-import { BACKUPS, backupDir, listBackups, backupNow, setBackupDir, restoreBackup } from '../backup.js';
+import { BACKUPS, backupDir, listBackups, backupNow, setBackupDir, restoreBackup, updateFiles } from '../backup.js';
+import { FILES_DIR, filesStatus } from '../backup-files.js';
 import { getSetting } from '../local.js';
 import path from 'node:path';
 import os from 'node:os';
@@ -105,12 +106,15 @@ const needBackups = (req, res, next) => (BACKUPS ? next() : res.status(404).json
 const backupError = (res, err) => res.status(err.status || 500).json({ error: err.message || 'Erreur de sauvegarde' });
 
 localRouter.get('/local/backups', requireAuth, requireLocalAdmin, needBackups, async (req, res) => {
-  res.json({ ...(await listBackups()), last: await getSetting('backup_last') });
+  res.json({ ...(await listBackups()), last: await getSetting('backup_last'), files: { name: FILES_DIR, ...(await filesStatus()) } });
 });
 
 localRouter.post('/local/backups', requireAuth, requireLocalAdmin, needBackups, async (req, res) => {
   try {
-    res.json({ backup: await backupNow() });
+    const backup = await backupNow();
+    // Le dossier Excel et PDF suit en arrière-plan (long la première fois).
+    updateFiles().catch((err) => console.error('[sauvegarde] Excel et PDF :', err.message));
+    res.json({ backup });
   } catch (err) {
     backupError(res, err);
   }

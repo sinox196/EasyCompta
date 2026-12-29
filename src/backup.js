@@ -6,6 +6,7 @@ import path from 'node:path';
 import { DATA_DIR, liteDb, replaceDb, migrate } from './db.js';
 import { getSetting, setSetting, loadLicense } from './local.js';
 import { setSessionsNotBefore } from './auth.js';
+import { exportFiles, stopFiles } from './backup-files.js';
 
 export const BACKUPS = Boolean(DATA_DIR);
 const KEEP_DAYS = 60;
@@ -86,6 +87,7 @@ export async function restoreBackup(name) {
   for (const k of ['license', 'license_activated', 'backup_dir']) keep[k] = await getSetting(k);
   // Sauvegarde de sécurité de l'état actuel avant de le remplacer.
   await backupNow().catch((err) => console.warn('[sauvegarde] avant restauration :', err.message));
+  await stopFiles();
   const { PGlite } = await import('@electric-sql/pglite');
   await replaceDb(async (dbDir) => {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -115,13 +117,19 @@ export async function restoreBackup(name) {
   await loadLicense();
 }
 
+/** Dossier « Excel et PDF », à côté des sauvegardes. */
+export const updateFiles = async () => exportFiles(await backupDir());
+
 // Une sauvegarde par jour : vérification toutes les heures (et 2 minutes après le démarrage).
 export function startBackups() {
   if (!BACKUPS) return;
   const check = async () => {
-    const last = await getSetting('backup_last');
-    if (last && new Date(last).toDateString() === new Date().toDateString()) return;
-    await backupNow();
+    const today = async (key) => {
+      const last = await getSetting(key);
+      return Boolean(last) && new Date(last).toDateString() === new Date().toDateString();
+    };
+    if (!await today('backup_last')) await backupNow();
+    if (!await today('files_last')) await updateFiles();
   };
   const run = () => check().catch((err) => console.error('[sauvegarde] échec :', err.message));
   setTimeout(run, Number(process.env.BACKUP_FIRST_MS) || 2 * 60 * 1000);

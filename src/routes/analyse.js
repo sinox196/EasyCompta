@@ -169,7 +169,7 @@ const amounts = (v) => (v === null ? null : fromMillimes(v));
 // Fusionne les colonnes N et N-1 d'un état (mêmes rubriques, même ordre).
 const twoCols = (cur, prev) => cur.map((l, i) => ({ ...l, amount: amounts(l.amount), prev: prev ? amounts(prev[i].amount) : null }));
 
-async function financialData(company, year, forPdf = false) {
+export async function financialData(company, year, forPdf = false) {
   const id = company.id;
   const [n, p, plan, drafts] = await Promise.all([
     yearData(id, year),
