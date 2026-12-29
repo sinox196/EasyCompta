@@ -1,4 +1,5 @@
 @font-face{font-family:Manrope;src:url('/vitrine/manrope.woff2') format('woff2');font-weight:200 800;font-display:swap}
+@font-face{font-family:Cairo;src:url('/vitrine/cairo-arabe.woff2') format('woff2');font-weight:200 1000;font-display:swap;unicode-range:U+20,U+A0,U+600-6FF,U+FB50-FDFF,U+FE70-FEFF}
 :root{--ink:#092c40;--accent:#008d80;--sea:#007b70;--muted:#496373;--line:#dce9ec;--shadow:0 24px 60px -24px #133e5030,0 4px 12px #113c4c07;--nav:82px}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth;scroll-padding-top:calc(var(--nav) + 22px)}
@@ -43,6 +44,15 @@ nav .current:after{content:"";position:absolute;bottom:3px;left:50%;width:20px;h
 .hero{position:relative;isolation:isolate;background:radial-gradient(ellipse 44% 71% at 77% 44%,#b3f3e5 0,#dbf8f3 52%,transparent 100%),linear-gradient(112deg,#fbfefd 18%,#f2fbfa 60%,#e9f7ff);overflow:hidden}
 .hero:before{content:"";position:absolute;inset:0;z-index:-1;background-image:radial-gradient(#2f928f36 .8px,transparent 1px);background-size:22px 22px;mask-image:linear-gradient(to right,transparent 23%,#000 79%,transparent)}
 .heroInner{display:grid;grid-template-columns:50% 50%;align-items:center;padding:clamp(35px,3.6vw,60px) 0 calc(66px + clamp(35px,3.6vw,62px));min-height:clamp(615px,49vw,756px)}
+/* Note du haut de page : données gardées sur l'ordinateur (français et derja). */
+.safeNote{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:clamp(18px,2.4vw,34px);margin-top:clamp(18px,1.9vw,28px);padding:18px clamp(20px,2.4vw,34px);background:#fff;border:1px solid #bfe3dd;border-radius:18px;box-shadow:var(--shadow)}
+.safeNote strong{display:block;text-wrap:balance;font-size:clamp(19px,1.6vw,22px);font-weight:800;line-height:1.35;letter-spacing:-.02em}
+.safeNote p{font-size:16px;line-height:1.55;color:#2f4d5d;margin-top:4px;text-wrap:pretty}
+.safeNote [lang=ar-TN]{font-family:Cairo,Manrope,'Segoe UI',Tahoma,Arial,sans-serif}
+.safeNote [lang=ar-TN] strong{letter-spacing:0;font-size:clamp(21px,1.75vw,24px);line-height:1.5}
+.safeNote [lang=ar-TN] p{font-size:17.5px;font-weight:600;line-height:1.7;margin-top:0}
+.safeIcon{display:grid;place-items:center;width:58px;height:58px;border-radius:17px;background:linear-gradient(135deg,#008676,#00a492);color:#fff}
+.safeIcon svg{width:31px;height:31px}
 .copy{position:relative;z-index:3;pointer-events:none}
 .copy>*{pointer-events:auto}
 .flagLine{gap:9px;width:fit-content;color:#1a545c;font-size:14px;font-weight:800;margin-bottom:22px}
@@ -256,6 +266,10 @@ body.paused *,body.paused *:before,body.paused *:after,#movie.still *,#movie.sti
   .top{width:94%;gap:8px}.tools{gap:8px}
   .hero{background:radial-gradient(ellipse 76% 45% at 54% 73%,#b5f4e9,transparent 100%),linear-gradient(167deg,#fbfefd 21%,#f1fbf9,#e6f8ff)}
   .hero:before{mask-image:linear-gradient(transparent 26%,black 84%,transparent)}
+  .safeNote{grid-template-columns:minmax(0,1fr);justify-items:center;text-align:center;gap:10px;margin-top:16px;padding:16px 18px}
+  .safeNote p{font-size:15px}.safeNote [lang=ar-TN] p{font-size:16.5px}
+  .safeNote>[lang=ar-TN]{border-top:1px solid var(--line);padding-top:10px;width:100%}
+  .safeIcon{order:-1;width:44px;height:44px;border-radius:13px}.safeIcon svg{width:24px;height:24px}
   .heroInner{display:flex;flex-direction:column;padding:36px 0 44px;min-height:0}
   .copy{text-align:center;width:100%}.flagLine{margin:0 auto 14px;gap:6px;font-size:13px}.flagLine:after{display:none}.flagLine .flag{width:41px}
   h1{font-size:min(9.7vw,57px)}
