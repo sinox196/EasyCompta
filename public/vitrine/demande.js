@@ -30,7 +30,7 @@ form?.addEventListener('submit', async (e) => {
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || 'Envoi impossible, réessayez plus tard.');
     form.reset();
-    show('Merci ! Votre demande est envoyée. Nous vous contactons pour confirmer le forfait et vous envoyer votre licence. En attendant, vous pouvez télécharger l’installateur.', true);
+    show('Merci ! Votre demande est envoyée. Nous vous contactons pour confirmer le forfait et vous envoyer l’installateur et votre licence.', true);
   } catch (err) {
     show(err.message);
   } finally {

@@ -62,13 +62,42 @@
 @media(max-width:350px){
 }
 
-/* Étapes de la licence */
-.licenceSteps{list-style:none;padding:0;margin:0 0 26px;display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-.licenceSteps li{display:flex;gap:14px;align-items:flex-start;padding:16px 18px;border-radius:16px;background:#ffffffb8;border:1px solid #d6e8e8;font-size:14px;color:var(--muted)}
-.licenceSteps li>span{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--ink);color:#fff;font-weight:800;font-size:14px}
-.licenceSteps b{color:var(--ink)}
-.licenceSteps a{display:flex;align-items:center;gap:6px;margin-top:6px;color:var(--sea);font-weight:800}
-.licenceSteps a svg{width:16px;height:16px}
+/* Installation : vraies fenêtres de l'installateur et flèches numérotées */
+#installation{padding:84px 0 92px;background:white;border-top:1px solid #dfeded}
+#installation .intro>p:last-child{margin:15px auto 42px;color:var(--muted);font-size:17px;max-width:680px}
+#installSteps{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:1fr 1fr;gap:46px 34px}
+#installSteps>li{display:block;margin:0;font-weight:400;min-width:0}
+.shot{display:block;width:100%;cursor:zoom-in;border-radius:14px;transition:transform .25s,box-shadow .25s;box-shadow:0 0 0 1px #cbdcdf,0 22px 44px -22px #0b3a4c73}
+.shot:hover{transform:translateY(-3px);box-shadow:0 0 0 1px #9cc9c6,0 28px 50px -22px #0b3a4c8c}
+.shotImage{display:block;position:relative;border-radius:14px;overflow:hidden;background:#f4f4f4}
+.shotImage img{display:block;width:100%;height:auto}
+.shotImage svg{position:absolute;inset:0;width:100%;height:100%}
+.shotImage rect{fill:none;stroke:#d9480f;stroke-width:5}
+.shotImage path{fill:none;stroke:#d9480f;stroke-width:9;stroke-linecap:round;stroke-linejoin:round}
+.shotImage .halo{stroke:#fff;stroke-width:18}
+.shotImage .head{fill:#d9480f;stroke-width:3}
+.shotImage circle{fill:#d9480f;stroke:#fff;stroke-width:5}
+.shotImage text{fill:#fff;font:800 31px Manrope,sans-serif;text-anchor:middle}
+.shotText{display:flex;gap:14px;margin-top:20px}
+.shotText>span{flex:none;display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:var(--ink);color:#fff;font-weight:800;font-size:17px}
+.shotText h3{font-size:20px;line-height:1.3;margin:4px 0 6px}
+.shotText p{color:var(--muted);font-size:15.5px;line-height:1.6}
+.shotText b{color:var(--ink)}
+#shotViewer{width:min(95vw,1040px)}
+.shotLarge{overflow:auto;padding:16px}
+.shotLarge .shotImage{min-width:680px;border:1px solid var(--line)}
+@media(max-width:900px){
+  #installSteps{gap:34px 20px}
+}
+@media(max-width:760px){
+  #installation{padding:50px 0 54px}
+  #installation .intro>p:last-child{font-size:15px;margin:12px auto 26px}
+  #installSteps{grid-template-columns:minmax(0,1fr);gap:32px}
+  .shotText{margin-top:15px;gap:12px}.shotText h3{font-size:18px}.shotText p{font-size:15px}
+  .shotImage rect{stroke-width:7}.shotImage path{stroke-width:12}.shotImage circle{r:34px}.shotImage text{font-size:40px}
+}
+
+
 .planPick{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:16px;min-height:42px;border-radius:11px;border:1px solid #bfdcda;color:var(--sea);font-weight:800;font-size:14px;transition:background .2s}
 .planPick:hover{background:#e9f8f6}
 .planPick svg{width:16px;height:16px}
@@ -95,7 +124,6 @@
 #askMsg.ok{background:#e3f6f1;color:#0b5e53}
 #askMsg.err{background:#fdecec;color:#9b2222}
 @media(max-width:900px){
-  .licenceSteps{grid-template-columns:1fr}
   .askInner{grid-template-columns:1fr;gap:28px}
 }
 @media(max-width:760px){

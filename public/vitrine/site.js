@@ -1,4 +1,5 @@
 import { mountPricing } from './tarifs.js';
+import { mountInstall } from './installation.js';
 import { invoice } from './documents.js';
 import { modules, cases, dt, total } from './features.js';
 import { glyph, visual } from './visuals.js';
@@ -14,17 +15,14 @@ $('.receipt').insertAdjacentHTML('afterbegin',invoice());
 const reduce=matchMedia('(prefers-reduced-motion: reduce)');
 let paused=reduce.matches;
 const flags=$$('canvas.flag').map((canvas)=>flagMotion(canvas,()=>paused || document.hidden));
+// Animations toujours actives, sauf si l'ordinateur demande de réduire les mouvements.
 function motion(value) {
   paused=value;
   document.documentElement.style.scrollBehavior=paused?'auto':'';
   document.body.classList.toggle('paused',paused);
-  $('#motion').innerHTML=glyph(paused?'play':'pause');
-  $('#motion').title=paused?'Activer les animations':'Mettre les animations en pause';
-  $('#motion').setAttribute('aria-label',$('#motion').title);
   flags.forEach((f)=>f());
 }
 motion(paused);
-$('#motion').onclick=()=>motion(!paused);
 reduce.addEventListener('change',()=>motion(reduce.matches));
 document.addEventListener('visibilitychange',()=>flags.forEach((f)=>f()));
 
@@ -56,11 +54,11 @@ document.addEventListener('focusin',(e)=>{
   if (!e.target.closest('header')) menu(false);
 });
 mountPricing($('#tarifs'));
-const links=['#accueil','#modules','#profils','#tarifs','#faq'];
+mountInstall($('#installSteps'));
+const links=['#accueil','#modules','#profils','#installation','#tarifs'];
 function markPage() {
   const here=links.filter(id=>$(id).getBoundingClientRect().top<innerHeight*.36).pop();
-  const target=window.scrollY+innerHeight>=document.body.scrollHeight-5 ? '#faq' : here;
-  $$('nav>a,#features').forEach((a)=>a.classList.toggle('current',(a.hash || '#modules')===target));
+  $$('nav>a,#features').forEach((a)=>a.classList.toggle('current',(a.hash || '#modules')===here));
 }
 window.addEventListener('scroll',markPage,{passive:true});
 markPage();
