@@ -8,6 +8,11 @@ document.addEventListener('click', (e) => {
   if (pick && form) form.plan.value = pick.dataset.plan;
 });
 
+// « Essayer gratuitement » : le formulaire est prêt à remplir (sans ouvrir le clavier du téléphone).
+document.querySelectorAll('[data-try]').forEach((a) => a.addEventListener('click', () => {
+  if (form && matchMedia('(pointer:fine)').matches) setTimeout(() => form.cabinet.focus({ preventScroll: true }));
+}));
+
 const show = (text, ok) => { msg.textContent = text; msg.className = ok ? 'ok' : 'err'; };
 
 form?.addEventListener('submit', async (e) => {

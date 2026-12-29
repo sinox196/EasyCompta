@@ -60,7 +60,6 @@
   .priceNotes{margin:15px 2px 0}
 }
 @media(max-width:350px){
-  .top .dark{white-space:nowrap;padding-inline:8px}
 }
 
 /* Étapes de la licence */
@@ -74,9 +73,6 @@
 .planPick:hover{background:#e9f8f6}
 .planPick svg{width:16px;height:16px}
 .customPlan a{text-decoration:underline;text-underline-offset:3px}
-.heroLinks{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:18px;font-size:.92rem;font-weight:800;color:var(--sea)}
-.heroLinks a{display:flex;align-items:center;gap:6px}
-.heroLinks svg{width:18px;height:18px}
 
 /* Demande de licence */
 #demande{padding:84px 0;background:white}

@@ -93,7 +93,7 @@ function step(k) {
   });
   const key=m.steps[k][2],controls=simulation(key);
   $('#stage').innerHTML=frame(m,key,params)+`<div class="stageActions">${controls}<button id="stepNext" class="btn" aria-label="${k===2?'Revoir':'Étape suivante dans'} ${m.label}">${k===2?'Revoir':'Étape suivante'} ${glyph(k===2?'refresh':'arrow')}</button></div>`;
-  if ($('#tryScan')) $('#tryScan').onclick=()=>$('.cta [data-demo]').click();
+  if ($('#tryScan')) $('#tryScan').onclick=()=>$('.receipt').click();
   const control=$('#stage [data-param]');
   if (control) {
     const name=control.dataset.param;
@@ -128,8 +128,6 @@ function showModule(i,scroll=false) {
   $('#stage').style.setProperty('--tone',m.color);
   step(0);
   if (scroll) {
-    const b=$('#categories [aria-pressed=true]');
-    $('#categories').scrollLeft=b.offsetLeft-($('#categories').clientWidth-b.offsetWidth)/2;
     $('#modules').scrollIntoView({block:'start'});
   }
 }
