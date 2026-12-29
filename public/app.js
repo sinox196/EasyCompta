@@ -361,7 +361,7 @@ async function renderRecovery(ticket) {
         <div id="rec-msg"></div>
         <button class="primary" style="width:100%;justify-content:center;min-height:46px">Choisir un nouveau mot de passe</button>
       </form>`}
-      <p class="small" style="text-align:center;margin-top:14px"><a href="/">← Connexion</a></p>`);
+      <p class="small" style="text-align:center;margin-top:14px"><a href="/connexion">← Connexion</a></p>`);
   root.querySelector('#rec-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -384,7 +384,7 @@ function renderSupport() {
         <div id="support-msg"></div>
         <button class="primary" style="width:100%;justify-content:center;min-height:46px">Créer le lien</button>
       </form>
-      <p class="small" style="text-align:center;margin-top:14px"><a href="/">← Connexion</a></p>`);
+      <p class="small" style="text-align:center;margin-top:14px"><a href="/connexion">← Connexion</a></p>`);
   root.querySelector('#support-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const box = root.querySelector('#support-msg');
@@ -703,7 +703,7 @@ async function renderReset(token) {
   try { info = await api(`/auth/reset/${encodeURIComponent(token || '')}`); } catch (err) { info = { error: err.message }; }
   if (info.error) {
     authPage(`<div class="alert error" style="margin-top:14px">${esc(info.error)}</div>
-      <a class="btn primary" href="/" style="width:100%;justify-content:center">Aller à la connexion</a>`);
+      <a class="btn primary" href="/connexion" style="width:100%;justify-content:center">Aller à la connexion</a>`);
     return;
   }
   authPage(`
@@ -836,7 +836,7 @@ function renderShell() {
       for (const key of Object.keys(sessionStorage)) if (key.startsWith('ec_draft_')) sessionStorage.removeItem(key);
       localStorage.removeItem('ec_peek');
     } catch { /* stockage indisponible */ }
-    history.replaceState(null, '', '/');
+    history.replaceState(null, '', '/connexion');
     renderAuth();
   });
   // Choix du dossier : 2 lettres (nom, matricule fiscal, activité) et les clients
@@ -6174,7 +6174,7 @@ async function renderInvite(token, mode = 'new', error = '') {
     </section>
     <div class="auth-side"><div class="card auth-card">
       <div style="text-align:center">${logo()}</div>
-      ${info.error ? `<div class="alert error" style="margin-top:14px">${esc(info.error)}</div><a class="btn primary" href="/" style="width:100%">Aller à la connexion</a>` : `
+      ${info.error ? `<div class="alert error" style="margin-top:14px">${esc(info.error)}</div><a class="btn primary" href="/connexion" style="width:100%">Aller à la connexion</a>` : `
       <div class="tabs" role="tablist">
         <button data-mode="new" class="${mode === 'new' ? 'active' : ''}">Créer mon accès</button>
         <button data-mode="existing" class="${mode === 'existing' ? 'active' : ''}">J'ai déjà un compte</button>

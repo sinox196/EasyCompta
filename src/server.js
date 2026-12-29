@@ -136,6 +136,14 @@ app.use('/api', openingsRouter);
 app.use('/api', ledgerImportRouter);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Route inconnue' }));
 
+// Domaine public (PUBLIC_URL, ex. easycompta.org) : l'accueil montre la page de présentation aux
+// visiteurs. Une personne connectée ouvre l'application ; la connexion est sur /connexion.
+const siteHost = !LOCAL && URL.canParse(process.env.PUBLIC_URL || '') ? new URL(process.env.PUBLIC_URL).hostname : '';
+app.get('/', (req, res, next) => {
+  if (!siteHost || req.hostname !== siteHost || req.cookies?.ec_session || Object.keys(req.query).some((k) => ['embed', 'company'].includes(k))) return next();
+  res.set('Cache-Control', 'no-store').sendFile(path.join(publicDir, 'decouvrir.html'));
+});
+
 app.use(
   express.static(publicDir, {
     extensions: ['html'],

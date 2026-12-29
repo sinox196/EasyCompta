@@ -4,6 +4,9 @@ import { modules, cases, dt, total } from './features.js';
 import { glyph, visual } from './visuals.js';
 import { flagMotion } from './flag.js';
 
+// Lien vers une page de l'application (/#/…) ouvert sans être connecté.
+if (location.hash.startsWith('#/')) location.replace('/connexion'+location.hash);
+
 const $ = (s)=>document.querySelector(s);
 const $$ = (s)=>[...document.querySelectorAll(s)];
 $$('[data-i]').forEach((el)=>el.innerHTML=glyph(el.dataset.i));
