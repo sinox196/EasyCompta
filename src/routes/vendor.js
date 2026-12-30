@@ -8,7 +8,7 @@ import { signLicense, verifyLicense, canSign, LicenseError } from '../license.js
 import { costOf } from '../ai/pricing.js';
 import { latestInstaller } from '../release.js';
 import { createAccount } from './auth.js';
-import { planOf } from '../../public/packs.js';
+import { planOf, demoPlan } from '../../public/packs.js';
 
 export const vendorRouter = Router();
 
@@ -63,10 +63,12 @@ function pagesOf(v) {
 }
 const planName = (v) => (planOf(v) || v === 'Sur mesure' ? v : '');
 
-const USED_SQL = `(SELECT COALESCE(sum(u.pages), 0)::int FROM license_ai_usage u WHERE u.license_id = l.id AND u.at >= date_trunc('month', now()))`;
+// Pages lues ce mois-ci ; compte démo : depuis le début.
+const USED_SQL = `(SELECT COALESCE(sum(u.pages), 0)::int FROM license_ai_usage u WHERE u.license_id = l.id AND (l.plan = '${demoPlan.name}' OR u.at >= date_trunc('month', now())))`;
 const EXTRA_SQL = `(CASE WHEN l.ai_extra_month = to_char(now(), 'YYYY-MM') THEN l.ai_extra ELSE 0 END)`;
 
-/** Forfait de pages IA d'une licence, ce mois-ci : pages comprises, ajoutées et déjà lues. */
+/** Forfait de pages IA d'une licence, ce mois-ci (compte démo : au total) : pages comprises,
+ *  ajoutées et déjà lues ; `companies` : nombre de dossiers permis (compte démo). */
 export async function licensePages(id) {
   const { rows } = await query(
     `SELECT l.plan, l.ai_pages AS quota, ${EXTRA_SQL} AS extra, ${USED_SQL} AS used, to_char(now(), 'YYYY-MM') AS month FROM licenses l WHERE l.id = $1`, [id]
@@ -74,7 +76,8 @@ export async function licensePages(id) {
   const p = rows[0];
   if (!p) return null;
   const limit = p.quota === null ? null : p.quota + p.extra;
-  return { ...p, limit, exhausted: limit !== null && p.used >= limit };
+  const demo = p.plan === demoPlan.name;
+  return { ...p, limit, exhausted: limit !== null && p.used >= limit, total: demo, companies: demo ? demoPlan.companies : null };
 }
 
 const LIST_SQL = `

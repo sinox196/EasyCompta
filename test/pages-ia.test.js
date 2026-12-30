@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PDFDocument } from 'pdf-lib';
 import { documentPages, requestPages } from '../src/ai/pages.js';
 import { docStatusText } from '../public/common.js';
-import { plans, planOf } from '../public/packs.js';
+import { plans, planOf, demoPlan } from '../public/packs.js';
 
 async function pdf(n) {
   const doc = await PDFDocument.create();
@@ -35,6 +35,12 @@ test('Packs : 2 000 pages IA et 350 DT par mois pour le pack Pro', () => {
   assert.equal(pro.subscription + pro.training, 350000);
   assert.equal(planOf('Inconnu'), null);
   assert.equal(plans.length, 4);
+});
+
+test('Compte démo : 50 clients et 100 pages IA au total, hors de la page de présentation', () => {
+  assert.equal(planOf('Démo'), demoPlan);
+  assert.deepEqual([demoPlan.companies, demoPlan.pages, demoPlan.total], [50, 100, true]);
+  assert.ok(!plans.includes(demoPlan));
 });
 
 test('Statut : comptabilisé par agent ou avec IA', () => {

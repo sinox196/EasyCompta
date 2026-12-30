@@ -129,7 +129,8 @@ export async function setRelease(t) {
 }
 export const releaseToken = () => release;
 
-// Forfait de pages IA tenu par l'éditeur : { plan, quota, extra, limit, used, month, exhausted }.
+// Forfait de pages IA tenu par l'éditeur : { plan, quota, extra, limit, used, month,
+// exhausted } ; compte démo : total (pages comptées depuis le début) et companies (dossiers permis).
 let aiPages = null;
 export async function setAiPages(p) {
   if (!p) return;
@@ -139,9 +140,11 @@ export async function setAiPages(p) {
 export function aiPagesInfo() {
   if (!LOCAL || !aiPages) return null;
   // Mois suivant sans nouvelles de l'éditeur : le compteur repart de zéro.
-  if (aiPages.month === new Date().toISOString().slice(0, 7)) return aiPages;
+  if (aiPages.total || aiPages.month === new Date().toISOString().slice(0, 7)) return aiPages;
   return { ...aiPages, extra: 0, limit: aiPages.quota, used: 0, exhausted: false, month: new Date().toISOString().slice(0, 7) };
 }
+/** Nombre de dossiers clients permis par la licence (compte démo), ou null : sans limite. */
+export const companyLimit = () => aiPagesInfo()?.companies ?? null;
 export const aiPagesExhausted = () => Boolean(aiPagesInfo()?.exhausted);
 
 /** L'éditeur a accepté l'activation de cette licence sur cet ordinateur. */

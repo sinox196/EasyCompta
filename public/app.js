@@ -2,7 +2,7 @@ import { amountText, bindGrid } from './grid.js';
 import { portfolioModes, portfolioToolbar, portfolioView, cardProgress } from './portfolio.js';
 import { createDesk, deskHeader, applyTheme } from './desk.js';
 import { icon, invoicePreview } from './interface.js';
-import { plans, planOf } from './packs.js';
+import { plans, planOf, demoPlan } from './packs.js';
 import { api, esc, money, fmtDate, fmtDateTime, badge, toast, compressImage, uploadWithProgress, DOC_TYPE_LABELS, docBadge, docStatusText, logo, countUp, downloadExcel, downloadReport, autocomplete } from './common.js';
 
 const root = document.getElementById('root');
@@ -421,6 +421,7 @@ async function vendorApi(path, { method = 'GET', body } = {}) {
 }
 
 const licFilter = { q: '', status: '' };
+const pagesLabel = (plan) => `Pages IA ${plan === demoPlan.name ? 'au total' : 'par mois'} (vide : sans limite)`;
 async function renderLicences() {
   document.title = 'Licences · EasyCompta';
   let data;
@@ -487,8 +488,8 @@ async function renderLicences() {
         <form id="lic-new" class="grid-2" style="gap:10px 16px">
           <div class="field"><label>Cabinet</label><input name="cabinet" required placeholder="Cabinet Ben Ali"></div>
           <div class="field"><label>Email de connexion (compte administrateur du cabinet)</label><input name="email" type="email" required placeholder="contact@cabinet.tn"></div>
-          <div class="field"><label>Pack</label><select name="plan" required><option value="">Choisir le pack</option>${plans.map((p) => `<option value="${p.name}">${p.name} · ${(p.subscription + p.training) / 1000} DT / mois · ${p.companies} sociétés · ${p.pages} pages IA</option>`).join('')}<option value="Sur mesure">Sur mesure</option></select></div>
-          <div class="field"><label>Pages IA par mois (vide : sans limite)</label><input name="ai_pages" type="number" min="0" step="1" placeholder="Rempli selon le pack"></div>
+          <div class="field"><label>Pack</label><select name="plan" required><option value="">Choisir le pack</option><option value="${demoPlan.name}">Compte démo · ${demoPlan.companies} clients · ${demoPlan.pages} pages IA au total</option>${plans.map((p) => `<option value="${p.name}">${p.name} · ${(p.subscription + p.training) / 1000} DT / mois · ${p.companies} sociétés · ${p.pages} pages IA</option>`).join('')}<option value="Sur mesure">Sur mesure</option></select></div>
+          <div class="field"><label id="lic-pages-label">${pagesLabel('')}</label><input name="ai_pages" type="number" min="0" step="1" placeholder="Rempli selon le pack"></div>
           <div class="field"><label>Durée</label><select name="months"><option value="1">1 mois</option><option value="3">3 mois</option><option value="6">6 mois</option><option value="12" selected>12 mois</option><option value="24">24 mois</option></select></div>
           <div class="field"><label>Notes (facture, contact…)</label><input name="notes"></div>
           <label class="row small" style="gap:6px"><input type="checkbox" name="ai" checked style="width:auto"> Lecture IA (clé Claude de l'éditeur, via la passerelle)</label>
@@ -524,10 +525,10 @@ async function renderLicences() {
             <td>jusqu'au <b>${fmtDate(l.expires)}</b><br><span class="small muted">depuis le ${fmtDate(l.issued)}</span></td>
             <td class="small">${l.activated_at ? `${esc(l.machine_name || 'Ordinateur')}<br><span class="muted">activée le ${fmtDate(l.activated_at)}</span>` : '<span class="muted">pas encore activée</span>'}</td>
             <td class="small">${l.last_seen_at ? fmtDateTime(l.last_seen_at) : '<span class="muted">jamais</span>'}${l.instance_version ? `<br><span class="${older(l.instance_version) ? 'badge review' : 'muted'}" ${older(l.instance_version) ? `title="Ancienne version : ${['1.0.0', '1.0.1'].includes(l.instance_version) ? 'cette version n\'affiche pas l\'avis de mise à jour, prévenez le cabinet' : 'le cabinet voit l\'avis de mise à jour dans EasyCompta'}"` : ''}>version ${esc(l.instance_version)}${older(l.instance_version) ? ' · à mettre à jour' : ''}</span>` : ''}</td>
-            <td class="num">${l.dossiers}</td>
+            <td class="num">${l.dossiers}${l.plan === demoPlan.name ? ` / ${demoPlan.companies}` : ''}</td>
             <td class="num">${l.telephones}${l.en_attente ? `<br><span class="small muted">${l.en_attente} doc. en attente</span>` : ''}</td>
             <td class="nowrap">${l.plan ? `<b>${esc(l.plan)}</b>` : '<span class="badge review">Pack à choisir</span>'}<br>
-              <span class="${l.ai_pages !== null && l.ia_pages_mois >= l.ai_pages + l.ai_extra ? 'badge error' : 'small'}">${tokens(l.ia_pages_mois)} / ${l.ai_pages === null ? 'sans limite' : tokens(l.ai_pages + l.ai_extra)}</span>${l.ai_extra ? `<br><span class="small muted">dont ${tokens(l.ai_extra)} ajoutées ce mois</span>` : ''}
+              <span class="${l.ai_pages !== null && l.ia_pages_mois >= l.ai_pages + l.ai_extra ? 'badge error' : 'small'}">${tokens(l.ia_pages_mois)} / ${l.ai_pages === null ? 'sans limite' : tokens(l.ai_pages + l.ai_extra)}${l.plan === demoPlan.name ? ' au total' : ''}</span>${l.ai_extra ? `<br><span class="small muted">dont ${tokens(l.ai_extra)} ajoutées ce mois</span>` : ''}
               <br><button class="small ghost" data-pages="${esc(l.id)}" title="Changer le pack ou ajouter des pages IA, sans nouvelle licence">Modifier</button></td>
             <td class="num"><b>${usd(l.ia_cout_mois)}</b><br><span class="small muted">${l.ia_appels_mois} appel${l.ia_appels_mois > 1 ? 's' : ''} · mois dernier ${usd(l.ia_cout_mois_dernier)}</span><br><span class="small muted" title="Jetons d'entrée + de sortie">${tokens(l.ia_entree_mois)} + ${tokens(l.ia_sortie_mois)} jetons</span></td>
             <td><div class="row" style="justify-content:flex-end;gap:6px;flex-wrap:wrap">
@@ -540,7 +541,7 @@ async function renderLicences() {
               <button class="small danger" data-remove="${esc(l.id)}">Supprimer</button>
             </div></td></tr>`; }).join('') || '<tr><td colspan="10" class="muted">Aucune licence.</td></tr>'}<tr id="lic-none" class="hidden"><td colspan="10" class="muted">Aucune licence ne correspond aux filtres.</td></tr></tbody>
         </table></div>
-        <p class="small muted">« Coût IA » : appels à la passerelle IA (clé Claude de l'éditeur), au prix public du modèle utilisé, en dollars (crédits Claude). « Pages IA » : pages lues ce mois / pages permises. À la limite, l'IA s'arrête pour ce cabinet ; ajoutez des pages avec « Modifier », la licence ne change pas. Une licence suspendue garde sa comptabilité locale en lecture, sans IA ni relais ; elle peut être réactivée. Une licence supprimée ne peut pas être récupérée.</p>
+        <p class="small muted">« Coût IA » : appels à la passerelle IA (clé Claude de l'éditeur), au prix public du modèle utilisé, en dollars (crédits Claude). « Pages IA » : pages lues ce mois / pages permises. Compte démo : pages comptées au total. À la limite, l'IA s'arrête pour ce cabinet ; ajoutez des pages avec « Modifier », la licence ne change pas. Une licence suspendue garde sa comptabilité locale en lecture, sans IA ni relais ; elle peut être réactivée. Une licence supprimée ne peut pas être récupérée.</p>
       </div>
     </div>`;
   const byId = Object.fromEntries(data.licenses.map((l) => [l.id, l]));
@@ -587,7 +588,7 @@ async function renderLicences() {
     f.cabinet.value = r.cabinet;
     f.email.value = r.email;
     f.plan.value = planOf(r.plan) ? r.plan : r.plan ? 'Sur mesure' : '';
-    f.ai_pages.value = planOf(r.plan)?.pages ?? '';
+    f.plan.dispatchEvent(new Event('change'));
     f.notes.value = [r.name, r.phone, r.city].filter(Boolean).join(' · ');
     f.scrollIntoView({ behavior: 'smooth', block: 'center' });
     f.cabinet.focus();
@@ -599,18 +600,33 @@ async function renderLicences() {
     } catch (err) { toast(err.message, 'error'); }
   }));
   root.querySelector('#lic-logout').addEventListener('click', () => { try { sessionStorage.removeItem('ec_vendor_key'); } catch { /* ignoré */ } renderLicences(); });
-  root.querySelector('#lic-new').plan.addEventListener('change', (e) => { e.target.form.ai_pages.value = planOf(e.target.value)?.pages ?? ''; });
+  // Compte démo : pages au total et 1 mois proposé (12 mois en revenant à un pack).
+  let wasDemo = false;
+  root.querySelector('#lic-new').plan.addEventListener('change', (e) => {
+    const f = e.target.form;
+    const demo = f.plan.value === demoPlan.name;
+    f.ai_pages.value = planOf(f.plan.value)?.pages ?? '';
+    root.querySelector('#lic-pages-label').textContent = pagesLabel(f.plan.value);
+    if (demo) f.months.value = '1'; else if (wasDemo) f.months.value = '12';
+    wasDemo = demo;
+  });
   root.querySelectorAll('[data-pages]').forEach((b) => b.addEventListener('click', () => {
     const l = byId[b.dataset.pages];
     const m = openModal('Pack et pages IA', `<form class="modal-pad" id="pages-form">
-      <p style="margin-top:0"><b>${esc(l.cabinet)}</b> <span class="mono small muted">${esc(l.id)}</span><br><span class="small muted">${tokens(l.ia_pages_mois)} page(s) lue(s) ce mois-ci</span></p>
-      <div class="field"><label for="pg-plan">Pack</label><select id="pg-plan" name="plan"><option value="">Non précisé</option>${[...plans.map((p) => p.name), 'Sur mesure'].map((n) => `<option ${n === l.plan ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
-      <div class="field"><label for="pg-pages">Pages IA par mois (vide : sans limite)</label><input id="pg-pages" name="ai_pages" type="number" min="0" step="1" value="${l.ai_pages ?? ''}"></div>
-      <div class="field"><label for="pg-extra">Pages ajoutées pour ce mois seulement</label><input id="pg-extra" name="ai_extra" type="number" min="0" step="1" value="${l.ai_extra || 0}"></div>
+      <p style="margin-top:0"><b>${esc(l.cabinet)}</b> <span class="mono small muted">${esc(l.id)}</span><br><span class="small muted">${tokens(l.ia_pages_mois)} page(s) lue(s) ${l.plan === demoPlan.name ? 'depuis le début' : 'ce mois-ci'}</span></p>
+      <div class="field"><label for="pg-plan">Pack</label><select id="pg-plan" name="plan"><option value="">Non précisé</option>${[demoPlan.name, ...plans.map((p) => p.name), 'Sur mesure'].map((n) => `<option ${n === l.plan ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      <div class="field"><label for="pg-pages">${pagesLabel(l.plan)}</label><input id="pg-pages" name="ai_pages" type="number" min="0" step="1" value="${l.ai_pages ?? ''}"></div>
+      <div class="field ${l.plan === demoPlan.name ? 'hidden' : ''}"><label for="pg-extra">Pages ajoutées pour ce mois seulement</label><input id="pg-extra" name="ai_extra" type="number" min="0" step="1" value="${l.ai_extra || 0}"></div>
       <p class="small muted">Pris en compte par le cabinet en 10 minutes au plus, sans nouvelle licence. Les documents en attente sont alors lus tout seuls.</p>
       <div class="row"><span class="spacer"></span><button type="button" data-close>Annuler</button><button class="primary">Enregistrer</button></div></form>`, { width: 480 });
     const f = m.el.querySelector('form');
-    f.plan.addEventListener('change', () => { if (planOf(f.plan.value)) f.ai_pages.value = planOf(f.plan.value).pages; });
+    f.plan.addEventListener('change', () => {
+      if (planOf(f.plan.value)) f.ai_pages.value = planOf(f.plan.value).pages;
+      const demo = f.plan.value === demoPlan.name;
+      f.querySelector('[for="pg-pages"]').textContent = pagesLabel(f.plan.value);
+      f.ai_extra.closest('.field').classList.toggle('hidden', demo);
+      if (demo) f.ai_extra.value = 0;
+    });
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
@@ -1398,7 +1414,7 @@ const nextMonth = () => { const d = new Date(); return fmtDate(new Date(Date.UTC
 function pagesMeter(f) {
   const pct = f.limit ? Math.min(100, Math.round((f.used / f.limit) * 100)) : 100;
   const level = f.exhausted ? 'full' : pct >= 80 ? 'high' : '';
-  return `<div class="pages-meter ${level}" role="meter" aria-label="Pages IA ce mois" aria-valuemin="0" aria-valuemax="${f.limit}" aria-valuenow="${f.used}"><i style="width:${pct}%"></i></div>`;
+  return `<div class="pages-meter ${level}" role="meter" aria-label="Pages IA" aria-valuemin="0" aria-valuemax="${f.limit}" aria-valuenow="${f.used}"><i style="width:${pct}%"></i></div>`;
 }
 function aiPagesCard(p) {
   if (!p) return '';
@@ -1409,9 +1425,9 @@ function aiPagesCard(p) {
   }
   const left = Math.max(0, f.limit - f.used);
   return `<div class="card pages-card"><span class="symbol reading">${icon('documents')}</span>
-    <div class="pages-body"><div class="row"><b>Pages lues par l'IA ce mois</b><span class="spacer"></span><b class="pages-count">${new Intl.NumberFormat('fr-FR').format(f.used)} / ${new Intl.NumberFormat('fr-FR').format(f.limit)}</b></div>
+    <div class="pages-body"><div class="row"><b>Pages lues par l'IA${f.total ? '' : ' ce mois'}</b><span class="spacer"></span><b class="pages-count">${new Intl.NumberFormat('fr-FR').format(f.used)} / ${new Intl.NumberFormat('fr-FR').format(f.limit)}</b></div>
       ${pagesMeter(f)}
-      <div class="small muted">${f.exhausted ? `Forfait atteint : la lecture par l'IA est arrêtée jusqu'au ${nextMonth()}, ou dès que l'éditeur ajoute des pages.` : `Reste ${plural(left, 'page')} pour tout le cabinet`}
+      <div class="small muted">${f.exhausted ? `Forfait atteint : la lecture par l'IA est arrêtée jusqu'${f.total ? 'au passage à un pack' : `au ${nextMonth()}, ou dès que l'éditeur ajoute des pages`}.` : `Reste ${plural(left, 'page')} pour tout le cabinet`}
         · ce dossier : ${plural(p.dossier, 'page')}, dont ${p.dossier_month} ce mois-ci</div></div></div>`;
 }
 // Forfait atteint : message affiché une fois par jour, et à chaque nouvel envoi de documents.
@@ -1421,9 +1437,9 @@ function aiQuotaPopup(f, { force = false } = {}) {
   if (!force && store('ec_ai_quota_seen') === key) return false;
   store('ec_ai_quota_seen', key);
   const m = openModal('Forfait de pages IA atteint', `<div class="modal-pad">
-    <p>${f.limit === null ? 'Votre cabinet a utilisé toutes ses pages IA du mois.' : `Votre cabinet a utilisé <b>${plural(f.used, 'page')} IA</b> sur les <b>${new Intl.NumberFormat('fr-FR').format(f.limit)}</b> de ce mois${f.plan ? ` (Pack ${esc(f.plan)})` : ''}.`}</p>
+    <p>${f.limit === null ? 'Votre cabinet a utilisé toutes ses pages IA.' : `Votre cabinet a utilisé <b>${plural(f.used, 'page')} IA</b> sur les <b>${new Intl.NumberFormat('fr-FR').format(f.limit)}</b> ${f.total ? 'du compte démo' : `de ce mois${f.plan ? ` (Pack ${esc(f.plan)})` : ''}`}.`}</p>
     <p>L'IA ne lit plus les documents. Ceux que vous importez restent « En attente » : rien n'est perdu, et vous pouvez toujours saisir les écritures à la main.</p>
-    <p>La lecture reprend toute seule le <b>${nextMonth()}</b>, ou dès que l'éditeur ajoute des pages à votre licence. Aucune nouvelle clé n'est nécessaire.</p>
+    <p>La lecture reprend toute seule ${f.total ? 'dès que l\'éditeur passe votre licence à un pack' : `le <b>${nextMonth()}</b>, ou dès que l'éditeur ajoute des pages à votre licence`}. Aucune nouvelle clé n'est nécessaire.</p>
     <div class="row"><span class="spacer"></span>${isCabinetAdmin() ? '<a class="btn" href="#/licence" data-close>Voir ma licence</a>' : ''}<button class="primary" data-close>J'ai compris</button></div></div>`, { width: 520 });
   m.el.querySelector('button.primary').focus();
   return true;
@@ -4223,15 +4239,15 @@ function packBlock(l, companies) {
   const nb = (n) => new Intl.NumberFormat('fr-FR').format(n);
   const dt = (m) => `${nb(m / 1000)} DT`;
   return `<div class="pack-block">
-    <div class="row"><h3 style="margin:0">${f.plan ? (pack ? `Pack ${esc(f.plan)}` : esc(f.plan)) : 'Forfait'}</h3><span class="spacer"></span>${pack ? `<b>${dt(pack.subscription + pack.training)} / mois</b>` : ''}</div>
+    <div class="row"><h3 style="margin:0">${f.plan ? (f.total ? 'Compte démo' : pack ? `Pack ${esc(f.plan)}` : esc(f.plan)) : 'Forfait'}</h3><span class="spacer"></span>${pack && !f.total ? `<b>${dt(pack.subscription + pack.training)} / mois</b>` : ''}</div>
     ${pack ? `<dl class="kv">
       <dt>Sociétés</dt><dd>${nb(companies)} <span class="muted small">sur ${pack.companies} comprises</span></dd>
-      <dt>Forfait IA</dt><dd>${dt(pack.subscription)}</dd><dt>Apprentissage</dt><dd>${dt(pack.training)}</dd>
+      ${f.total ? '' : `<dt>Forfait IA</dt><dd>${dt(pack.subscription)}</dd><dt>Apprentissage</dt><dd>${dt(pack.training)}</dd>`}
     </dl>` : ''}
-    <div class="row" style="margin-top:10px"><b>Pages IA ce mois</b><span class="spacer"></span><b>${nb(f.used)}${f.limit === null ? '' : ` / ${nb(f.limit)}`}</b></div>
+    <div class="row" style="margin-top:10px"><b>Pages IA${f.total ? '' : ' ce mois'}</b><span class="spacer"></span><b>${nb(f.used)}${f.limit === null ? '' : ` / ${nb(f.limit)}`}</b></div>
     ${f.limit === null ? '<p class="small muted">Pas de limite de pages sur cette licence.</p>' : `${pagesMeter(f)}
-    <p class="small muted">${nb(f.quota)} pages comprises${f.extra ? ` + ${nb(f.extra)} ajoutées par l'éditeur ce mois` : ''}. ${f.exhausted ? 'Forfait atteint : la lecture par l\'IA est arrêtée.' : `Reste ${plural(Math.max(0, f.limit - f.used), 'page')}.`} Le compteur repart à zéro le ${nextMonth()}.</p>
-    ${f.exhausted ? '<div class="alert error small">Pour continuer ce mois-ci, contactez l\'éditeur : il ajoute des pages à votre licence, sans nouvelle clé.</div>' : ''}`}
+    <p class="small muted">${nb(f.quota)} pages comprises${f.extra ? ` + ${nb(f.extra)} ajoutées par l'éditeur ce mois` : ''}. ${f.exhausted ? 'Forfait atteint : la lecture par l\'IA est arrêtée.' : `Reste ${plural(Math.max(0, f.limit - f.used), 'page')}.`}${f.total ? '' : ` Le compteur repart à zéro le ${nextMonth()}.`}</p>
+    ${f.exhausted ? '<div class="alert error small">Pour continuer, contactez l\'éditeur : il ajoute des pages ou change le pack de votre licence, sans nouvelle clé.</div>' : ''}`}
   </div>`;
 }
 

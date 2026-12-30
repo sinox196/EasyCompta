@@ -11,7 +11,7 @@ import { syncAccounts } from './entries.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { ensurePlan } from '../accounting/plan.js';
 import { aiConfigured } from '../ai/extract.js';
-import { LOCAL, aiPagesInfo } from '../local.js';
+import { LOCAL, aiPagesInfo, companyLimit } from '../local.js';
 import { refreshAiPages } from '../relay-client.js';
 import { bankAccountsOf } from '../accounting/plan-resolve.js';
 
@@ -69,6 +69,10 @@ documentsRouter.post('/companies', async (req, res) => {
   if (!req.user.perms.clients_create) return res.status(403).json({ error: 'Création de dossiers clients non autorisée : demandez ce droit à un administrateur du cabinet.' });
   const f = companyFields(req.body);
   if (!f.name) return res.status(400).json({ error: 'Nom de la société obligatoire' });
+  const max = companyLimit();
+  if (max !== null && (await query('SELECT count(*)::int AS n FROM companies')).rows[0].n >= max) {
+    return res.status(403).json({ error: `Compte démo limité à ${max} dossiers clients : contactez l'éditeur pour passer à un pack, votre licence et vos données restent les mêmes.` });
+  }
   const { rows } = await query(
     `INSERT INTO companies (user_id, name, matricule_fiscal, activity, sales_type, cabinet_id)
      VALUES ($1, $2, $3, $4, $5, (SELECT cabinet_id FROM users WHERE id = $1)) RETURNING *`,

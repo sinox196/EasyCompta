@@ -83,7 +83,7 @@ aiGateway.post('/v1/messages', express.raw({ type: () => true, limit: '60mb' }),
   const pages = await requestPages(body);
   if (pages) {
     const p = await licensePages(req.license.id);
-    if (p?.exhausted) return fail(res, 402, `Forfait de pages IA atteint (${p.used} sur ${p.limit} ce mois-ci) : contactez l'éditeur pour ajouter des pages.`);
+    if (p?.exhausted) return fail(res, 402, `Forfait de pages IA atteint (${p.used} sur ${p.limit}${p.total ? '' : ' ce mois-ci'}) : contactez l'éditeur pour ajouter des pages.`);
   }
   // Modèle imposé par l'éditeur ; pas de repli serveur sur les modèles Haiku.
   body.model = VENDOR_MODEL();
