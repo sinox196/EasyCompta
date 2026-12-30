@@ -5,8 +5,10 @@ const root = document.getElementById('root');
 // /relais : téléphone d'un cabinet qui a installé EasyCompta chez lui. Les scans passent
 // par le relais de l'éditeur et l'installation du cabinet les récupère.
 const RELAY = location.pathname.startsWith('/relais');
-// pages : document en cours de scan ; docs : documents terminés, prêts à envoyer.
-const state = { companies: [], companyId: null, type: 'auto', pages: [], docs: [], galleryMode: 'separate', sending: false, banks: {}, bank: {} };
+// direct : chaque photo part tout de suite comme un document (sinon : pages d'un même document).
+// pages : document de plusieurs pages en cours de scan ; docs : documents à envoyer ou en erreur
+// ({ pages, companyId, type, bank }, fixés à la prise : changer de dossier ensuite n'y touche pas).
+const state = { companies: [], companyId: null, type: 'auto', direct: true, pages: [], docs: [], sending: false, banks: {}, bank: {} };
 
 // Comptes bancaires du plan comptable du dossier (532… à 539…), chargés une fois par dossier.
 // null : liste non accessible (espace client) — le cabinet choisira le compte sur le site.
@@ -50,10 +52,8 @@ function bankPicker() {
     <select id="bank" style="width:100%;margin-top:4px">${banks.length > 1 ? `<option value="">— Choisir le compte —</option>` : ''}${banks.map((a) => `<option value="${esc(a.code)}" ${a.code === cur ? 'selected' : ''}>${esc(a.code)} · ${esc(a.label)}</option>`).join('')}</select></label>`;
 }
 let pollTimer = null;
-// Envoi direct : chaque photo part tout de suite comme un document (sinon : pages d'un même document).
-state.direct = store('ec_scan_direct') !== '0';
 // Caméra intégrée à la page (pas d'écran « Utiliser la photo » du téléphone).
-const cam = { el: null, stream: null, sent: 0, busy: 0, timer: null };
+const cam = { el: null, stream: null, sent: 0, timer: null };
 // Recadrage automatique : seule la feuille est envoyée, redressée (l'IA lit mieux et le fond
 // inutile ne coûte rien).
 state.crop = store('ec_scan_crop') !== '0';
@@ -158,7 +158,7 @@ function renderLogin(error = '') {
 }
 
 const TYPES = [
-  ['auto', 'Auto'],
+  ['auto', 'Automatique'],
   ['facture_achat', 'Achat / ticket'],
   ['facture_vente', 'Vente'],
   ['releve_bancaire', 'Relevé bancaire'],
@@ -173,6 +173,13 @@ function render() {
     root.innerHTML = `<div class="card"><h2>Aucune société</h2><p>Créez d'abord une société sur le site EasyCompta.</p><a class="btn primary" href="/#/clients">Ouvrir le site</a></div>`;
     return;
   }
+  const live = liveCamera();
+  const n = state.pages.length;
+  const failed = state.docs.filter((d) => d.failed);
+  // Sans caméra dans la page (connexion non sécurisée, accès refusé) : l'appareil photo du téléphone.
+  const scan = (direct, icon, title, text) => `<${live ? 'button type="button"' : 'label for="camera"'} class="choice ${direct ? 'direct' : 'multi'}" data-scan="${direct ? 1 : 0}">
+      <span class="ico" aria-hidden="true">${icon}</span><span class="txt"><b>${title}</b><span>${text}</span></span><span class="go" aria-hidden="true">›</span>
+    </${live ? 'button' : 'label'}>`;
   root.innerHTML = `
     <div class="scan-top">
       ${logo('', true)}
@@ -181,45 +188,34 @@ function render() {
         ${state.companies.length > 1 ? '<input type="search" id="company" placeholder="🔍 Changer de client…" aria-label="Rechercher un dossier client">' : ''}
       </div>
     </div>
-    <div class="chips" role="radiogroup" aria-label="Type de document">
-      ${TYPES.map(([k, l]) => `<button role="radio" aria-checked="${state.type === k}" class="${state.type === k ? 'active' : ''}" data-type="${k}">${l}</button>`).join('')}
-    </div>
-    ${bankPicker()}
-    <div style="margin-top:12px">
-      <${liveCamera() ? 'button type="button" id="shoot"' : 'label for="camera"'} class="btn shoot" style="margin:0">
-        <span class="big" aria-hidden="true">📷</span>
-        ${state.pages.length ? `Ajouter une page (document ${state.docs.length + 1})` : state.docs.length ? 'Scanner le document suivant' : 'Scanner un document'}
-        <span class="small" style="font-weight:400">${state.direct ? 'chaque photo est envoyée tout de suite' : 'facture, ticket, relevé bancaire…'}</span>
-      </${liveCamera() ? 'button' : 'label'}>
-      <div class="chips gmode" role="radiogroup" aria-label="Mode de scan">
-        <button class="small ${state.direct ? 'active' : ''}" data-direct="1">⚡ Envoi direct : 1 photo = 1 document</button>
-        <button class="small ${state.direct ? '' : 'active'}" data-direct="0">📑 Plusieurs pages</button>
-      </div>
-      <input id="camera" type="file" accept="image/*" capture="environment" class="hidden">
-      <div class="row" style="margin-top:8px;justify-content:center">
-        <label class="btn gallery-btn" for="gallery">🖼 Importer depuis la galerie / PDF</label>
-        <input id="gallery" type="file" accept="image/*,application/pdf,.xlsx,.csv" multiple class="hidden">
-      </div>
-      <div class="chips gmode" role="radiogroup" aria-label="Photos de la galerie">
-        <button class="small ${state.galleryMode === 'separate' ? 'active' : ''}" data-gmode="separate">1 photo = 1 document</button>
-        <button class="small ${state.galleryMode === 'single' ? 'active' : ''}" data-gmode="single">Toutes = 1 document</button>
-      </div>
-    </div>
+    ${failed.length ? `<div class="alert error unsent"><b>${plural(failed.length, 'document')} pas encore ${failed.length > 1 ? 'envoyés' : 'envoyé'}</b><span>${esc(failed[0].failed)}</span>
+      <div class="row"><button class="primary" id="retry">Réessayer</button><button id="drop">Supprimer</button></div></div>` : ''}
+    ${n ? `
+    <h2 class="scan-title">Votre document : ${plural(n, 'page')}</h2>
     <div class="pages" id="pages"></div>
-    ${state.pages.length ? `<button class="next-doc" id="next-doc">✓ Document terminé — scanner le suivant</button>` : ''}
-    <p class="small muted" id="hint" style="margin-top:8px"></p>
-    <div id="queue"></div>
+    <button class="primary big-send" id="send">Envoyer (${plural(n, 'page')})</button>
+    <div class="import-row">
+      <${live ? 'button type="button"' : 'label for="camera"'} class="btn import" data-scan="0">📷 Ajouter une page</${live ? 'button' : 'label'}>
+      <button class="import" id="clear">✕ Annuler</button>
+    </div>` : `
+    <h2 class="scan-title">Scanner avec l'appareil photo</h2>
+    ${scan(true, '📷', 'Envoi direct', '1 photo = 1 document, envoyé tout de suite.')}
+    ${scan(false, '📑', 'Plusieurs pages', 'Toutes les pages ensemble = 1 seul document.')}
+    <h2 class="scan-title">Ou importer depuis le téléphone</h2>
+    <div class="import-row">
+      <label class="btn import" for="gallery">📄 Un document<span>photo ou PDF</span></label>
+      <label class="btn import" for="folder">📁 Un dossier entier<span>tous ses fichiers</span></label>
+    </div>`}
+    <input id="camera" type="file" accept="image/*" capture="environment" class="hidden">
+    <input id="gallery" type="file" accept="image/*,application/pdf,.xlsx,.csv" multiple class="hidden">
+    <input id="folder" type="file" multiple webkitdirectory class="hidden">
+    <label class="type-row">Type de document
+      <select id="type">${TYPES.map(([k, l]) => `<option value="${k}" ${state.type === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    ${bankPicker()}
     <div class="card recent" style="margin-top:16px">
       <h2>Derniers envois</h2>
       <ul id="recent"><li class="muted">Chargement…</li></ul>
       ${RELAY ? `<p class="small muted" style="margin:8px 0 0">Les documents arrivent dans EasyCompta au cabinet${state.cabinet ? ` (${esc(state.cabinet)})` : ''} dès que l'ordinateur est allumé et connecté.</p>` : '<p class="small muted" style="margin:8px 0 0"><a href="/#/documents">Voir tout sur le site →</a></p>'}
-    </div>
-    <div class="sendbar ${state.pages.length || state.docs.length ? '' : 'hidden'}" id="sendbar">
-      <div class="inner">
-        <button id="clear">Annuler</button>
-        <button class="primary" id="send">${sendLabel()}</button>
-      </div>
-      <div class="inner"><div class="progress" style="flex:1"><div id="bar"></div></div></div>
     </div>`;
 
   const picker = root.querySelector('#company');
@@ -235,108 +231,165 @@ function render() {
       },
     });
   }
-  root.querySelectorAll('[data-type]').forEach((b) => b.addEventListener('click', () => { state.type = b.dataset.type; render(); }));
+  root.querySelector('#type').addEventListener('change', (e) => { state.type = e.target.value; render(); });
   root.querySelector('#bank')?.addEventListener('change', (e) => {
     state.bank[state.companyId] = e.target.value;
     store(`ec_scan_bank_${state.companyId}`, e.target.value);
   });
-  root.querySelector('#camera').addEventListener('change', (e) => {
-    if (state.direct) shotsToDocs(e.target.files);
-    else addFiles(e.target.files);
-    e.target.value = '';
-  });
-  root.querySelector('#shoot')?.addEventListener('click', openCamera);
-  root.querySelectorAll('[data-direct]').forEach((b) => b.addEventListener('click', () => {
-    state.direct = b.dataset.direct === '1';
-    store('ec_scan_direct', state.direct ? '1' : '0');
-    render();
+  root.querySelectorAll('[data-scan]').forEach((b) => b.addEventListener('click', (e) => {
+    state.direct = b.dataset.scan === '1';
+    if (liveCamera()) openCamera();
+    else if (bankAccountOrNull() === null) e.preventDefault();
   }));
-  root.querySelector('#gallery').addEventListener('change', (e) => addFiles(e.target.files, true));
-  root.querySelector('#clear').addEventListener('click', () => {
-    if ((state.docs.length || state.pages.length > 1) && !confirm('Abandonner les documents scannés ?')) return;
-    [...state.pages, ...state.docs.flat()].forEach((p) => p.url && URL.revokeObjectURL(p.url));
+  root.querySelector('#camera').addEventListener('change', async (e) => {
+    const [file] = e.target.files;
+    e.target.value = '';
+    if (file) { await takePage(file); render(); }
+  });
+  for (const id of ['gallery', 'folder']) {
+    root.querySelector(`#${id}`).addEventListener('change', (e) => {
+      const files = [...e.target.files];
+      e.target.value = '';
+      importFiles(files, id === 'folder');
+    });
+    root.querySelector(`[for="${id}"]`)?.addEventListener('click', (e) => { if (bankAccountOrNull() === null) e.preventDefault(); });
+  }
+  root.querySelector('#send')?.addEventListener('click', finishDocument);
+  root.querySelector('#clear')?.addEventListener('click', () => {
+    if (state.pages.length > 1 && !confirm('Abandonner les pages scannées ?')) return;
+    state.pages.forEach(freePage);
     state.pages = [];
-    state.docs = [];
     render();
   });
-  root.querySelectorAll('[data-gmode]').forEach((b) => b.addEventListener('click', () => { state.galleryMode = b.dataset.gmode; render(); }));
-  root.querySelector('#next-doc')?.addEventListener('click', finishDocument);
-  root.querySelector('#send').addEventListener('click', () => {
-    state.docs.forEach((d) => { delete d.failed; });
-    send();
+  root.querySelector('#retry')?.addEventListener('click', retry);
+  root.querySelector('#drop')?.addEventListener('click', () => {
+    if (!confirm('Supprimer les documents non envoyés ?')) return;
+    state.docs.filter((d) => d.failed).forEach((d) => d.pages.forEach(freePage));
+    state.docs = state.docs.filter((d) => !d.failed);
+    hideStatus();
+    render();
   });
   renderPages();
   loadRecent();
 }
 
-// Documents à envoyer = documents terminés + celui en cours de scan.
-function pendingDocs() {
-  return state.pages.length ? [...state.docs, state.pages] : state.docs;
-}
-function sendLabel() {
-  const docs = pendingDocs();
-  if (docs.length > 1) return `Envoyer les ${docs.length} documents`;
-  const n = docs[0]?.length || 0;
-  return `Envoyer (${n} page${n > 1 ? 's' : ''})`;
-}
-
-function finishDocument() {
-  if (!state.pages.length) return;
-  state.docs.push(state.pages);
-  state.pages = [];
-  if (navigator.vibrate) navigator.vibrate(30);
-  render();
-}
-
-function thumb(p, i, rm) {
-  return `<div class="page">${p.url ? `<img src="${p.url}" alt="Page ${i + 1}">` : `<span>${/\.(xlsx|csv)$/i.test(p.file?.name || '') ? '📊 Excel' : '📄 PDF'}</span>`}<span class="n">${i + 1}</span>${rm ? `<button ${rm} aria-label="Retirer">✕</button>` : ''}</div>`;
-}
+const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
+const freePage = (p) => { if (p.url) URL.revokeObjectURL(p.url); };
 
 function renderPages() {
   const el = root.querySelector('#pages');
-  el.innerHTML = state.pages.map((p, i) => thumb(p, i, `data-rm="${i}"`)).join('');
+  if (!el) return;
+  el.innerHTML = state.pages.map((p, i) => `<div class="page"><img src="${p.url}" alt="Page ${i + 1}"><span class="n">${i + 1}</span><button data-rm="${i}" aria-label="Retirer la page ${i + 1}">✕</button></div>`).join('');
   el.querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => {
-    const [p] = state.pages.splice(Number(b.dataset.rm), 1);
-    if (p.url) URL.revokeObjectURL(p.url);
-    render();
-  }));
-  root.querySelector('#hint').textContent = state.pages.length
-    ? 'Plusieurs factures dans ces photos ? Pas de souci : l\'IA les sépare automatiquement. Vous pouvez aussi appuyer sur « Document terminé » entre deux documents.'
-    : '';
-  const queue = root.querySelector('#queue');
-  queue.innerHTML = state.docs.length ? `<div class="card queue-card"><h2>Prêts à envoyer (${state.docs.length})</h2>
-    ${state.docs.map((d, i) => `<div class="queue-doc"><div class="queue-head"><b>Document ${i + 1}</b><span class="muted small">${d.length} page${d.length > 1 ? 's' : ''}</span><span class="spacer"></span><button class="ghost small" data-rmdoc="${i}" aria-label="Retirer le document">✕</button></div>
-      <div class="pages mini">${d.map((p, j) => thumb(p, j)).join('')}</div></div>`).join('')}</div>` : '';
-  queue.querySelectorAll('[data-rmdoc]').forEach((b) => b.addEventListener('click', () => {
-    const [d] = state.docs.splice(Number(b.dataset.rmdoc), 1);
-    d.forEach((p) => p.url && URL.revokeObjectURL(p.url));
+    state.pages.splice(Number(b.dataset.rm), 1).forEach(freePage);
     render();
   }));
 }
 
-async function addFiles(fileList, fromGallery = false) {
-  const prepared = [];
-  for (const f of [...fileList]) {
-    try {
-      const file = await compressImage(fromGallery ? f : await cropped(f));
-      prepared.push({ file, url: file.type.startsWith('image/') ? URL.createObjectURL(file) : null });
-    } catch (err) {
-      toast(`${f.name} : ${err.message}`, 'error');
-    }
+// --- Fenêtre au milieu de l'écran : où en est l'envoi ---------------------------------
+// Elle laisse passer les appuis (on peut déjà prendre la photo suivante), sauf sur ses boutons.
+let statusTimer = null;
+function hideStatus() {
+  clearTimeout(statusTimer);
+  document.getElementById('status')?.remove();
+}
+const ICONS = {
+  wait: '<span class="spin"></span>',
+  ok: '<svg width="84" height="84" viewBox="0 0 76 76"><circle cx="38" cy="38" r="30" fill="none" stroke="#02a091" stroke-width="5"/><path d="M25 39l9 9 18-19" fill="none" stroke="#02a091" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  page: '<span class="emoji">📑</span>',
+  warn: '<span class="emoji">⚠️</span>',
+};
+function showStatus(kind, title, text = '', { progress = null, actions = [], ms = 0 } = {}) {
+  let el = document.getElementById('status');
+  if (el?.classList.contains('ask') && !actions.length) return; // une question attend sa réponse
+  clearTimeout(statusTimer);
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'status';
+    el.innerHTML = '<div class="box" role="status" aria-live="polite"></div>';
+    document.body.appendChild(el);
   }
-  // Galerie : chaque photo devient un document (sauf choix « pages d'un document »).
-  // Un PDF est toujours un document complet.
-  for (const p of prepared) {
-    // PDF et tableurs : toujours un document complet à eux seuls.
-    const isPdf = p.file.type === 'application/pdf' || /\.(xlsx|csv)$/i.test(p.file.name);
-    if (fromGallery && (isPdf || state.galleryMode === 'separate')) {
-      if (state.pages.length) { state.docs.push(state.pages); state.pages = []; }
-      state.docs.push([p]);
+  const box = el.firstElementChild;
+  // Même étape : seuls le texte et la barre changent (l'animation ne recommence pas).
+  if (el.dataset.kind !== kind || actions.length) {
+    el.dataset.kind = kind;
+    box.innerHTML = `<div class="icon" aria-hidden="true">${ICONS[kind]}</div><h2></h2><p></p><div class="progress" hidden><div></div></div><div class="actions"></div>`;
+    actions.forEach(([label, fn, cls = '']) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.className = cls;
+      b.addEventListener('click', () => { hideStatus(); fn?.(); });
+      box.querySelector('.actions').append(b);
+    });
+  }
+  el.classList.toggle('ask', actions.length > 0);
+  box.querySelector('h2').textContent = title;
+  box.querySelector('p').textContent = text;
+  box.querySelector('.progress').hidden = progress === null;
+  if (progress !== null) box.querySelector('.progress div').style.width = `${progress}%`;
+  if (ms) statusTimer = setTimeout(hideStatus, ms);
+}
+
+/** Document prêt : il part dès que l'envoi précédent est fini. */
+function queueDoc(pages) {
+  state.docs.push({ pages, companyId: state.companyId, type: state.type, bank: bankAccountOrNull() || '' });
+}
+
+/** Une photo prise : envoyée tout de suite, ou ajoutée au document de plusieurs pages. */
+async function takePage(photo) {
+  const { direct } = state;
+  if (!state.sending) showStatus('wait', 'Préparation de la photo…');
+  try {
+    const file = await compressImage(await cropped(photo));
+    const page = { file, url: URL.createObjectURL(file) };
+    if (cam.el) cam.el.querySelector('.cam-thumb').innerHTML = `<img src="${page.url}" alt="">`;
+    if (direct) {
+      queueDoc([page]);
+      pump();
     } else {
-      state.pages.push(p);
+      state.pages.push(page);
+      if (!state.sending) showStatus('page', `Page ${state.pages.length} ajoutée`, 'Pas encore envoyée : prenez la page suivante, ou appuyez sur « Envoyer ».', { ms: 1800 });
     }
+  } catch (err) {
+    showStatus('warn', 'Photo non prise', err.message, { actions: [['Fermer']] });
   }
+  updateCam();
+}
+
+/** Pages terminées : elles partent ensemble, comme un seul document. */
+function finishDocument() {
+  if (!state.pages.length || bankAccountOrNull() === null) return;
+  queueDoc(state.pages);
+  state.pages = [];
+  pump();
   render();
+  updateCam();
+}
+
+// Fichiers du téléphone : on dit ce qui va partir avant de l'envoyer.
+const isImage = (f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(f.name);
+const accepted = (f) => !f.name.startsWith('.') && (isImage(f) || /\.(pdf|xlsx|csv)$/i.test(f.name) || f.type === 'application/pdf');
+function importFiles(all, folder) {
+  if (!all.length) return;
+  const files = all.filter(accepted);
+  const ignored = all.length - files.length;
+  if (!files.length) {
+    showStatus('warn', 'Aucun document', 'Seuls les photos, PDF, Excel (.xlsx) et CSV peuvent être envoyés.', { actions: [['Fermer']] });
+    return;
+  }
+  const go = (groups) => {
+    groups.forEach((g) => queueDoc(g.map((file) => ({ file, raw: true }))));
+    pump();
+  };
+  const name = folder ? all[0].webkitRelativePath?.split('/')[0] : '';
+  const info = [name ? `Dossier « ${name} »` : files.length === 1 ? files[0].name : '', ignored ? `${plural(ignored, 'fichier')} d'un autre type ne ${ignored > 1 ? 'seront' : 'sera'} pas envoyé${ignored > 1 ? 's' : ''}.` : ''].filter(Boolean).join(' — ');
+  const separate = () => go(files.map((f) => [f]));
+  // Plusieurs photos choisies : autant de documents, ou les pages d'un seul (50 au plus).
+  const together = !folder && files.length > 1 && files.length <= 50 && files.every(isImage);
+  showStatus('page', files.length > 1 ? `${files.length} ${together ? 'photos choisies' : 'documents à envoyer'}` : 'Envoyer ce document ?', info, { actions: together
+    ? [[`Envoyer ${files.length} documents séparés`, separate, 'primary'], [`Envoyer 1 seul document de ${files.length} pages`, () => go([files]), 'primary'], ['Annuler']]
+    : [[files.length > 1 ? `Envoyer les ${files.length} documents` : 'Envoyer', separate, 'primary'], ['Annuler']] });
 }
 
 function bankAccountOrNull() {
@@ -350,76 +403,59 @@ function bankAccountOrNull() {
   return bankAccount;
 }
 
-// Envoi direct : les documents prêts partent dès que l'envoi précédent est fini.
-function pump() {
-  if (state.sending) return;
-  const ready = state.docs.filter((d) => !d.failed);
-  if (ready.length) send({ docs: ready, quiet: Boolean(cam.el) });
-}
-
-async function send({ docs = pendingDocs(), quiet = false } = {}) {
-  if (state.sending || !docs.length) return;
-  const bankAccount = bankAccountOrNull();
-  if (bankAccount === null) return;
-  const pagesSent = docs.includes(state.pages) ? state.pages : null;
-  state.sending = true;
-  const btn = root.querySelector('#send') || document.createElement('button');
-  btn.disabled = true;
-  let sent = 0, dups = 0;
-  const failed = [];
-  for (let i = 0; i < docs.length; i++) {
-    btn.textContent = docs.length > 1 ? `Envoi ${i + 1}/${docs.length}…` : 'Envoi…';
-    const form = new FormData();
-    docs[i].forEach((p) => form.append('files', p.file));
-    form.append('type_hint', state.type);
-    if (bankAccount) form.append('bank_account', bankAccount);
-    form.append('source', 'mobile');
-    form.append('mode', 'single');
-    if (RELAY) form.append('company_id', String(state.companyId));
-    try {
-      const res = await uploadWithProgress(RELAY ? '/relay/upload' : `/companies/${state.companyId}/documents`, form, (p) => {
-        const bar = root.querySelector('#bar');
-        if (bar) bar.style.width = `${Math.round(((i + p) / docs.length) * 100)}%`;
-      });
-      if (res.ids?.length) sent++; else dups++;
-      docs[i].forEach((p) => p.url && URL.revokeObjectURL(p.url));
-      cam.sent += res.ids?.length ? 1 : 0;
-    } catch (err) {
-      docs[i].failed = true;
-      failed.push(docs[i]);
-      toast(`Document ${i + 1} : ${err.message}`, 'error');
-    }
-    updateCam();
-  }
-  // Les documents envoyés (ou déjà importés) quittent la file ; ceux en erreur restent pour un
-  // nouvel essai (bouton Envoyer), ceux scannés pendant l'envoi partent ensuite.
-  if (pagesSent && state.pages === pagesSent) state.pages = [];
-  state.docs = state.docs.filter((d) => !docs.includes(d) || failed.includes(d));
-  state.sending = false;
-  if (sent) {
-    if (navigator.vibrate) navigator.vibrate(60);
-    if (!quiet) showSuccess(sent);
-  }
-  if (dups) toast(dups > 1 ? `${dups} documents avaient déjà été importés` : 'Un document avait déjà été importé : il n\'est pas envoyé deux fois.', 'error');
-  render();
-  updateCam();
-  if (state.direct) pump();
-}
-
-// Photos prises (caméra intégrée ou appareil photo du téléphone) en envoi direct :
-// chacune devient un document et part aussitôt.
-async function shotsToDocs(files) {
-  if (bankAccountOrNull() === null) return;
-  for (const f of [...files]) {
-    try {
-      const file = await compressImage(await cropped(f));
-      state.docs.push([{ file, url: URL.createObjectURL(file) }]);
-    } catch (err) {
-      toast(`${f.name} : ${err.message}`, 'error');
-    }
-  }
-  render();
+function retry() {
+  state.docs.forEach((d) => { delete d.failed; });
   pump();
+}
+
+/** Envoie les documents prêts, l'un après l'autre, et le montre au milieu de l'écran. */
+async function pump() {
+  if (state.sending) return;
+  state.sending = true;
+  let sent = 0;
+  let dups = 0;
+  let done = 0;
+  for (let doc; (doc = state.docs.find((d) => !d.failed));) {
+    const show = (p) => {
+      const now = done + state.docs.filter((d) => !d.failed).length; // photos prises entre-temps
+      const pct = Math.min(99, Math.round(p * 100)); // 100 % : seulement quand le serveur a répondu
+      showStatus('wait', now > 1 ? `Envoi en cours… ${done + 1} sur ${now}` : 'Envoi en cours…', `${pct} % — ne fermez pas cette page`, { progress: ((done + p) / now) * 100 });
+    };
+    show(0);
+    updateCam();
+    try {
+      const form = new FormData();
+      for (const p of doc.pages) {
+        if (p.raw) { p.file = await compressImage(p.file); p.raw = false; }
+        form.append('files', p.file);
+      }
+      form.append('type_hint', doc.type);
+      if (doc.bank) form.append('bank_account', doc.bank);
+      form.append('source', 'mobile');
+      form.append('mode', 'single');
+      if (RELAY) form.append('company_id', String(doc.companyId));
+      const res = await uploadWithProgress(RELAY ? '/relay/upload' : `/companies/${doc.companyId}/documents`, form, show);
+      if (res.ids?.length) { sent++; cam.sent++; } else dups++;
+      doc.pages.forEach(freePage);
+      state.docs = state.docs.filter((d) => d !== doc);
+      done++;
+    } catch (err) {
+      doc.failed = err.message;
+    }
+  }
+  state.sending = false;
+  const failed = state.docs.filter((d) => d.failed);
+  if (failed.length) {
+    showStatus('warn', failed.length > 1 ? `${failed.length} documents pas envoyés` : 'Pas envoyé', `${failed[0].failed}${sent ? ` (${plural(sent, 'autre')} bien envoyé${sent > 1 ? 's' : ''})` : ''}`,
+      { actions: [['Réessayer', retry, 'primary'], ['Plus tard']] });
+  } else if (sent) {
+    if (navigator.vibrate) navigator.vibrate(60);
+    showStatus('ok', sent > 1 ? `${sent} documents envoyés` : 'Envoyé', dups ? `${plural(dups, 'autre')} déjà envoyé${dups > 1 ? 's' : ''} avant.` : sent > 1 ? 'Ils sont bien arrivés.' : 'Le document est bien arrivé.', { ms: 2200 });
+  } else if (dups) {
+    showStatus('ok', 'Déjà envoyé', 'Ce document avait déjà été envoyé : il n\'est pas compté deux fois.', { ms: 3500 });
+  }
+  if (!cam.el) render();
+  updateCam();
 }
 
 // --- Caméra intégrée ---------------------------------------------------------------
@@ -436,8 +472,8 @@ async function openCamera() {
     state.noLiveCam = true;
     render();
     toast(err.name === 'NotAllowedError'
-      ? 'Accès à la caméra refusé : autorisez-le dans le navigateur, ou utilisez « Scanner un document » (appareil photo du téléphone).'
-      : 'Caméra indisponible : « Scanner un document » ouvre l\'appareil photo du téléphone.', 'error');
+      ? 'Accès à la caméra refusé : autorisez-le dans le navigateur, ou appuyez de nouveau pour utiliser l\'appareil photo du téléphone.'
+      : 'Caméra indisponible : appuyez de nouveau pour utiliser l\'appareil photo du téléphone.', 'error');
     return;
   }
   cam.stream = stream;
@@ -452,15 +488,11 @@ async function openCamera() {
     <div class="cam-hint" aria-live="polite"></div>
     <div class="cam-top">
       <button type="button" class="cam-x" aria-label="Fermer la caméra">✕</button>
-      <div class="cam-info"><b>${esc(company)}</b><span>${esc(TYPES.find(([k]) => k === state.type)?.[1] || '')}</span></div>
+      <div class="cam-info"><b>${esc(company)}</b><span>${state.direct ? '📷 Envoi direct' : '📑 Plusieurs pages'}</span></div>
       <span class="cam-count" aria-live="polite"></span>
       <button type="button" class="cam-crop" aria-pressed="false" title="Recadrer et redresser la feuille automatiquement">✂ Recadrage</button>
     </div>
     <div class="cam-bottom">
-      <div class="cam-modes" role="radiogroup" aria-label="Mode de scan">
-        <button type="button" data-cmode="1">⚡ Envoi direct</button>
-        <button type="button" data-cmode="0">📑 Plusieurs pages</button>
-      </div>
       <div class="cam-row">
         <div class="cam-thumb"></div>
         <button type="button" class="cam-shutter" aria-label="Prendre la photo"><span></span></button>
@@ -474,14 +506,7 @@ async function openCamera() {
   video.srcObject = stream;
   el.querySelector('.cam-x').addEventListener('click', closeCamera);
   el.querySelector('.cam-shutter').addEventListener('click', shoot);
-  el.querySelectorAll('[data-cmode]').forEach((b) => b.addEventListener('click', () => {
-    state.direct = b.dataset.cmode === '1';
-    store('ec_scan_direct', state.direct ? '1' : '0');
-    // Passage en envoi direct : les pages déjà prises partent comme un document.
-    if (state.direct && state.pages.length) finishCamDocument();
-    updateCam();
-  }));
-  el.querySelector('.cam-send').addEventListener('click', finishCamDocument);
+  el.querySelector('.cam-send').addEventListener('click', finishDocument);
   el.querySelector('.cam-crop').addEventListener('click', () => {
     state.crop = !state.crop;
     store('ec_scan_crop', state.crop ? '1' : '0');
@@ -535,14 +560,6 @@ function closeCamera() {
   render();
 }
 
-function finishCamDocument() {
-  if (!state.pages.length) return;
-  state.docs.push(state.pages);
-  state.pages = [];
-  pump();
-  updateCam();
-}
-
 async function grab(video) {
   // Photo pleine résolution quand le navigateur le permet, sinon l'image de la vidéo.
   const track = cam.stream?.getVideoTracks()[0];
@@ -567,41 +584,23 @@ async function shoot() {
   void el.offsetWidth;
   el.querySelector('.cam-flash').classList.add('on');
   if (navigator.vibrate) navigator.vibrate(25);
-  cam.busy++;
-  updateCam();
   try {
-    const blob = await grab(video);
-    const file = await compressImage(await cropped(new File([blob], `scan-${Date.now()}.jpg`, { type: 'image/jpeg' })));
-    const page = { file, url: URL.createObjectURL(file) };
-    if (state.direct) state.docs.push([page]);
-    else state.pages.push(page);
-    if (cam.el) cam.el.querySelector('.cam-thumb').innerHTML = `<img src="${page.url}" alt="">`;
+    await takePage(new File([await grab(video)], `scan-${Date.now()}.jpg`, { type: 'image/jpeg' }));
   } catch (err) {
-    toast(`Photo : ${err.message}`, 'error');
-  } finally {
-    cam.busy--;
+    showStatus('warn', 'Photo non prise', err.message, { actions: [['Fermer']] });
   }
-  if (state.direct) pump();
-  updateCam();
 }
 
 function updateCam() {
   const el = cam.el;
   if (!el) return;
-  el.querySelectorAll('[data-cmode]').forEach((b) => b.classList.toggle('active', (b.dataset.cmode === '1') === state.direct));
   const crop = el.querySelector('.cam-crop');
   crop.classList.toggle('active', state.crop);
   crop.setAttribute('aria-pressed', String(state.crop));
-  const waiting = state.docs.filter((d) => !d.failed).length + cam.busy;
-  const failed = state.docs.filter((d) => d.failed).length;
-  el.querySelector('.cam-count').textContent = [
-    cam.sent ? `✓ ${cam.sent} envoyé${cam.sent > 1 ? 's' : ''}` : '',
-    waiting ? `⏳ ${waiting} en cours` : '',
-    failed ? `⚠ ${failed} en erreur` : '',
-  ].filter(Boolean).join(' · ');
+  el.querySelector('.cam-count').textContent = cam.sent ? `✓ ${cam.sent} envoyé${cam.sent > 1 ? 's' : ''}` : '';
   const btn = el.querySelector('.cam-send');
   btn.hidden = state.direct || !state.pages.length;
-  btn.textContent = `Envoyer (${state.pages.length} page${state.pages.length > 1 ? 's' : ''})`;
+  btn.textContent = `Envoyer (${plural(state.pages.length, 'page')})`;
 }
 
 async function loadRecent() {
@@ -635,19 +634,6 @@ async function loadRelayRecent(list) {
     if (err.status === 401) return renderRelayOff(err.message);
     list.innerHTML = `<li class="muted">${esc(err.message)}</li>`;
   }
-}
-
-// Confirmation animée après l'envoi.
-function showSuccess(count = 1) {
-  const el = document.createElement('div');
-  el.className = 'success';
-  el.innerHTML = `<div class="box">
-    <svg width="76" height="76" viewBox="0 0 76 76" aria-hidden="true"><circle cx="38" cy="38" r="30" fill="none" stroke="#02a091" stroke-width="5"/>
-      <path d="M25 39l9 9 18-19" fill="none" stroke="#02a091" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <h2 style="margin:10px 0 4px">${count > 1 ? `${count} documents envoyés !` : 'Envoyé !'}</h2><p class="muted" style="margin:0">L'IA s'occupe de la saisie.</p></div>`;
-  document.body.appendChild(el);
-  el.addEventListener('click', () => el.remove());
-  setTimeout(() => el.remove(), 1800);
 }
 
 boot();
