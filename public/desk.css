@@ -2,7 +2,9 @@
 [hidden] { display: none !important; }
 .layout { height: 100dvh; min-height: 0; grid-template-columns: 260px minmax(0,1fr); }
 .desk { min-width: 0; display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto auto minmax(0,1fr); height: 100dvh; }
-.desk-pages { min-width: 0; min-height: 0; }
+.desk-pages { min-width: 0; min-height: 0; position: relative; }
+.desk-pages.waiting::after { content: 'Chargement…'; position: absolute; inset: 40px 0 auto; text-align: center; color: var(--muted); pointer-events: none; animation: desk-wait .2s .6s both; }
+@keyframes desk-wait { from { opacity: 0; } }
 .desk-frame { display: block; width: 100%; height: 100%; border: 0; }
 .desk-head, .tab-strip, #desk-tabs, .desk-tab, .palette-title, .nav-row { display: flex; align-items: center; min-width: 0; }
 .desk-head { padding: 12px 22px; gap: 10px; background: var(--surface); border-bottom: 1px solid var(--border); }

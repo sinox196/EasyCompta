@@ -14,6 +14,7 @@ state.embed = embedParams.get('embed') === '1';
 let pollTimer = null;
 let desk;
 const tabFrame = window.frameElement?.classList.contains('desk-frame') ? window.frameElement : null;
+if (tabFrame) tabFrame.dataset.started = '1'; // programme chargé (voir desk.js)
 const emitTab = (name, detail) => tabFrame?.dispatchEvent(new CustomEvent('ec-' + name, { detail }));
 const theme = () => applyTheme(store('ec_theme') || 'auto');
 theme();
@@ -58,6 +59,7 @@ async function boot() {
     state.user = user;
     await loadCompanies();
     renderShell();
+    emitTab('ready');
     if (tabFrame) {
       const month = embedParams.get('month');
       const monthly = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && Number(month.slice(0,4)) === state.year;
@@ -89,6 +91,7 @@ async function boot() {
     if (err.status === 401) return renderAuth();
     root.innerHTML = '<div class="card" role="alert">Chargement impossible. <button>Réessayer</button></div>';
     root.querySelector('button').onclick = () => location.reload();
+    emitTab('ready');
   }
 }
 

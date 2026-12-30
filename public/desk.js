@@ -144,6 +144,7 @@ export function createDesk({ state, items, company, can, isClient, store, redraw
     }
     if (location.hash !== t.hash) history.replaceState(null, '', t.hash);
     drawTabs();
+    waiting();
     redraw();
     if (changed) t.frame.dispatchEvent(new Event('ec-active'));
   }
@@ -178,10 +179,53 @@ export function createDesk({ state, items, company, can, isClient, store, redraw
     mount(tab, opts);
     activate(tab);
   }
+  const waiting = () => $('main').classList.toggle('waiting', !active?.ready);
+  // Recharge la page d'un onglet, avec une adresse neuve.
+  function reload(tab, change = () => {}) {
+    const url = new URL(tab.frame.src);
+    change(url);
+    url.searchParams.set('refresh', Date.now());
+    url.hash = tab.hash;
+    tab.ready = false;
+    delete tab.frame.dataset.started;
+    tab.frame.src = url.href;
+    if (tab === active) waiting();
+  }
+  // Une page peut ne pas démarrer (fichier perdu en route, réponse qui ne vient pas) : l'onglet
+  // resterait vide. Elle est alors rechargée d'elle-même, de moins en moins souvent.
+  function watch(tab, frame) {
+    let tries = 0;
+    let timer;
+    const again = (ms) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (tab.frame !== frame || tab.ready) return;
+        tries++;
+        console.warn(`Onglet ${tab.hash} : page non démarrée, nouvel essai (${tries})`);
+        reload(tab);
+        again(8000 * 2 ** tries);
+      }, Math.min(ms, 60000));
+    };
+    tab.retry = again;
+    again(8000);
+    frame.addEventListener('ec-ready', () => {
+      clearTimeout(timer);
+      tries = 0;
+      tab.ready = true;
+      waiting();
+    });
+    frame.addEventListener('load', () => {
+      const page = frame.contentWindow?.location;
+      let blank = false;
+      try { blank = page?.href === 'about:blank'; } catch { /* page d'erreur du navigateur */ }
+      if (!blank && !tab.ready && !frame.dataset.started) again(400 * 4 ** tries);
+    });
+  }
   function mount(tab, opts = {}) {
     const frame = document.createElement('iframe');
     frame.className = 'desk-frame';
     tab.frame = frame;
+    tab.ready = false;
     const query = new URLSearchParams({ tab: '1', company: tab.id || '', year: tab.year });
     for (const k of ['action','month','status']) if (opts[k]) query.set(k, opts[k]);
     frame.src = `/?${query}${tab.hash}`;
@@ -207,6 +251,7 @@ export function createDesk({ state, items, company, can, isClient, store, redraw
     frame.addEventListener('ec-logout', logout);
     frame.addEventListener('ec-peek', ({detail}) => openPeek(detail));
     frame.addEventListener('ec-content', () => { profile.open = false; });
+    watch(tab, frame);
     $('main').append(frame);
   }
   function remove(t) {
@@ -235,13 +280,12 @@ export function createDesk({ state, items, company, can, isClient, store, redraw
   };
   $('reload-tab').onclick = () => {
     if (!safe(active)) return;
-    const url = new URL(active.frame.src);
-    url.searchParams.set('company', active.id || '');
-    url.searchParams.set('year', active.year);
-    url.searchParams.delete('action');
-    url.searchParams.set('refresh', Date.now());
-    url.hash = active.hash;
-    active.frame.src = url.href;
+    reload(active, ({ searchParams }) => {
+      searchParams.set('company', active.id || '');
+      searchParams.set('year', active.year);
+      searchParams.delete('action');
+    });
+    active.retry(8000);
   };
   function nav(current, counts, sections) {
     const list = items();
