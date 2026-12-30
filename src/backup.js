@@ -7,6 +7,7 @@ import { DATA_DIR, liteDb, replaceDb, migrate } from './db.js';
 import { getSetting, setSetting, loadLicense } from './local.js';
 import { setSessionsNotBefore } from './auth.js';
 import { randomUUID } from 'node:crypto';
+import { cleanCopy, copyBackup } from './backup-copy.js';
 import { filesChanged, idle, stopFiles, watchFiles } from './backup-files.js';
 
 export const BACKUPS = Boolean(DATA_DIR);
@@ -56,14 +57,25 @@ export function backupNow() {
     const d = new Date();
     const pad = (n) => String(n).padStart(2, '0');
     const name = `easycompta-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}.tar.gz`;
-    const blob = await (await liteDb()).dumpDataDir('gzip');
     const tmp = path.join(dir, `${name}.tmp`);
-    fs.writeFileSync(tmp, Buffer.from(await blob.arrayBuffer()));
+    const db = await liteDb();
+    let size;
+    let held = null;
+    try {
+      ({ size, held } = await copyBackup(db, tmp));
+    } catch (err) {
+      // Plus de place pour la copie, par exemple : la base fait l'archive elle-même (plus lent).
+      console.warn('[sauvegarde] sans copie :', err.message);
+      fs.rmSync(tmp, { force: true });
+      const blob = await db.dumpDataDir('gzip');
+      await fs.promises.writeFile(tmp, Buffer.from(await blob.arrayBuffer()));
+      size = blob.size;
+    }
     fs.renameSync(tmp, path.join(dir, name));
     await setSetting('backup_last', d.toISOString());
     prune(dir);
-    console.log(`[sauvegarde] ${path.join(dir, name)}`);
-    return { name, size: blob.size };
+    console.log(`[sauvegarde] ${path.join(dir, name)}${held === null ? '' : ` (application retenue ${held} ms)`}`);
+    return { name, size };
   })().finally(() => {
     running = null;
   });
@@ -122,9 +134,10 @@ export async function restoreBackup(name) {
 }
 
 // Une sauvegarde par jour : vérification toutes les heures (et 2 minutes après le démarrage). La
-// base ne répond pas pendant la copie (quelques secondes) : on attend une pause dans la saisie.
+// copie se fait à côté (backup-copy.js), mais occupe le disque : on attend une pause dans la saisie.
 export function startBackups() {
   if (!BACKUPS) return;
+  cleanCopy().catch(() => {}); // arrêt pendant une sauvegarde
   const check = async () => {
     const last = await getSetting('backup_last');
     if (last && new Date(last).toDateString() === new Date().toDateString()) return;
