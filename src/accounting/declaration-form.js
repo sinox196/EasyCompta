@@ -168,8 +168,8 @@ export const RUBRIQUES = [
   r('social_voitures', 'autres', '18', 'اقتطاع دينارين من السعر اليومي لكراء السيارات عن كل سيارة', 'Diversification des ressources sociales — 2 DT par jour de location de voiture', 2, [], unit('jours')),
   r('handicapes', 'autres', '19', 'اقتطاع لفائدة صندوق النهوض بالأشخاص ذوي الإعاقة', 'Fonds de promotion des personnes handicapées', 1),
   r('timbre', 'timbre', '1', 'المعلوم المستوجب على المبالغ المفوترة والمبالغ المستخلصة', 'Droit de timbre sur les factures', null, ['43678']),
-  r('tcl_local', 'cl', '', 'رقم المعاملات المحلي الخام المحقق', 'TCL — chiffre d\'affaires local brut (TTC)', 0.2, ['6652'], { calc: 'taux', sense: 'D', base: ['70', '43671'], baseSense: 'C' }),
-  r('tcl_export', 'cl', '', 'رقم المعاملات المتأتي من التصدير', 'TCL — chiffre d\'affaires à l\'export', 0.1, [], { calc: 'taux', baseSense: 'C' }),
+  r('tcl_local', 'cl', '', 'رقم المعاملات المحلي الخام المحقق', 'TCL — chiffre d\'affaires local brut (TTC)', 0.2, ['6652'], { calc: 'taux', sense: 'D', base: ['70', '43671'], baseSense: 'C', baseDebit: true }),
+  r('tcl_export', 'cl', '', 'رقم المعاملات المتأتي من التصدير', 'TCL — chiffre d\'affaires à l\'export', 0.1, [], { calc: 'taux', baseSense: 'C', baseDebit: true }),
   r('hotel', 'hotel', '', 'رقم المعاملات الخام', 'Taxe hôtelière — chiffre d\'affaires brut', 2, [], { calc: 'taux', baseSense: 'C' }),
   r('licence1', 'licence', '1', 'معلوم الإجازة الموظف على محلات بيع المشروبات — صنف 1', 'Droit de licence — catégorie 1 (25 DT par local)', 25, [], unit('locaux')),
   r('licence2', 'licence', '2', 'معلوم الإجازة الموظف على محلات بيع المشروبات — صنف 2', 'Droit de licence — catégorie 2 (150 DT par local)', 150, [], unit('locaux')),
@@ -241,7 +241,7 @@ function sumAccounts(balances, spec, sense, weights = null) {
   for (const b of balances) {
     if (!matches(b.account, spec)) continue;
     const sd = typeof sense === 'function' ? sense(b.account) : sense;
-    const raw = sd === 'D' ? b.debit - b.credit : b.credit - b.debit;
+    const raw = sd === 'TD' ? b.debit : sd === 'D' ? b.debit - b.credit : b.credit - b.debit;
     if (!raw && !b.debit && !b.credit) continue;
     const w = weights ? weights[prefixOf(b.account, spec)] ?? 100 : 100;
     const v = w === 100 ? raw : Math.round((raw * w) / 100);
@@ -254,8 +254,12 @@ function sumAccounts(balances, spec, sense, weights = null) {
 // Sens de lecture d'un compte de la base : une charge ou une immobilisation (classes 6, 2, 3)
 // se lit au débit, un produit (classe 7) au crédit, quel que soit le sens de la rubrique.
 // Ex. RS sur loyers : montant 4328 (crédit) mais base 614 (charge, débit).
+// TCL (baseDebit) : un compte de la base, en pratique 411 clients, compte pour son total débit
+// (les ventes TTC facturées), pas pour son solde que les règlements viennent réduire. Les
+// produits (7…) et les taxes (43…) restent lus au crédit.
 function baseSenseOf(d) {
   const fallback = d.baseSense || d.sense;
+  if (d.baseDebit) return (account) => (/^(7|43)/.test(account) ? 'C' : 'TD');
   return (account) => (/^[236]/.test(account) ? 'D' : account.startsWith('7') ? 'C' : fallback);
 }
 

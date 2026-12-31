@@ -77,6 +77,19 @@ test('formulaire : comptes par défaut → rubriques (RS, TVA, FODEC, timbre, TF
   assert.deepEqual(f.unmapped, []);
 });
 
+test('TCL : un compte client en base compte pour son total débit, pas pour son solde', () => {
+  const balances = [bal('41100001', 1190000, 1000000), bal('41100002', 500000, 700000), bal('70500000', 0, 1000000), bal('43671000', 0, 190000)];
+  const f = computeForm({ balances, custom: { tcl_local: { amount: ['6652'], base: ['411'], calc: 'taux' }, tcl_export: { amount: [], base: ['41100002'], calc: 'taux' } } });
+  assert.equal(f.byId.tcl_local.base, 1690000);
+  assert.equal(f.byId.tcl_local.amount, 3380);
+  assert.deepEqual(f.byId.tcl_local.detail.base.map((d) => d.amount), [1190000, 500000]);
+  assert.equal(f.byId.tcl_export.base, 500000);
+  // Sans configuration : produits et TVA collectée, toujours au crédit.
+  assert.equal(computeForm({ balances }).byId.tcl_local.base, 1190000);
+  // Les autres rubriques restent sur le solde.
+  assert.equal(computeForm({ balances, custom: { hotel: { amount: [], base: ['411'], calc: 'taux' } } }).byId.hotel.base, 10000);
+});
+
 test('formulaire : comptes personnalisés, exclusions, montants saisis, comptes non affectés', () => {
   assert.equal(matches('43671100', ['43671', '-436712']), true);
   assert.equal(matches('43671200', ['43671', '-436712']), false);
