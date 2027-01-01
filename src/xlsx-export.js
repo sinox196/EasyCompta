@@ -231,7 +231,7 @@ export async function sendWorkbook(res, filename, spec) {
 }
 
 // Grand livre au format d'export d'Axeane Kompta : une seule feuille à plat, une ligne par
-// mouvement, triée par date puis compte puis Mvt. Mêmes colonnes qu'Axeane (y compris l'en-tête
+// mouvement, dans l'ordre du plan comptable (compte), puis par date et Mvt. Mêmes colonnes qu'Axeane (y compris l'en-tête
 // « Lettage »), avec en plus l'intitulé du compte, et « Réf. » à la place de « Pièce ».
 // Solde de la ligne = débit − crédit.
 export const AXEANE_LEDGER_COLUMNS = ['Date', 'Mvt', 'Compte', 'Intitulé', 'Libellé', 'Journal', 'Réf.', 'Débit', 'Crédit', 'Solde', 'Lettage'];
@@ -239,7 +239,7 @@ export const AXEANE_LEDGER_COLUMNS = ['Date', 'Mvt', 'Compte', 'Intitulé', 'Lib
 export function axeaneLedgerRows(lines) {
   const r3 = (x) => Math.round(x * 1000) / 1000;
   return [...lines]
-    .sort((a, b) => a.entry_date.localeCompare(b.entry_date) || a.account.localeCompare(b.account, undefined, { numeric: true })
+    .sort((a, b) => a.account.localeCompare(b.account) || a.entry_date.localeCompare(b.entry_date)
       || (Number(a.mvt) || 0) - (Number(b.mvt) || 0) || (a.entry_id - b.entry_id) || ((a.line_no || 0) - (b.line_no || 0)))
     .map((l) => {
       const d = r3(Number(l.debit) || 0);
