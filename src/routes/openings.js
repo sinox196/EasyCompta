@@ -1,17 +1,22 @@
 import { Router } from 'express';
 import multer from 'multer';
-import ExcelJS from 'exceljs';
 import { query, withTransaction } from '../db.js';
 import { requireAuth, loadCompany, requireCabinet, requirePerm } from '../auth.js';
-import { toMillimes, fromMillimes } from '../accounting/money.js';
+import { fromMillimes } from '../accounting/money.js';
 import { loadPlan } from '../accounting/plan.js';
+import { resolveAccount } from '../accounting/plan-resolve.js';
+import { readTable, FormatError } from '../import/read.js';
+import { balanceRowsFromMatrix, BALANCE_FIELDS } from '../import/balance.js';
+import { accountMap } from '../import/ledger.js';
+import { saveSession, getSession, dropSession, readImport, columnsOf, layoutFrom, EXPIRED } from '../import/session.js';
+import { askLayout, importAiReady, aiErrorText } from '../ai/import-ai.js';
 import { generateOpening, syncOpenings, closedYears, openingStatus, previewOpening, saveManualOpening, deleteOpening, prepareOpeningImport, OpeningImportError, importYearBalance, deleteYearBalance, yearBalanceStatus } from '../accounting/opening.js';
 
 // Ouverture d'exercice : à-nouveaux automatiques et balance d'ouverture importée.
 export const openingsRouter = Router();
 openingsRouter.use('/companies/:companyId/openings', requireAuth, loadCompany);
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 30 * 1024 * 1024, files: 1 } });
 const yearParam = (v) => {
   const y = Number(v);
   return y >= 1990 && y <= 2100 ? y : new Date().getFullYear();
@@ -119,103 +124,7 @@ openingsRouter.delete('/companies/:companyId/openings/:year/manual', async (req,
   res.json({ ok: true });
 });
 
-// --- Import d'une balance d'ouverture (Excel ou CSV) ---------------------------------
-// Colonnes reconnues : Compte (ou N° compte), Intitulé / Libellé compte (facultatif), Débit et
-// Crédit (soldes, ou à défaut cumuls), ou un seul Solde (positif = débiteur). Le fichier devient
-// une seule écriture d'ouverture (journal AN) avec tous ses comptes. Format du modèle : une
-// écriture (N° pièce, Date, Journal, Libellé, N° compte, Libellé compte, Débit, Crédit).
-
-const plain = (t) => String(t ?? '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-const COLS = {
-  account: /^(compte|code|n.?\s*(de\s*)?compte|numero( de compte)?|account)$/,
-  accountLabel: /^(intitule|libelle|designation|nom)\s*(du\s*)?compte$/,
-  label: /^(intitule|libelle|designation|nom)$/,
-  debit: /^(debit|solde debiteur|debiteur|sd)$/,
-  credit: /^(credit|solde crediteur|crediteur|sc)$/,
-  solde: /^(solde|balance|montant)$/,
-  cumulDebit: /^(cumul|total|mouvements?)\s*(des\s*)?debits?$/,
-  cumulCredit: /^(cumul|total|mouvements?)\s*(des\s*)?credits?$/,
-  date: /^date/,
-};
-
-// Année d'une cellule de date (objet Date d'Excel, « 2026-01-01 » ou « 01/01/2026 »).
-function yearOfCell(v) {
-  if (v instanceof Date) return v.getUTCFullYear();
-  const s = String(v ?? '');
-  const m = /^(\d{4})-\d{2}-\d{2}/.exec(s) || /^\d{1,2}[/.-]\d{1,2}[/.-](\d{4})/.exec(s);
-  return m ? Number(m[1]) : null;
-}
-
-const num = (v) => {
-  if (v === null || v === undefined || v === '') return 0;
-  if (typeof v === 'number') return toMillimes(v);
-  const s = String(v).replace(/\s/g, '').replace(/[^\d,.-]/g, '');
-  // « 1.234,567 » (virgule décimale) ou « 1,234.567 » (point décimal)
-  const normalized = /,\d{1,3}$/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
-  return toMillimes(normalized);
-};
-
-export function balanceRowsFromMatrix(matrix) {
-  let cols = null;
-  const out = [];
-  const years = new Set();
-  for (const cells of matrix) {
-    const texts = cells.map((c) => (typeof c === 'number' ? c : String(c ?? '').trim()));
-    if (!cols) {
-      const found = {};
-      texts.forEach((t, i) => {
-        for (const [k, re] of Object.entries(COLS)) if (found[k] === undefined && re.test(plain(t))) found[k] = i;
-      });
-      if (found.debit === undefined && found.credit === undefined && found.cumulDebit !== undefined && found.cumulCredit !== undefined) {
-        found.debit = found.cumulDebit;
-        found.credit = found.cumulCredit;
-      }
-      if (found.accountLabel !== undefined) found.label = found.accountLabel;
-      if (found.account !== undefined && (found.solde !== undefined || found.debit !== undefined || found.credit !== undefined)) cols = found;
-      continue;
-    }
-    if (cols.date !== undefined) {
-      const y = yearOfCell(cells[cols.date]);
-      if (y) years.add(y);
-    }
-    const account = String(texts[cols.account] ?? '').replace(/\s/g, '').replace(/\.0+$/, '');
-    if (!/^\d{2,10}$/.test(account)) continue; // lignes de total, titres
-    let debit = cols.debit !== undefined ? num(texts[cols.debit]) : 0;
-    let credit = cols.credit !== undefined ? num(texts[cols.credit]) : 0;
-    if (cols.solde !== undefined && cols.debit === undefined && cols.credit === undefined) {
-      const s = num(texts[cols.solde]);
-      debit = s > 0 ? s : 0;
-      credit = s < 0 ? -s : 0;
-    }
-    // Ne garder que le solde du compte.
-    const solde = debit - credit;
-    if (!solde) continue;
-    out.push({ account, label: cols.label !== undefined ? String(texts[cols.label] ?? '') : '', debit: solde > 0 ? solde : 0, credit: solde < 0 ? -solde : 0 });
-  }
-  return { rows: out, found: Boolean(cols), years: [...years] };
-}
-
-const cellValue = (v) => {
-  if (v === null || v === undefined) return '';
-  if (v instanceof Date) return v;
-  if (typeof v === 'object') return v.result ?? v.text ?? (v.richText ? v.richText.map((t) => t.text).join('') : '');
-  return v;
-};
-
-export async function readMatrix(buffer) {
-  if (buffer[0] === 0x50 && buffer[1] === 0x4b) {
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(buffer);
-    const ws = wb.worksheets[0];
-    const matrix = [];
-    ws.eachRow({ includeEmpty: false }, (row) => matrix.push(row.values.slice(1).map(cellValue)));
-    return matrix;
-  }
-  const text = buffer.toString('utf8').replace(/^﻿/, '');
-  const first = text.split('\n')[0];
-  const sep = (first.match(/;/g) || []).length >= (first.match(/,/g) || []).length ? ';' : ',';
-  return text.split(/\r?\n/).filter((l) => l.trim()).map((l) => l.split(sep).map((c) => c.replace(/^"|"$/g, '')));
-}
+// --- Import d'une balance (Excel, CSV, PDF) : lecture dans src/import/balance.js ----------
 
 openingsRouter.post('/companies/:companyId/openings/:year/import', (req, res, next) => {
   upload.single('file')(req, res, async (err) => {
@@ -224,9 +133,11 @@ openingsRouter.post('/companies/:companyId/openings/:year/import', (req, res, ne
       if (!req.file) return res.status(400).json({ error: 'Aucun fichier reçu' });
       let parsed;
       try {
-        parsed = balanceRowsFromMatrix(await readMatrix(req.file.buffer));
+        const table = await readTable(req.file.buffer);
+        if (table.scanned) return res.status(400).json({ error: 'PDF scanné : envoyez la balance en Excel ou en PDF avec du texte.' });
+        parsed = balanceRowsFromMatrix(table.matrix);
       } catch {
-        return res.status(400).json({ error: 'Fichier illisible : envoyez un fichier Excel (.xlsx) ou CSV.' });
+        return res.status(400).json({ error: 'Fichier illisible : envoyez un fichier Excel, CSV ou PDF.' });
       }
       if (!parsed.found) return res.status(400).json({ error: 'Colonnes non trouvées : il faut « Compte » et « Débit » / « Crédit » (ou « Solde »).' });
       if (!parsed.rows.length) return res.status(400).json({ error: 'Aucun solde trouvé dans le fichier.' });
@@ -252,38 +163,106 @@ openingsRouter.post('/companies/:companyId/openings/:year/import', (req, res, ne
   });
 });
 
-// Balance de clôture de l'exercice (ancien logiciel) → écriture des mouvements de l'année.
-openingsRouter.post('/companies/:companyId/openings/:year/exercice', (req, res, next) => {
+// Balance de clôture de l'exercice (ancien logiciel) : aperçu, puis écriture des mouvements
+// de l'année une fois le contenu vérifié par le cabinet.
+// Codes de tiers avec des lettres (« 401STEG ») : un compte 4011xxxx pour chacun.
+async function numericRows(companyId, parsed) {
+  const letters = parsed.rows.filter((r) => /\D/.test(r.account));
+  if (!letters.length) return parsed;
+  const map = accountMap(new Set(letters.map((r) => r.account)), new Set((await loadPlan(companyId)).keys()));
+  return { ...parsed, rows: parsed.rows.map((r) => (map.has(r.account) ? { ...r, file_account: r.account, account: map.get(r.account), label: r.label || r.account } : r)) };
+}
+
+const gapOf = (rows) => rows.reduce((t, r) => t + r.debit - r.credit, 0);
+const good = (p) => p.rows.length > 0 && !gapOf(p.rows);
+const usable = (p) => p.rows.length > 0;
+const owner = (req) => ({ kind: 'balance', companyId: req.company.id, userId: req.user.id });
+
+async function balanceSummary(s) {
+  const plan = await loadPlan(s.companyId);
+  const { rows, layout } = s.parsed;
+  const d = rows.reduce((t, r) => t + r.debit, 0);
+  const c = rows.reduce((t, r) => t + r.credit, 0);
+  return {
+    token: s.token, year: s.year, file: s.file, format: s.format, pages: s.pages, sheet: s.sheet, ignored_sheets: s.ignored, by: s.by, ai_ready: importAiReady(), ai_error: s.ai_error || '',
+    rows: rows.map((r) => {
+      const account = resolveAccount(plan, r.account);
+      const known = plan.get(account);
+      return { file_account: r.file_account || r.account, account, label: known?.label || r.label, is_new: !known, debit: fromMillimes(r.debit), credit: fromMillimes(r.credit) };
+    }),
+    debit: fromMillimes(d), credit: fromMillimes(c), ecart: fromMillimes(d - c), can_import: rows.length > 0 && d === c,
+    columns: columnsOf(s.matrix, layout), layout: layout?.cols || {}, fields: BALANCE_FIELDS,
+  };
+}
+
+openingsRouter.post('/companies/:companyId/openings/:year/exercice/preview', requireCabinet, (req, res, next) => {
   upload.single('file')(req, res, async (err) => {
     if (err) return res.status(400).json({ error: err.message });
     try {
       if (!req.file) return res.status(400).json({ error: 'Aucun fichier reçu' });
-      let parsed;
-      try {
-        parsed = balanceRowsFromMatrix(await readMatrix(req.file.buffer));
-      } catch {
-        return res.status(400).json({ error: 'Fichier illisible : envoyez un fichier Excel (.xlsx) ou CSV.' });
-      }
-      if (!parsed.found) return res.status(400).json({ error: 'Colonnes non trouvées : il faut « Compte » et « Débit » / « Crédit » (ou « Solde »).' });
-      if (!parsed.rows.length) return res.status(400).json({ error: 'Aucun solde trouvé dans le fichier.' });
       const year = yearParam(req.params.year);
-      if (parsed.years.length === 1 && parsed.years[0] !== year) {
-        return res.status(400).json({ error: `Le fichier est daté de ${parsed.years[0]} : ici il faut la balance de clôture ${year} (au 31/12/${year}).` });
-      }
-      const fileYears = [...new Set((req.file.originalname || '').match(/20\d\d/g) || [])].map(Number);
+      const file = Buffer.from(String(req.file.originalname || ''), 'latin1').toString('utf8').replace(/\uFFFD/g, '').slice(0, 200);
+      const fileYears = [...new Set(file.match(/20\d\d/g) || [])].map(Number);
       if (fileYears.length === 1 && fileYears[0] !== year) {
         return res.status(400).json({ error: `Le nom du fichier indique ${fileYears[0]} : importez ici la balance de clôture ${year}. Si c'est bien la balance ${year}, renommez le fichier.` });
       }
+      let r;
       try {
-        res.json(await importYearBalance(req.company.id, year, parsed.rows));
+        r = await readImport('balance', req.file.buffer, { allowPages: req.body.ai === '1', parse: balanceRowsFromMatrix, good, usable });
       } catch (e) {
-        if (e instanceof OpeningImportError) return res.status(400).json({ error: e.message });
-        throw e;
+        if (e instanceof FormatError) return res.status(400).json({ error: e.message });
+        console.error('[import] balance :', e.message);
+        return res.status(400).json({ error: `Lecture par l'IA impossible : ${aiErrorText(e)}` });
       }
+      if (r.needs_ai) return res.json(r);
+      if (r.empty) return res.status(400).json({ error: 'Le fichier est vide.' });
+      const years = r.parsed.years;
+      if (years.length === 1 && years[0] !== year) {
+        return res.status(400).json({ error: `Le fichier est daté de ${years[0]} : ici il faut la balance de clôture ${year} (au 31/12/${year}).` });
+      }
+      const s = saveSession({ ...owner(req), ...r, parsed: await numericRows(req.company.id, r.parsed), year, file });
+      if (r.unknown || !usable(r.parsed)) {
+        return res.json({ token: s.token, unknown: true, file, ai_ready: importAiReady(), ai_error: r.ai_error || '', error: r.parsed.found ? 'Aucun solde trouvé dans le fichier.' : 'Colonnes non trouvées : il faut « Compte » et « Débit » / « Crédit » (ou « Solde »).', columns: columnsOf(s.matrix, null), layout: {}, fields: BALANCE_FIELDS });
+      }
+      res.json(await balanceSummary(s));
     } catch (e) {
       next(e);
     }
   });
+});
+
+// Colonnes corrigées par le cabinet, ou relues par l'IA.
+openingsRouter.post('/companies/:companyId/openings/:year/exercice/preview/:token', requireCabinet, async (req, res) => {
+  const s = getSession(req.params.token, owner(req));
+  if (!s) return res.status(410).json({ error: EXPIRED });
+  let layout;
+  let by = 'given';
+  if (req.body?.ai) {
+    if (!importAiReady()) return res.status(400).json({ error: 'La lecture par l\'IA n\'est pas disponible.' });
+    try { layout = (await askLayout('balance', s.matrix)).layout; } catch (e) { return res.status(400).json({ error: `Lecture par l'IA impossible : ${aiErrorText(e)}` }); }
+    if (!layout) return res.status(400).json({ error: 'L\'IA n\'a pas trouvé les colonnes de ce fichier : choisissez-les à la main.' });
+    by = 'ai_layout';
+  } else layout = layoutFrom(req.body?.columns, BALANCE_FIELDS, s.matrix, s.parsed.layout);
+  const c = layout.cols;
+  if (c.account === undefined || (c.solde === undefined && (c.debit === undefined || c.credit === undefined))) return res.status(400).json({ error: 'Choisissez au moins le compte, le débit et le crédit (ou le solde).' });
+  const parsed = balanceRowsFromMatrix(s.matrix, { layout });
+  if (!usable(parsed)) return res.status(400).json({ error: 'Aucun solde trouvé avec ces colonnes.' });
+  Object.assign(s, { parsed: await numericRows(req.company.id, parsed), by });
+  res.json(await balanceSummary(s));
+});
+
+openingsRouter.post('/companies/:companyId/openings/:year/exercice', requireCabinet, async (req, res) => {
+  const s = getSession(req.body?.token, owner(req));
+  const year = yearParam(req.params.year);
+  if (!s || s.year !== year) return res.status(410).json({ error: EXPIRED });
+  try {
+    const r = await importYearBalance(req.company.id, year, s.parsed.rows);
+    dropSession(s.token);
+    res.json(r);
+  } catch (e) {
+    if (e instanceof OpeningImportError) return res.status(400).json({ error: e.message });
+    throw e;
+  }
 });
 
 openingsRouter.delete('/companies/:companyId/openings/:year/exercice', async (req, res) => {

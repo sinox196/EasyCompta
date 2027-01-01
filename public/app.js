@@ -2725,7 +2725,7 @@ async function viewJournal() {
   }).join('');
   main().innerHTML = `
     <div class="page-head"><h1>Écritures comptables</h1><span class="spacer"></span>
-      ${!isClient() ? '<button id="gl-undo" class="ghost" hidden></button><button id="gl-import" title="Reprise : importe un grand livre Excel ou CSV en écritures validées">⬆ Importer un grand livre</button><input type="file" id="gl-file" accept=".xlsx,.xls,.csv,.txt" hidden>' : ''}
+      ${!isClient() ? '<button id="gl-undo" class="ghost" hidden></button><button id="gl-import" title="Reprise depuis un autre logiciel : grand livre Excel, CSV ou PDF, avec aperçu avant import">⬆ Importer un grand livre</button><input type="file" id="gl-file" accept=".xlsx,.xls,.xlsm,.csv,.txt,.pdf" hidden>' : ''}
       <button class="primary" id="new-entry" ${isClosedYear() ? 'disabled title="Exercice clôturé"' : ''}>＋ Nouvelle écriture</button>
       <a class="btn" href="/api/companies/${c.id}/export.xlsx?${qs}" download>⬇ Exporter (Excel)</a></div>
     ${closedBanner()}
@@ -3034,7 +3034,154 @@ function openBulkModal(c, action, list) {
   acc.focus();
 }
 
-// Reprise d'un grand livre (Excel / CSV) : écritures validées, Mvt et Réf. du fichier gardés.
+// --- Import d'un fichier d'un autre logiciel : aperçu, corrections, puis validation ------------
+
+const FIELD_LABEL = { date: 'Date', journal: 'Journal', mvt: 'N° mouvement', piece: 'N° pièce', account: 'Compte', accountLabel: 'Intitulé du compte', label: 'Libellé', lettrage: 'Lettrage', third: 'Tiers', debit: 'Débit', credit: 'Crédit', amount: 'Montant', sens: 'Sens (D/C)', solde: 'Solde' };
+const READ_BY = {
+  header: ['ok', 'Colonnes reconnues'], content: ['ok', 'Fichier sans en-tête : colonnes reconnues d\'après leur contenu'], given: ['ok', 'Colonnes choisies par vous'],
+  ai_layout: ['ia', 'Colonnes reconnues par l\'IA'], ai_read: ['ia', 'Lignes lues par l\'IA : vérifiez quelques montants avec votre document'],
+};
+const nb = (n, one, many = `${one}s`) => `${Number(n).toLocaleString('fr-FR')} ${n > 1 ? many : one}`;
+
+function importHead(d) {
+  const [cls, text] = READ_BY[d.by] || READ_BY.header;
+  return `<p class="imp-file"><b>${esc(d.file)}</b> <span class="badge ${cls === 'ia' ? 'done by-ia' : 'done'}">${esc(text)}</span>${d.sheet ? ` <span class="small muted">Feuille ${esc(d.sheet)}</span>` : ''}${d.pages ? ` <span class="small muted">${nb(d.pages, 'page')}</span>` : ''}</p>
+    ${d.ai_error ? `<div class="alert warn small">L'IA n'a pas pu aider : ${esc(d.ai_error)}</div>` : ''}
+    ${d.ignored_sheets?.length ? `<div class="alert warn small">Feuilles non lues (colonnes différentes) : ${d.ignored_sheets.map(esc).join(', ')}.</div>` : ''}`;
+}
+
+function importColumnsHtml(d) {
+  const at = Object.fromEntries(Object.entries(d.layout || {}).map(([k, j]) => [j, k]));
+  return `<p class="small muted">Si une colonne est mal reconnue, changez-la ici puis cliquez sur « Appliquer ».</p>
+    <div class="table-wrap"><table class="imp-cols"><thead><tr><th>Colonne du fichier</th><th>Premières valeurs</th><th>Contenu</th></tr></thead>
+    <tbody>${d.columns.map((c) => `<tr><td>${esc(c.title || `Colonne ${c.j + 1}`)}</td><td class="small muted">${c.sample.map(esc).join(' · ')}</td>
+      <td><select data-col="${c.j}" aria-label="Contenu de ${esc(c.title || `colonne ${c.j + 1}`)}"><option value="">Ignorée</option>${d.fields.map((f) => `<option value="${f}" ${at[c.j] === f ? 'selected' : ''}>${FIELD_LABEL[f]}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>
+    <div class="row" style="margin-top:10px"><button class="small" data-apply-cols>Appliquer</button>${d.ai_ready ? '<button class="small ghost" data-ai-cols title="Une page de votre forfait IA">Relire les colonnes avec l\'IA</button>' : ''}</div>`;
+}
+
+const importTabs = (tabs) => `<div class="tabs imp-tabs">${tabs.map(([t], i) => `<button type="button" data-tab="${i}" class="${i ? '' : 'active'}">${t}</button>`).join('')}</div>
+  ${tabs.map(([, html], i) => `<div data-pane="${i}" ${i ? 'hidden' : ''}>${html}</div>`).join('')}`;
+const importTiles = (list) => `<div class="imp-tiles">${list.map(([k, v, cls = '']) => `<div class="${cls}"><span>${k}</span><b>${v}</b></div>`).join('')}</div>`;
+
+const ledgerRows = (rows) => rows.map((l, i) => `<tr class="${i && rows[i - 1].entry !== l.entry ? 'imp-new' : ''}"><td>${fmtDate(l.date)}</td><td>${esc(l.journal)}</td><td>${esc(l.piece)}</td><td class="mono">${esc(l.account)}</td><td>${esc(l.account_label)}</td><td>${esc(l.label)}</td><td class="num">${Number(l.debit) ? money(l.debit) : ''}</td><td class="num">${Number(l.credit) ? money(l.credit) : ''}</td></tr>`).join('');
+
+function ledgerPreviewHtml(d) {
+  const fresh = d.accounts.filter((a) => a.is_new).length;
+  const others = d.accounts.filter((a) => a.other);
+  const alerts = [];
+  if (d.unbalanced_count) alerts.push(['error', `<b>${nb(d.unbalanced_count, 'écriture déséquilibrée', 'écritures déséquilibrées')}</b> : l'import est bloqué. Corrigez le fichier, ou vérifiez l'onglet « Colonnes ».<ul>${d.unbalanced.slice(0, 8).map((u) => `<li>${esc(u.journal)} du ${fmtDate(u.date)}${u.mvt ? `, mvt ${u.mvt}` : u.piece ? `, pièce ${esc(u.piece)}` : ''} : écart ${money(u.ecart)}</li>`).join('')}</ul>${d.unbalanced_count > 8 ? `et ${d.unbalanced_count - 8} autres.` : ''}`]);
+  if (d.closed.length) alerts.push(['error', `L'exercice ${d.closed.join(', ')} est clôturé : rouvrez-le avant d'importer.`]);
+  if (d.grouped.length) alerts.push(['error', `Comptes de regroupement dans votre plan comptable : ${d.grouped.map(esc).join(', ')}. Utilisez des comptes de détail.`]);
+  if (d.skipped_count) alerts.push(['warn', `<b>${nb(d.skipped_count, 'ligne non reprise', 'lignes non reprises')}</b> (compte, date ou montant illisible) :<ul>${d.skipped.slice(0, 6).map((k) => `<li>Ligne ${k.row} : ${esc(k.text)}</li>`).join('')}</ul>`]);
+  if (d.an_years.length) alerts.push(['warn', `Les à-nouveaux ${d.an_years.join(', ')} existent déjà dans EasyCompta : ceux du fichier ne seront pas repris.`]);
+  if (d.existing) alerts.push(['warn', `<b>${nb(d.existing, 'écriture existe', 'écritures existent')} déjà</b> sur les mêmes journaux et mois. Si ce fichier a déjà été importé, annulez pour éviter les doublons.<label class="imp-check"><input type="checkbox" data-confirm> Importer quand même</label>`]);
+  if (others.length) alerts.push(['warn', `Comptes déjà utilisés dans EasyCompta avec un autre nom : ${others.slice(0, 6).map((a) => `${esc(a.account)} (« ${esc(a.label)} » ici, « ${esc(a.other)} » dans le fichier)`).join(', ')}${others.length > 6 ? '…' : ''}.`]);
+  for (const s of d.spread.slice(0, 5)) alerts.push(['info', `Journal ${esc(s.source)} : ${s.lignes} lignes du ${s.dates.map(fmtDate).join(' et du ')} ne s'équilibrent qu'ensemble. Elles forment une seule écriture datée du ${fmtDate(s.date)}.`]);
+  if (d.no_labels) alerts.push(['info', `Le fichier ne donne pas le nom des comptes : les ${fresh} nouveaux comptes prennent un nom par défaut, modifiable dans le plan comptable.`]);
+  const more = d.total_lines > d.rows.length;
+  return `${importHead(d)}
+    ${importTiles([['Écritures', d.entries.toLocaleString('fr-FR')], ['Lignes', d.total_lines.toLocaleString('fr-FR')], ['Période', d.from ? `${fmtDate(d.from)} – ${fmtDate(d.to)}` : '—'], ['Total débit', money(d.debit)], ['Total crédit', money(d.credit), d.balanced ? '' : 'bad'], ...(d.solde_check ? [['Soldes identiques au fichier', `${d.solde_check.same} comptes sur ${d.solde_check.total}`, d.solde_check.same === d.solde_check.total ? '' : 'bad']] : [])])}
+    ${alerts.map(([k, h]) => `<div class="alert ${k} small">${h}</div>`).join('')}
+    ${importTabs([
+    ['Écritures', `<div class="table-wrap imp-scroll"><table><thead><tr><th>Date</th><th>Journal</th><th>Pièce</th><th>Compte</th><th>Intitulé</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th></tr></thead><tbody data-rows>${ledgerRows(d.rows)}</tbody></table></div>
+      ${more ? `<div class="row imp-pager"><button class="small ghost" data-page="-1">Précédent</button><span class="small muted" data-page-text></span><button class="small ghost" data-page="1">Suivant</button></div>` : ''}`],
+    ['Journaux', `<p class="small muted">Journal EasyCompta de chaque journal du fichier, choisi d'après son contenu.</p><div class="table-wrap"><table><thead><tr><th>Journal du fichier</th><th class="num">Écritures</th><th class="num">Lignes</th><th>Journal EasyCompta</th></tr></thead><tbody>${d.journals.map((j) => `<tr><td>${esc(j.code)}</td><td class="num">${j.entries}</td><td class="num">${j.lines}</td><td><select data-journal="${esc(j.code)}" aria-label="Journal EasyCompta pour ${esc(j.code)}">${Object.entries(d.journal_list).map(([k, v]) => `<option value="${k}" ${k === j.to ? 'selected' : ''}>${k} · ${esc(v)}</option>`).join('')}</select></td></tr>`).join('') || '<tr><td colspan="4" class="muted">Pas de colonne journal : le journal de chaque écriture est déduit de ses comptes.</td></tr>'}</tbody></table></div>`],
+    [`Comptes (${d.accounts.length})`, `<div class="table-wrap imp-scroll"><table><thead><tr><th>Compte du fichier</th><th>Compte EasyCompta</th><th>Intitulé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th></tr></thead><tbody>${d.accounts.map((a) => `<tr><td class="mono">${esc(a.file_account)}</td><td class="mono">${esc(a.account)}</td><td>${esc(a.label)}${a.is_new ? ' <span class="badge">nouveau</span>' : ''}</td><td class="num">${money(a.debit)}</td><td class="num">${money(a.credit)}</td><td class="num">${money(a.solde)}</td></tr>`).join('')}</tbody></table></div>`],
+    ['Colonnes', importColumnsHtml(d)],
+  ])}
+    <div class="modal-actions imp-actions"><button class="ghost" data-close>Annuler</button><button class="primary" data-go ${d.can_import ? '' : 'disabled'}>Importer ${nb(d.entries, 'écriture')}</button></div>`;
+}
+
+function balancePreviewHtml(d) {
+  return `${importHead(d)}
+    ${importTiles([['Comptes', d.rows.length.toLocaleString('fr-FR')], ['Total débit', money(d.debit)], ['Total crédit', money(d.credit), Number(d.ecart) ? 'bad' : ''], ...(Number(d.ecart) ? [['Écart', money(d.ecart), 'bad']] : [])])}
+    ${Number(d.ecart) ? '<div class="alert error small"><b>Balance déséquilibrée</b> : l\'import est bloqué. Corrigez le fichier, ou vérifiez l\'onglet « Colonnes ».</div>' : ''}
+    ${importTabs([
+    ['Soldes', `<div class="table-wrap imp-scroll"><table><thead><tr><th>Compte du fichier</th><th>Compte EasyCompta</th><th>Intitulé</th><th class="num">Solde débiteur</th><th class="num">Solde créditeur</th></tr></thead><tbody>${d.rows.map((a) => `<tr><td class="mono">${esc(a.file_account)}</td><td class="mono">${esc(a.account)}</td><td>${esc(a.label)}${a.is_new ? ' <span class="badge">nouveau</span>' : ''}</td><td class="num">${Number(a.debit) ? money(a.debit) : ''}</td><td class="num">${Number(a.credit) ? money(a.credit) : ''}</td></tr>`).join('')}</tbody></table></div>`],
+    ['Colonnes', importColumnsHtml(d)],
+  ])}
+    <div class="modal-actions imp-actions"><button class="ghost" data-close>Annuler</button><button class="primary" data-go ${d.can_import ? '' : 'disabled'}>Importer la balance ${d.year}</button></div>`;
+}
+
+function openImportPreview({ file, title, base, view, submit, done }) {
+  const m = openModal(title, '<div class="modal-pad" data-imp></div>', { width: 1120, strict: true });
+  const box = m.el.querySelector('[data-imp]');
+  let d = null;
+  let page = 0;
+  let tab = '0';
+  const wait = (t) => { box.innerHTML = `<div class="imp-wait" role="status"><span class="imp-spin"></span><p>${esc(t)}</p></div>`; };
+  const fail = (t) => { box.innerHTML = `<div class="alert error">${esc(t)}</div><div class="modal-actions"><button class="ghost" data-close>Fermer</button></div>`; };
+  const read = async (ai) => {
+    wait(ai ? 'L\'IA lit le document. Cela peut prendre quelques minutes, gardez cette fenêtre ouverte.' : 'Lecture du fichier…');
+    const form = new FormData();
+    form.append('file', file);
+    if (ai) form.append('ai', '1');
+    try { show(await api(base, { method: 'POST', form })); } catch (e) { fail(e.message); }
+  };
+  const update = async (body, text) => {
+    const before = d;
+    wait(text);
+    try { show(await api(`${base}/${before.token}`, { method: 'POST', body })); } catch (e) { toast(e.message, 'error'); show(before); }
+  };
+  const turn = async (step) => {
+    const last = Math.ceil(d.total_lines / d.page_size) - 1;
+    page = Math.min(last, Math.max(0, page + step));
+    if (step) {
+      try {
+        const r = await api(`${base}/${d.token}?page=${page}`);
+        box.querySelector('[data-rows]').innerHTML = ledgerRows(r.rows);
+        box.querySelector('.imp-scroll').scrollTop = 0;
+      } catch (e) { return toast(e.message, 'error'); }
+    }
+    box.querySelector('[data-page-text]').textContent = `Page ${page + 1} sur ${last + 1}`;
+    box.querySelector('[data-page="-1"]').disabled = !page;
+    box.querySelector('[data-page="1"]').disabled = page === last;
+  };
+  function show(r) {
+    page = 0;
+    if (r.needs_ai) {
+      const why = r.reason === 'scan' ? 'Ce PDF est une image scannée : il n\'a pas de texte à lire directement.' : 'Ce fichier n\'a pas de colonnes régulières.';
+      box.innerHTML = `<div class="alert ${r.ai_ready && !r.too_long ? 'info' : 'error'}"><b>${why}</b><br>${r.too_long ? `Il fait ${nb(r.pages, 'page')}, c'est trop long pour l'IA : exportez-le en Excel depuis l'ancien logiciel.`
+        : r.ai_ready ? `L'IA peut en recopier les lignes : <b>${nb(r.pages, 'page')}</b> de votre forfait IA. Vous vérifiez le résultat avant l'import.`
+          : 'La lecture par l\'IA n\'est pas disponible ici : exportez le fichier en Excel ou en PDF avec du texte.'}${r.ai_error ? `<br>${esc(r.ai_error)}` : ''}</div>
+        <div class="modal-actions"><button class="ghost" data-close>Annuler</button>${r.ai_ready && !r.too_long ? `<button class="primary" data-read-ai>Lire ${nb(r.pages, 'page')} avec l'IA</button>` : ''}</div>`;
+      box.querySelector('[data-read-ai]')?.addEventListener('click', () => read(true));
+      return;
+    }
+    d = r;
+    box.innerHTML = r.unknown
+      ? `<p class="imp-file"><b>${esc(r.file)}</b></p><div class="alert warn"><b>Colonnes non reconnues.</b> Indiquez ce que contient chaque colonne.${r.ai_error ? `<br>L'IA n'a pas pu aider : ${esc(r.ai_error)}` : ''}</div>${importColumnsHtml(r)}<div class="modal-actions"><button class="ghost" data-close>Annuler</button></div>`
+      : view(r);
+    const turnTab = () => {
+      box.querySelectorAll('[data-tab]').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
+      box.querySelectorAll('[data-pane]').forEach((x) => { x.hidden = x.dataset.pane !== tab; });
+    };
+    box.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; turnTab(); }));
+    if (box.querySelector('[data-tab]')) turnTab();
+    box.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => turn(Number(b.dataset.page))));
+    if (box.querySelector('[data-page-text]')) turn(0);
+    box.querySelectorAll('[data-journal]').forEach((s) => s.addEventListener('change', () => update({ journals: { [s.dataset.journal]: s.value } }, 'Mise à jour…')));
+    // Un contenu ne va qu'à une seule colonne.
+    box.querySelectorAll('[data-col]').forEach((s) => s.addEventListener('change', () => { if (s.value) box.querySelectorAll('[data-col]').forEach((x) => { if (x !== s && x.value === s.value) x.value = ''; }); }));
+    box.querySelector('[data-apply-cols]')?.addEventListener('click', () => {
+      const columns = {};
+      box.querySelectorAll('[data-col]').forEach((s) => { if (s.value) columns[s.value] = Number(s.dataset.col); });
+      update({ columns }, 'Lecture avec ces colonnes…');
+    });
+    box.querySelector('[data-ai-cols]')?.addEventListener('click', () => update({ ai: true }, 'L\'IA analyse les colonnes…'));
+    box.querySelector('[data-go]')?.addEventListener('click', async (e) => {
+      const ok = box.querySelector('[data-confirm]');
+      if (ok && !ok.checked) { ok.focus(); return toast('Des écritures existent déjà sur ces mois : cochez « Importer quand même » pour continuer.', 'error'); }
+      const btn = e.currentTarget;
+      const text = btn.textContent;
+      btn.disabled = true; btn.textContent = 'Import en cours…';
+      try { const res = await submit(d, ok ? { confirm_existing: true } : {}); m.close(); await done(res); } catch (err) { toast(err.message, 'error'); btn.disabled = false; btn.textContent = text; }
+    });
+  }
+  read(false);
+}
+
+// Reprise d'un grand livre d'un autre logiciel : aperçu au modèle EasyCompta, puis import.
 function bindLedgerImport(c) {
   const file = main().querySelector('#gl-file');
   if (!file) return;
@@ -3047,40 +3194,19 @@ function bindLedgerImport(c) {
     undo.title = `${r.file || 'Import'}${r.at ? ` du ${new Date(r.at).toLocaleString('fr-FR')}` : ''}`;
   }).catch(() => {});
   btn.addEventListener('click', () => file.click());
-  const send = async (f, flags = {}) => {
-    const form = new FormData();
-    form.append('file', f);
-    for (const [k, v] of Object.entries(flags)) form.append(k, v);
-    try {
-      return await api(`/companies/${c.id}/ledger/import`, { method: 'POST', form });
-    } catch (e) {
-      if (e.status === 409 && e.data?.code === 'an_exists') {
-        if (!confirm(`${e.message}\n\nOK : importer le fichier sans ses lignes d'à-nouveaux (journal AN).\nAnnuler : ne rien importer.`)) return null;
-        return send(f, { ...flags, skip_an: '1' });
-      }
-      if (e.status === 409 && e.data?.code === 'existing') {
-        if (!confirm(`${e.message}\n\nSi ce fichier a déjà été importé, cliquez sur Annuler pour éviter les doublons.\nOK : importer quand même.`)) return null;
-        return send(f, { ...flags, confirm_existing: '1' });
-      }
-      throw e;
-    }
-  };
-  file.addEventListener('change', async () => {
+  file.addEventListener('change', () => {
     const f = file.files[0];
     file.value = '';
     if (!f) return;
-    btn.disabled = true; btn.textContent = 'Import…';
-    try {
-      const r = await send(f);
-      if (r) {
-        toast(`${r.entries} écritures importées (${r.lines} lignes, du ${fmtDate(r.from)} au ${fmtDate(r.to)})${r.accounts_created ? `, ${r.accounts_created} compte(s) créé(s)` : ''}${r.skipped_an ? `, à-nouveaux ignorés` : ''}${r.skipped_rows ? `, ${r.skipped_rows} ligne(s) ignorée(s)` : ''}`);
+    openImportPreview({
+      file: f, title: 'Importer un grand livre', base: `/companies/${c.id}/ledger/preview`, view: ledgerPreviewHtml,
+      submit: (d, flags) => api(`/companies/${c.id}/ledger/import`, { method: 'POST', body: { token: d.token, ...flags } }),
+      done: async (r) => {
+        toast(`${r.entries} écritures importées (${r.lines} lignes, du ${fmtDate(r.from)} au ${fmtDate(r.to)})${r.accounts_created ? `, ${r.accounts_created} compte(s) créé(s)` : ''}${r.skipped_an ? ', à-nouveaux ignorés' : ''}`);
         await loadPlan(true);
-      }
-      viewJournal();
-    } catch (e) {
-      toast(e.message, 'error');
-      btn.disabled = false; btn.textContent = '⬆ Importer un grand livre';
-    }
+        viewJournal();
+      },
+    });
   });
   undo.addEventListener('click', async () => {
     if (!confirm(`Supprimer les écritures du dernier import ?\n${undo.title}`)) return;
@@ -4474,11 +4600,11 @@ async function viewOuverture() {
     </div>` : ''}
     <div class="card" style="margin-bottom:16px">
       <h2>Balance de l'exercice ${state.year} (ancien logiciel)</h2>
-      <p class="small muted">Importez la balance de <b>clôture ${state.year}</b> (au 31/12/${state.year}) de l'ancien logiciel : fichier .xlsx ou CSV avec <b>Compte</b>, <b>Intitulé</b> (facultatif), <b>Débit</b> et <b>Crédit</b> (ou <b>Solde</b>), ou le modèle au format écriture. EasyCompta passe une écriture <b>OD du 31/12/${state.year}</b> égale à « balance du fichier − soldes déjà dans EasyCompta » : bilan et résultat ${state.year} identiques au fichier, et <b>flux de trésorerie</b>, variations des capitaux propres, des immobilisations et des emprunts calculés. L'ouverture ${state.year + 1} se fait à la clôture de ${state.year}.</p>
+      <p class="small muted">Importez la balance de <b>clôture ${state.year}</b> (au 31/12/${state.year}) de l'ancien logiciel : fichier Excel, CSV ou PDF avec <b>Compte</b>, <b>Intitulé</b> (facultatif), <b>Débit</b> et <b>Crédit</b> (ou <b>Solde</b>), ou le modèle au format écriture. EasyCompta passe une écriture <b>OD du 31/12/${state.year}</b> égale à « balance du fichier − soldes déjà dans EasyCompta » : bilan et résultat ${state.year} identiques au fichier, et <b>flux de trésorerie</b>, variations des capitaux propres, des immobilisations et des emprunts calculés. L'ouverture ${state.year + 1} se fait à la clôture de ${state.year}.</p>
       <p class="small muted"><b>Importez chaque exercice de l'ancien logiciel</b> (ex. 2023 et 2024, dans n'importe quel ordre) : le plus ancien part de zéro, ses flux de trésorerie ne sont donc pas significatifs ; ceux des exercices suivants sont exacts.</p>
       ${d.exercice ? `<div class="alert info"><b>Balance ${state.year} importée</b> : écriture BAL-${state.year} du 31/12/${state.year}, ${d.exercice.lines} comptes, ${money(d.exercice.total)} DT de mouvements. Un nouvel import la remplace.
         <div class="row" style="margin-top:8px"><a class="btn small ghost" href="#/journal">Voir dans le journal</a><button class="small danger" id="ex-delete">Supprimer</button></div></div>` : ''}
-      <div class="row ${closedHere ? 'hidden' : ''}"><label class="btn ${d.exercice ? '' : 'primary'}" style="margin:0;${d.exercice ? '' : 'color:#fff'}">⬆ Importer la balance ${state.year}<input type="file" id="ex-file" accept=".xlsx,.csv" class="hidden"></label>
+      <div class="row ${closedHere ? 'hidden' : ''}"><label class="btn ${d.exercice ? '' : 'primary'}" style="margin:0;${d.exercice ? '' : 'color:#fff'}">⬆ Importer la balance ${state.year}<input type="file" id="ex-file" accept=".xlsx,.xls,.xlsm,.csv,.txt,.pdf" class="hidden"></label>
         <button class="ghost small" id="ex-template">⬇ Modèle à remplir</button>
         <button class="ghost small" id="an-manual">＋ Saisir la balance d'ouverture à la main</button></div>
       <div id="ex-result">${yearImportNotes && yearImportNotes.companyId === c.id && yearImportNotes.year === state.year ? yearImportNotes.html : ''}</div>
@@ -4542,25 +4668,24 @@ async function viewOuverture() {
     toast('Balance de l\'exercice supprimée');
     viewOuverture();
   });
-  main().querySelector('#ex-file').addEventListener('change', async (e) => {
+  main().querySelector('#ex-file').addEventListener('change', (e) => {
     const file = e.target.files[0];
+    e.target.value = '';
     if (!file) return;
     if (d.exercice && !confirm(`Remplacer la balance ${state.year} déjà importée ?`)) return;
-    const form = new FormData();
-    form.append('file', file);
-    const box = main().querySelector('#ex-result');
-    box.innerHTML = '<div class="alert info" style="margin-top:10px">Import en cours…</div>';
-    try {
-      const r = await api(`/companies/${c.id}/openings/${state.year}/exercice`, { method: 'POST', form });
-      toast(`Balance ${state.year} importée : ${r.lines} comptes mouvementés`);
-      yearImportNotes = r.notes?.length ? {
-        companyId: c.id, year: state.year,
-        html: `<div class="alert info small" style="margin-top:10px"><b>À noter :</b><ul style="margin:6px 0 0 18px;padding:0">${r.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div>`,
-      } : null;
-      viewOuverture();
-    } catch (err) {
-      box.innerHTML = `<div class="alert error" style="margin-top:10px">${esc(err.message)}</div>`;
-    }
+    const y = state.year;
+    openImportPreview({
+      file, title: `Importer la balance ${y}`, base: `/companies/${c.id}/openings/${y}/exercice/preview`, view: balancePreviewHtml,
+      submit: (p) => api(`/companies/${c.id}/openings/${y}/exercice`, { method: 'POST', body: { token: p.token } }),
+      done: (r) => {
+        toast(`Balance ${y} importée : ${r.lines} comptes mouvementés`);
+        yearImportNotes = r.notes?.length ? {
+          companyId: c.id, year: y,
+          html: `<div class="alert info small" style="margin-top:10px"><b>À noter :</b><ul style="margin:6px 0 0 18px;padding:0">${r.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div>`,
+        } : null;
+        viewOuverture();
+      },
+    });
   });
   const anColumns = [{ header: 'Compte', type: 'code' }, { header: 'Intitulé', width: 40 }, { header: 'Débit', type: 'money' }, { header: 'Crédit', type: 'money' }];
   main().querySelector('#ex-template').addEventListener('click', (ev) => {
@@ -5382,7 +5507,8 @@ async function viewPlanComptable() {
 
 // --- Fenêtre générique -----------------------------------------------------------------
 
-function openModal(title, html, { width = 720 } = {}) {
+// `strict` : ne se ferme que par ses boutons (un clic à côté ne perd pas une lecture par l'IA).
+function openModal(title, html, { width = 720, strict = false } = {}) {
   const wrap = document.createElement('div');
   wrap.className = 'modal-backdrop';
   wrap.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}" style="max-width:${width}px">
@@ -5390,9 +5516,9 @@ function openModal(title, html, { width = 720 } = {}) {
     <div class="modal-body">${html}</div></div>`;
   document.body.appendChild(wrap);
   const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const onKey = (e) => { if (e.key === 'Escape' && !strict) close(); };
   document.addEventListener('keydown', onKey);
-  wrap.addEventListener('click', (e) => { if (e.target === wrap || e.target.closest('[data-close]')) close(); });
+  wrap.addEventListener('click', (e) => { if ((e.target === wrap && !strict) || e.target.closest('[data-close]')) close(); });
   return { el: wrap, close };
 }
 

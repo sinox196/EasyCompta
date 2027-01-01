@@ -33,7 +33,7 @@ test('perte en 135 et ancien résultat (13) basculé en 121', () => {
 });
 
 test('import de balance : débit/crédit ou solde, totaux et lignes vides ignorés', async () => {
-  const { balanceRowsFromMatrix } = await import('../src/routes/openings.js');
+  const { balanceRowsFromMatrix } = await import('../src/import/balance.js');
   const r = balanceRowsFromMatrix([
     ['BALANCE AU 31/12/2025'],
     ['N° compte', 'Intitulé', 'Débit', 'Crédit'],
@@ -51,7 +51,7 @@ test('import de balance : débit/crédit ou solde, totaux et lignes vides ignor�
 });
 
 test('import de balance au format écriture : tous les comptes, classes 6 et 7 comprises', async () => {
-  const { balanceRowsFromMatrix } = await import('../src/routes/openings.js');
+  const { balanceRowsFromMatrix } = await import('../src/import/balance.js');
   const { prepareOpeningImport } = await import('../src/accounting/opening.js');
   const d = new Date(Date.UTC(2026, 0, 1));
   const r = balanceRowsFromMatrix([

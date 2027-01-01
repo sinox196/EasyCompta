@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseLedger } from '../src/routes/ledger-import.js';
+import { parseLedger } from '../src/import/ledger.js';
 
 const HEAD = ['Date', 'Mvt', 'Compte', 'Intitulé', 'Libellé', 'Journal', 'Réf.', 'Débit', 'Crédit', 'Solde', 'Lettage'];
 

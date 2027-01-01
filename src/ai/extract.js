@@ -219,12 +219,17 @@ async function extractWithClaude(company, pages, userText) {
   );
   content.push({ type: 'text', text: userText });
 
+  return splitExtraction(await askClaude({ system: buildSystemPrompt(company), content, schema: EXTRACTION_SCHEMA }));
+}
+
+/** Question à Claude avec réponse au format JSON du schéma donné. */
+export async function askClaude({ system, content, schema, effort = EFFORT, maxTokens = 32000 }) {
   const params = {
     model: MODEL,
-    max_tokens: 32000,
+    max_tokens: maxTokens,
     thinking: { type: 'adaptive' },
-    output_config: { effort: EFFORT, format: { type: 'json_schema', schema: EXTRACTION_SCHEMA } },
-    system: buildSystemPrompt(company),
+    output_config: { effort, format: { type: 'json_schema', schema } },
+    system,
     messages: [{ role: 'user', content }],
   };
   if (USE_FALLBACKS) {
@@ -238,23 +243,22 @@ async function extractWithClaude(company, pages, userText) {
     throw new PermanentError('L\'IA a refusé de traiter ce document.');
   }
   if (message.stop_reason === 'max_tokens') {
-    throw new PermanentError('Document trop long : découpez-le en plusieurs envois.');
+    throw new TooLongError('Document trop long : découpez-le en plusieurs envois.');
   }
   const text = message.content
     .filter((b) => b.type === 'text')
     .map((b) => b.text)
     .join('');
-  let parsed;
   try {
-    parsed = JSON.parse(text);
+    return JSON.parse(text);
   } catch {
     throw new Error('Réponse de l\'IA illisible (JSON invalide).');
   }
-  return splitExtraction(parsed);
 }
 
 // Erreur qu'il ne sert à rien de réessayer.
 export class PermanentError extends Error {}
+export class TooLongError extends PermanentError {}
 
 export function isRetryable(err) {
   if (err instanceof PermanentError) return false;
