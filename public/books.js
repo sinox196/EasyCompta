@@ -1,5 +1,5 @@
 // Filtres par colonne des écritures, de la balance et du grand livre : les mêmes à l'écran
-// (app.js) et dans les exports Excel (routes/entries.js). Calculs en millimes.
+// (app.js) et dans les exports Excel et PDF (routes/entries.js). Calculs en millimes.
 const norm = (v) => String(v ?? '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').trim();
 const has = (value, q) => !q || norm(value).includes(norm(q));
 const starts = (value, q) => String(value ?? '').startsWith(String(q || '').trim());
@@ -35,20 +35,46 @@ export function filterBalance(accounts, f = {}) {
   });
 }
 
-/** Lignes du grand livre (déjà rangées par compte), avec le solde progressif `running` des lignes retenues. */
+const groupKey = (l) => `${l.account}|${l.party || ''}`;
+
+/** Lignes du grand livre (déjà rangées par compte, puis par tiers en auxiliaire), avec le solde progressif `running` des lignes retenues. */
 export function filterLedger(lines, f = {}) {
   const net = new Map();
   const out = [];
   for (const l of lines) {
-    if (!has([l.label, l.third_party, l.piece_ref, l.account].join(' '), f.q) || !has(day(l.entry_date), f.date)
+    if (!has([l.label, l.third_party, l.party, l.piece_ref, l.account].join(' '), f.q) || !has(day(l.entry_date), f.date)
       || !has(l.journal, f.jnl) || !has(l.mvt, f.mvt) || !has(l.piece_ref, f.ref)
-      || !has([l.label, l.third_party].join(' '), f.text) || !has(l.lettre || l.lettrage, f.letter)
+      || !has([l.label, l.third_party, l.party].join(' '), f.text) || !has(l.lettre || l.lettrage, f.letter) || !has(l.document_id, f.doc)
       || !amountMatches(l.debit, f.debit) || !amountMatches(l.credit, f.credit)
       || (f.side === 'd' && !(Number(l.debit) > 0)) || (f.side === 'c' && !(Number(l.credit) > 0))) continue;
-    const sum = (net.get(l.account) || 0) + mil(l.debit) - mil(l.credit);
-    net.set(l.account, sum);
+    const key = groupKey(l);
+    const sum = (net.get(key) || 0) + mil(l.debit) - mil(l.credit);
+    net.set(key, sum);
     // Le filtre de solde porte sur le solde progressif affiché.
     if (amountMatches(sum / 1000, f.net)) out.push({ ...l, running: sum / 1000 });
   }
   return out;
+}
+
+/** Grand livre filtré, regroupé par compte (et par tiers en auxiliaire). */
+export function ledgerGroups(lines, f = {}) {
+  const groups = new Map();
+  for (const l of filterLedger(lines, f)) {
+    const key = groupKey(l);
+    if (!groups.has(key)) groups.set(key, { account: l.account, party: l.party, lines: [] });
+    groups.get(key).lines.push(l);
+  }
+  return [...groups.values()];
+}
+
+/** Soldes débiteur et créditeur d'une ligne de balance. */
+export function balanceAmounts(a) {
+  const net = (mil(a.debit) - mil(a.credit)) / 1000;
+  return { ...a, sd: Math.max(0, net), sc: Math.max(0, -net) };
+}
+
+export function totals(rows) {
+  const sum = (key) => rows.reduce((t, row) => t + mil(row[key]), 0);
+  const d = sum('debit'), c = sum('credit');
+  return { debit: d / 1000, credit: c / 1000, net: (d - c) / 1000, sd: sum('sd') / 1000, sc: sum('sc') / 1000 };
 }

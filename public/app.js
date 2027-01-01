@@ -1,4 +1,4 @@
-import { filterEntries, filterBalance, filterLedger } from './books.js';
+import { filterEntries, filterBalance, filterLedger, totals } from './books.js';
 import { entryChanges, millimes } from './changes.js';
 import { amountText, bindGrid } from './grid.js';
 import { portfolioModes, portfolioToolbar, portfolioView, cardProgress } from './portfolio.js';
@@ -66,7 +66,7 @@ async function boot() {
       const month = embedParams.get('month');
       const monthly = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && Number(month.slice(0,4)) === state.year;
       if (monthly) {
-        declMonth = month;
+        selectDeclMonth(month);
         Object.assign(period, { preset: 'custom', from: month + '-01', to: month + '-' + daysIn(month),
           journal: ({ bank: 'BQ', saisie: 'saisie' })[embedParams.get('action')] || '' });
       } else {
@@ -86,6 +86,7 @@ async function boot() {
         if (document.querySelector('.modal-backdrop, .inline-grid')) return;
         const page = pageKey(location.hash);
         if (['clients','dossiers'].includes(page)) softRefresh(viewClients, routeSeq);
+        else if (page === 'declaration') selectDeclMonth(declMonth);
         else if (page === 'dashboard') softRefresh(viewDashboard, routeSeq);
       }, { signal: frameLifetime.signal });
     }
@@ -834,6 +835,7 @@ function renderShell() {
       <div class="spacer"></div>
       ${isLocal() && state.config.update && state.user.kind !== 'client' ? `<a class="small cabinet-link" ${state.config.update.install && isCabinetAdmin() ? 'href="#" id="update-link"' : `href="${esc(state.config.update.url)}"`} title="Nouvelle version d'EasyCompta">⬆ Nouvelle version ${esc(state.config.update.version)} <span class="count">!</span></a>` : ''}
       ${isLocal() && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="#/licence" title="Licence de la version installée au cabinet">🔑 Licence${localLicense().ok ? '' : ' <span class="count">!</span>'}</a>` : ''}
+      ${isLocal() && state.config.backups && isCabinetAdmin() ? '<a class="small cabinet-link" href="/sync" title="Partager des dossiers entre les PC du cabinet">⇄ Local Sync</a>' : ''}
       ${isLocal() && state.config.backups && state.user.kind !== 'client' ? '<a class="small cabinet-link" href="#/sauvegardes" title="Sauvegardes de la comptabilité">💾 Sauvegardes</a>' : ''}
     </aside>
     <div class="desk">${deskHeader(state.user)}</div>
@@ -944,8 +946,9 @@ function renderSidebar() {
     ys.innerHTML = yearOptions().map((y) => `<option value="${y}" ${y === state.year ? 'selected' : ''}>${y}${isClosedYear(y, c) ? ' 🔒' : ''}</option>`).join('');
     ys.classList.toggle('hidden', !c);
   }
+  const syncLabel = ({ owner: 'Partagé', write: 'Saisie · brouillons', read: 'Lecture seule', blocked: 'Partage arrêté' })[c?.sync_permission];
   cur.innerHTML = c
-    ? `<div class="client-avatar sm" aria-hidden="true">${esc(c.name.trim().slice(0, 2).toUpperCase())}</div><div class="cc-text"><b>${esc(c.name)}</b>${c.matricule_fiscal ? `<span>${esc(c.matricule_fiscal)}</span>` : ''}</div>`
+    ? `<div class="client-avatar sm" aria-hidden="true">${esc(c.name.trim().slice(0, 2).toUpperCase())}</div><div class="cc-text"><b>${esc(c.name)}</b>${c.matricule_fiscal ? `<span>${esc(c.matricule_fiscal)}</span>` : ''}${syncLabel ? `<span>⇄ ${syncLabel}</span>` : ''}</div>`
     : '<span class="small">Aucun dossier</span>';
   root.querySelector('#company-search').classList.toggle('hidden', state.companies.length < 2);
   const page = location.hash.replace(/^#\/?/, '').split('/')[0] || homePage();
@@ -972,6 +975,10 @@ async function route() {
   if (!page) page = homePage();
   renderSidebar();
   if (!state.companyId && !['clients', 'dossiers', 'aide', 'cabinet', 'licence', 'sauvegardes'].includes(page)) { await viewNoCompany(); licenseBanner(page); return; }
+  if (page !== 'ledger' && (page !== 'documents' || Number(arg) !== ledgerReturn?.doc)) {
+    ledgerParty = '';
+    ledgerReturn = null;
+  }
   if (isClient() && !CLIENT_NAV.some(([id]) => id === page) && page !== 'documents') { location.hash = '#/dashboard'; return; }
   if (page === 'cabinet' && !can('cabinet')) { location.hash = '#/dashboard'; return; }
   const loader = root.querySelector('#top-loader');
@@ -1561,6 +1568,7 @@ async function viewDocument(id) {
   const entriesBlock = `
         <div class="row" style="margin-bottom:12px">
           <h2 style="margin:0">${bankTable ? `Mouvements (${entries.length})` : `Écritures générées (${entries.length})`}</h2><span class="spacer"></span>
+          ${isBankDoc ? '<button id="bank-stats">Statistiques du relevé</button>' : ''}
           ${isBankDoc && entries.length ? `<button id="bank-view-toggle">${bankTable ? '☰ Vue détaillée (écritures)' : '▦ Vue tableau'}</button>` : ''}
         </div>
         <div id="entries">${bankTable ? bankTableHtml(entries) : entries.map(entryEditor).join('')}</div>
@@ -1581,6 +1589,7 @@ async function viewDocument(id) {
 
   main().innerHTML = `
     <div class="page-head sticky-head">
+      ${ledgerReturn?.doc === doc.id && ledgerReturn.company === doc.company_id ? `<a class="btn primary" id="back-ledger" href="${esc(ledgerReturn.hash)}">← Retour au grand livre</a>` : ''}
       <a href="#/documents" class="btn">← Documents</a>
       <h1>${esc(doc.summary || doc.original_name)}</h1>
       ${docBadge(doc)}
@@ -1614,6 +1623,10 @@ async function viewDocument(id) {
     // Une écriture de ce document a aussi reçu le changement : on recharge la page.
     onApplied: (ids) => { if (ids.some((x) => entries.some((e) => e.id === x))) viewDocument(id); },
   }));
+  main().querySelector('#bank-stats')?.addEventListener('click', async () => {
+    // Relu sur le serveur : une ligne validée seule ne recharge pas la page.
+    try { const fresh = await api(`/documents/${id}`); showBankStats(fresh.document, fresh.entries); } catch (err) { toast(err.message, 'error'); }
+  });
   if (bankTable) bindBankTable(doc, entries, () => viewDocument(id));
   main().querySelector('#bank-view-toggle')?.addEventListener('click', () => {
     bankView = bankView === 'table' ? 'detail' : 'table';
@@ -1723,6 +1736,45 @@ function bankRow(e) {
 const amountField = (v) => (v ? Number(v).toFixed(3).replace('.', ',') : '');
 const amountOf = (s) => Number(String(s || '').replace(/\s/g, '').replace(',', '.')) || 0;
 
+function showBankStats(doc, entries) {
+  const bank = doc.extracted.bank || {};
+  const currency = String(bank.currency || 'TND').toUpperCase();
+  const foreign = !['TND','DT','TD','DTN'].includes(currency);
+  const rows = entries.map(bankRow);
+  // Ne jamais additionner les montants convertis en dinars à un solde en devises.
+  const moves = foreign || !rows.length ? (bank.transactions || []).map(t => ({ in: t.amount_in, out: t.amount_out })) : rows;
+  const sums = totals(moves.map(m => ({ debit: m.out, credit: m.in })));
+  const done = rows.filter(r => r.human).length;
+  const stateLabel = !done ? 'À traiter' : done === rows.length ? 'Traité' : 'Partiellement traité';
+  const account = doc.bank_account || rows.find(r => r.bl.account)?.bl.account;
+  const month = (bank.period_start || rows[0]?.e.entry_date || '').slice(0, 7);
+  const period = month && bank.period_end?.startsWith(month) ? declMonthName(month) :
+    [bank.period_start, bank.period_end].filter(Boolean).map(fmtDate).join(' – ') || month;
+  const metric = (label, value, cls = '') => `<div class="stat ${cls}"><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`;
+  const balance = (label, n) => n == null || n === '' ? metric(label, '—') :
+    metric(label + (n < 0 ? ' · Débit' : n > 0 ? ' · Crédit' : ''), money(n), n < 0 ? 'out' : 'in');
+  const gap = bank.closing_balance != null && bank.opening_balance != null ?
+    Math.round((Number(bank.closing_balance) - Number(bank.opening_balance) + sums.net) * 1000) : null;
+  const fields = [
+    ['État', `${stateLabel} · ${done} / ${rows.length} validés`],
+    ['Journal', [[...new Set(entries.map(e => e.journal))].join(', '), account, accountLabelOf(account)].filter(Boolean).join('  ·  ')],
+    ['RIB / N° de compte', bank.account_number], ["Date d’import", new Date(doc.created_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })],
+  ];
+  openModal('Statistiques du relevé bancaire', `<div class="bank-stats">
+    <div class="row"><b>${esc(doc.original_name || doc.summary)}</b>
+      ${[bank.bank_name, currency, period].filter(Boolean).map(s => `<span>${esc(s)}</span>`).join('')}</div>
+    <div class="stat-grid">
+      ${metric('Lignes', moves.length)}
+      ${metric('Total débit · sorties', money(-sums.debit || 0), 'out')}
+      ${metric('Total crédit · entrées', money(sums.credit), 'in')}
+      ${balance('Solde initial', bank.opening_balance)}${balance('Solde final', bank.closing_balance)}
+    </div>
+    ${gap ? `<div class="alert warn">Écart entre le solde final lu et le solde calculé : ${money(gap / 1000)} ${esc(currency)}</div>` : ''}
+    <dl class="kv">${fields.map(([k,v]) => `<dt>${k}</dt><dd>${esc(v || '—')}</dd>`).join('')}</dl>
+    <small class="muted">${foreign ? 'Montants en devise du relevé original.' : 'Montants enregistrés sur tout le relevé, hors modifications non sauvegardées.'}</small>
+  </div>`, { width: 760 });
+}
+
 function bankTableHtml(entries) {
   const rows = entries.map(bankRow);
   const n = { all: rows.length, todo: rows.filter((r) => r.todo).length, open: rows.filter((r) => !r.human).length, done: rows.filter((r) => r.human).length };
@@ -1751,7 +1803,7 @@ function bankTableHtml(entries) {
         <td><input type="checkbox" class="bt-sel" aria-label="Sélectionner"></td>
         <td class="nowrap">${fmtDate(r.e.entry_date)}</td>
         <td><input class="bt-label" value="${esc(r.e.label)}" data-orig="${esc(r.e.label)}" aria-label="Libellé du mouvement">${r.e.partner ? `<div class="small muted">${esc(r.e.partner)}</div>` : ''}${r.e.status === 'draft' && r.e.agent_note ? `<div class="agent-note">🤖 ${esc(r.e.agent_note)}</div>` : ''}<div class="bt-similar"></div></td>
-        <td class="num"><input class="mono num bt-out" inputmode="decimal" value="${amountField(r.out)}" data-orig="${amountField(r.out)}" ${r.multi ? 'disabled title="Écriture à plusieurs lignes : montant modifiable dans la vue détaillée"' : ''} aria-label="Sortie"></td>
+        <td class="num"><input class="mono num bt-out" inputmode="decimal" value="${amountField(-r.out)}" data-orig="${amountField(-r.out)}" ${r.multi ? 'disabled title="Écriture à plusieurs lignes : montant modifiable dans la vue détaillée"' : ''} aria-label="Sortie"></td>
         <td class="num"><input class="mono num bt-in" inputmode="decimal" value="${amountField(r.in)}" data-orig="${amountField(r.in)}" ${r.multi ? 'disabled title="Écriture à plusieurs lignes : montant modifiable dans la vue détaillée"' : ''} aria-label="Entrée"></td>
         <td><input class="mono bt-acc" name="account" value="${esc(r.cp.account || '')}" data-orig="${esc(r.cp.account || '')}" aria-label="Compte de contrepartie">${accLabelInput(r.cp)}</td>
         <td class="nowrap bt-end">${bankEnd(r)}</td>
@@ -1872,6 +1924,7 @@ function bindBankTable(doc, entries, reload) {
   box.querySelector('#bt-all').addEventListener('change', (ev) => { visible().forEach((tr) => { tr.querySelector('.bt-sel').checked = ev.target.checked; }); refresh(); });
   box.addEventListener('change', (ev) => {
     const t = ev.target;
+    if (t.matches('.bt-out') && amountOf(t.value) > 0) t.value = '-' + t.value.trim();
     if (t.classList.contains('bt-sel')) refresh();
     if (t.classList.contains('bt-acc')) {
       const tr = t.closest('tr');
@@ -1903,7 +1956,7 @@ function bindBankTable(doc, entries, reload) {
     const r = rows.get(tr.dataset.id);
     Object.assign(r.e, { status: 'validated', validated_by: state.user.id, validated_by_name: state.user.name || state.user.email, validated_at: new Date().toISOString(), label: field(tr, '.bt-label').value.trim() });
     r.human = true;
-    r.out = amountOf(field(tr, '.bt-out').value);
+    r.out = Math.abs(amountOf(field(tr, '.bt-out').value));
     r.in = amountOf(field(tr, '.bt-in').value);
     r.todo = accOf(tr).value.trim().startsWith('461');
     for (const c of ['.bt-acc', '.bt-label', '.bt-out', '.bt-in']) field(tr, c).dataset.orig = field(tr, c).value.trim();
@@ -1938,7 +1991,7 @@ function bindBankTable(doc, entries, reload) {
         u.label = label;
       }
       if (changed(field(tr, '.bt-out')) || changed(field(tr, '.bt-in'))) {
-        const out = field(tr, '.bt-out').value.trim();
+        const out = field(tr, '.bt-out').value.trim().replace(/^[-−]\s*/, '');
         const inn = field(tr, '.bt-in').value.trim();
         if ((amountOf(out) > 0) === (amountOf(inn) > 0)) return toast(`« ${label} » : saisissez soit une sortie, soit une entrée`, 'error');
         u.amount_out = out;
@@ -2716,12 +2769,41 @@ const periodSlug = () => (period.from || period.to ? `${period.from || 'debut'}-
 
 const journalOptions = (current) => Object.entries(state.plan.journals).map(([k, l]) => `<option value="${k}" ${current === k ? 'selected' : ''}>${k} — ${esc(l)}</option>`).join('');
 function periodForm(key) {
+  const month = period.from?.slice(0, 7);
+  const whole = month && period.from === month + '-01' && period.to === month + '-' + daysIn(month);
   return `<div class="row">
     <div><label for="p-preset">Période</label><select id="p-preset">${PRESETS.map(([k, l]) => `<option value="${k}" ${period.preset === k ? 'selected' : ''}>${k === 'year' ? `Exercice ${state.year}` : l}</option>`).join('')}</select></div>
+    <div><label for="p-month">Mois</label><select id="p-month"><option value="">Tous les mois</option>${MOIS_FR.map((name, i) => {
+      const value = state.year + '-' + String(i + 1).padStart(2, '0');
+      return `<option value="${value}" ${whole && month === value ? 'selected' : ''}>${name} ${state.year}</option>`;
+    }).join('')}</select></div>
     <div><label for="p-from">Du</label><input type="date" id="p-from" value="${period.from}"></div>
     <div><label for="p-to">Au</label><input type="date" id="p-to" value="${period.to}"></div>
     <div><label for="p-journal">Journal</label><select id="p-journal" data-key="${key}"><option value="">Tous</option><option value="saisie" ${period[key] === 'saisie' ? 'selected' : ''}>Saisie hors banque et à-nouveaux</option>${journalOptions(period[key])}</select></div>
   </div>`;
+}
+
+// --- Balance et grand livre : général, ou auxiliaire (par client / fournisseur) ---------------
+let aux = '', ledgerParty = '', ledgerReturn;
+const bookQuery = (filters) => new URLSearchParams(Object.entries({ from: period.from, to: period.to, journal: period.bookJournal, ...filters }).filter(([, v]) => v));
+const options = (values, current) => Object.entries(values).map(([k, v]) => `<option value="${esc(k)}" ${current === k ? 'selected' : ''}>${esc(v)}</option>`).join('');
+const auxLabels = { all: 'Tous les tiers', clients: 'Clients', suppliers: 'Fournisseurs' };
+function bookMode() {
+  return `<div class="chip-filter book-mode">
+    <button type="button" data-mode="" class="small ${!aux ? 'active' : ''}">Général</button>
+    <button type="button" data-mode="all" class="small ${aux ? 'active' : ''}">Auxiliaire</button>
+    ${aux ? `<select id="aux-kind" aria-label="Catégorie de tiers">${options(auxLabels, aux)}</select>` : ''}
+  </div>`;
+}
+function bindMode(view) {
+  const change = mode => {
+    aux = mode;
+    ledgerParty = '';
+    balanceFilter.cls = '';
+    view();
+  };
+  main().querySelectorAll('[data-mode]').forEach(b => b.onclick = () => change(b.dataset.mode));
+  main().querySelector('#aux-kind')?.addEventListener('change', e => change(e.target.value));
 }
 
 // --- Filtres par colonne (écritures, balance, grand livre) : une case sous chaque titre -------
@@ -2753,6 +2835,12 @@ function bindColumnFilters(filters, refresh) {
 }
 
 function bindPeriod(view) {
+  main().querySelector('#p-month').onchange = e => {
+    const m = e.target.value;
+    period.preset = m ? 'custom' : 'year';
+    [period.from, period.to] = m ? [m + '-01', m + '-' + daysIn(m)] : presetRange('year');
+    view();
+  };
   main().querySelector('#p-preset')?.addEventListener('change', (e) => {
     period.preset = e.target.value;
     if (period.preset !== 'custom') [period.from, period.to] = presetRange(period.preset);
@@ -3631,50 +3719,54 @@ const balanceFilter = { account: '', label: '', cls: '' };
 async function viewBalance() {
   await loadPlan();
   const c = company();
-  const { accounts } = await api(`/companies/${c.id}/balance?from=${period.from}&to=${period.to}&journal=${period.bookJournal}`);
-  const all = accounts.map((a) => ({ ...a, label: accountLabelOf(a.account) || a.account_label || '' }));
+  const scope = () => String(bookQuery({ aux }));
+  const qs = scope();
+  const { accounts: all } = await api(`/companies/${c.id}/balance?${qs}`);
+  if (pageKey(location.hash) !== 'balance' || c !== company() || qs !== scope()) return;
   const render = () => {
     const f = balanceFilter;
     const list = filterBalance(all, f);
-    let td = 0, tc = 0, sd = 0, sc = 0;
-    const rows = list.map((a) => {
-      const d = Number(a.debit), cr = Number(a.credit);
-      td += d; tc += cr;
-      const solde = d - cr;
-      if (solde > 0) sd += solde; else sc -= solde;
-      return `<tr class="clickable" data-acc="${esc(a.account)}"><td class="mono">${esc(a.account)}</td><td>${esc(a.label)}</td><td class="num">${money(d)}</td><td class="num">${money(cr)}</td><td class="num">${solde > 0 ? money(solde) : ''}</td><td class="num">${solde < 0 ? money(-solde) : ''}</td></tr>`;
-    }).join('');
+    const t = totals(list);
+    const rows = list.map((a, i) => `<tr class="clickable" data-acc="${i}"><td class="mono">${esc(a.account)}</td><td>${esc(a.label)}</td><td class="num">${money(a.debit)}</td><td class="num">${money(a.credit)}</td><td class="num">${a.sd ? money(a.sd) : ''}</td><td class="num">${a.sc ? money(a.sc) : ''}</td></tr>`).join('');
     main().querySelector('#bal-body').innerHTML = rows || '<tr><td colspan="6" class="muted">Aucun compte ne correspond.</td></tr>';
-    main().querySelector('#bal-foot').innerHTML = `<tr><td colspan="2">Total (${list.length} comptes)</td><td class="num">${money(td)}</td><td class="num">${money(tc)}</td><td class="num">${money(sd)}</td><td class="num">${money(sc)}</td></tr>`;
-    main().querySelectorAll('[data-acc]').forEach((tr) => tr.addEventListener('click', () => (location.hash = `#/ledger/${tr.dataset.acc}`)));
+    main().querySelector('#bal-foot').innerHTML = `<tr><td colspan="2">Total (${list.length} ${aux ? 'tiers' : 'comptes'})</td><td class="num">${money(t.debit)}</td><td class="num">${money(t.credit)}</td><td class="num">${money(t.sd)}</td><td class="num">${money(t.sc)}</td></tr>`;
+    main().querySelectorAll('[data-acc]').forEach(tr => tr.onclick = () => {
+      const row = list[tr.dataset.acc];
+      ledgerParty = row.party || '';
+      location.hash = `#/ledger/${row.account}`;
+    });
     main().querySelectorAll('[data-cls]').forEach((b) => b.classList.toggle('active', b.dataset.cls === f.cls));
     return list;
   };
   const classes = [['', 'Toutes'], ['1', '1 Capitaux'], ['2', '2 Immobilisations'], ['3', '3 Stocks'], ['4', '4 Tiers'], ['5', '5 Trésorerie'], ['6', '6 Charges'], ['7', '7 Produits']];
-  const balanced = Math.round(all.reduce((s, a) => s + Number(a.debit) - Number(a.credit), 0) * 1000) === 0;
+  const balanced = totals(all).net === 0;
+  const title = aux ? 'Balance auxiliaire' : 'Balance générale';
   main().innerHTML = `
-    <div class="page-head"><h1>Balance générale</h1>${all.length ? `<span class="badge ${balanced ? 'done' : 'error'}">${balanced ? 'équilibrée' : 'déséquilibrée'}</span>` : ''}
-      <span class="spacer"></span><a class="btn" href="#/ledger">Grand livre complet</a><button id="bal-export">⬇ Exporter (Excel)</button></div>
+    <div class="page-head"><h1>${title}</h1>${bookMode()}${!aux && all.length ? `<span class="badge ${balanced ? 'done' : 'error'}">${balanced ? 'équilibrée' : 'déséquilibrée'}</span>` : ''}
+      <span class="spacer"></span><a class="btn" id="full-ledger" href="#/ledger">Grand livre ${aux ? "auxiliaire" : "complet"}</a><button id="bal-pdf">↓ PDF</button><button id="bal-export">⬇ Exporter (Excel)</button></div>
     <div class="card" style="margin-bottom:14px">
       <div class="filters">${periodForm('bookJournal')}${clearColumnsButton}</div>
-      <div class="chip-filter" style="margin-top:12px">${classes.map(([k, l]) => `<button class="small" data-cls="${k}">${l}</button>`).join('')}</div>
+      ${aux ? '' : `<div class="chip-filter" style="margin-top:12px">${classes.map(([k, l]) => `<button class="small" data-cls="${k}">${l}</button>`).join('')}</div>`}
       <p class="small muted" style="margin:10px 0 0">Cliquez sur un compte pour voir son grand livre, puis sur une ligne du grand livre pour ouvrir l'écriture.</p>
     </div>
     <div class="card"><div class="table-wrap table-scroll"><table>
-      <thead><tr><th>Compte</th><th>Intitulé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde débiteur</th><th class="num">Solde créditeur</th></tr>
-      ${columnFilters([['account', 'Compte'], ['label', 'Intitulé'], ['debit', 'Débit'], ['credit', 'Crédit'], ['sd', 'Solde débiteur'], ['sc', 'Solde créditeur']], balanceFilter)}</thead>
+      <thead><tr><th>Compte</th><th>${aux ? 'Tiers' : 'Intitulé'}</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde débiteur</th><th class="num">Solde créditeur</th></tr>
+      ${columnFilters([['account', 'Compte'], ['label', aux ? 'Tiers' : 'Intitulé'], ['debit', 'Débit'], ['credit', 'Crédit'], ['sd', 'Solde débiteur'], ['sc', 'Solde créditeur']], balanceFilter)}</thead>
       <tbody id="bal-body"></tbody><tfoot id="bal-foot"></tfoot>
     </table></div></div>`;
   bindPeriod(viewBalance);
   let shown = render();
   bindColumnFilters(balanceFilter, () => { shown = render(); });
+  bindMode(viewBalance);
+  main().querySelector('#full-ledger').onclick = () => { ledgerParty = ''; };
+  main().querySelector('#bal-pdf').onclick = (e) => downloadReport(`/api/companies/${c.id}/balance.pdf?${bookQuery({ aux, ...balanceFilter })}`, e.currentTarget, 'Balance.pdf');
   main().querySelectorAll('[data-cls]').forEach((b) => b.addEventListener('click', () => { balanceFilter.cls = b.dataset.cls; shown = render(); }));
   main().querySelector('#bal-export').addEventListener('click', (ev) => {
     downloadExcel(c.id, {
-      filename: `balance-${c.name}-${periodSlug()}`, title: 'Balance générale', subtitle: `${periodText()}${period.bookJournal ? ` · journal ${period.bookJournal}` : ''} · montants en dinars`,
-      columns: [{ header: 'Compte', type: 'code' }, { header: 'Intitulé', width: 40 }, { header: 'Débit', type: 'money' }, { header: 'Crédit', type: 'money' }, { header: 'Solde débiteur', type: 'money' }, { header: 'Solde créditeur', type: 'money' }],
+      filename: `balance-${c.name}-${periodSlug()}`, title, subtitle: `${periodText()}${period.bookJournal ? ` · journal ${period.bookJournal}` : ''} · montants en dinars`,
+      columns: [{ header: 'Compte', type: 'code' }, { header: aux ? 'Tiers' : 'Intitulé', width: 40 }, { header: 'Débit', type: 'money' }, { header: 'Crédit', type: 'money' }, { header: 'Solde débiteur', type: 'money' }, { header: 'Solde créditeur', type: 'money' }],
       rows: shown.map((a) => { const so = Math.round((Number(a.debit) - Number(a.credit)) * 1000) / 1000; return [a.account, a.label, Number(a.debit), Number(a.credit), so > 0 ? so : null, so < 0 ? -so : null]; }),
-      totals: `Total (${shown.length} comptes)`, zebra: 'row',
+      totals: `Total (${shown.length} ${aux ? 'tiers' : 'comptes'})`, zebra: 'row',
     }, ev.currentTarget);
   });
 }
@@ -3683,7 +3775,11 @@ const ledgerFilter = { q: '', side: '' };
 async function viewLedger(account = '') {
   await loadPlan();
   const c = company();
-  const { lines } = await api(`/companies/${c.id}/ledger?account=${encodeURIComponent(account)}&from=${period.from}&to=${period.to}&journal=${period.bookJournal}`);
+  const scope = () => String(bookQuery({ account, aux, party: aux && ledgerParty }));
+  const qs = scope();
+  const { lines } = await api(`/companies/${c.id}/ledger?${qs}`);
+  const [, page, arg = ''] = location.hash.split('/');
+  if (page !== 'ledger' || decodeURIComponent(arg) !== account || c !== company() || qs !== scope()) return;
   // Lettrage manuel : lignes de tiers cochées (même compte, débit = crédit).
   const canLetter = !isClient();
   const tiersLine = (l) => /^4[01]/.test(l.account);
@@ -3716,23 +3812,31 @@ async function viewLedger(account = '') {
     letBar();
     // Regroupement par compte, avec solde progressif et sous-total.
     const groups = new Map();
-    for (const l of list) (groups.get(l.account) || groups.set(l.account, []).get(l.account)).push(l);
+    for (const l of list) {
+      const key = `${l.account}|${l.party || ''}`;
+      (groups.get(key) || groups.set(key, []).get(key)).push(l);
+    }
     let td = 0, tc = 0;
-    const html = [...groups.entries()].map(([acc, ls]) => {
+    const html = [...groups.values()].map((ls) => {
+      const { account: acc, party } = ls[0];
       let gd = 0, gc = 0;
       const rows = ls.map((l) => {
         const d = Number(l.debit), cr = Number(l.credit);
         gd += d; gc += cr;
-        return `<tr class="clickable" data-entry="${l.entry_id}" title="Ouvrir l'écriture"><td>${fmtDate(l.entry_date)}</td><td>${l.journal}</td><td class="small mono">${l.mvt ?? ''}</td><td class="small">${esc(l.piece_ref)}</td><td>${esc(l.label)}${l.third_party ? `<div class="small muted">${esc(l.third_party)}</div>` : ''}</td><td class="num">${d ? money(d) : ''}</td><td class="num">${cr ? money(cr) : ''}</td><td class="num">${money(l.running)}</td><td class="let-cell">${letCell(l)}</td><td>${l.document_id ? `<a href="#/documents/${l.document_id}" class="small">pièce</a>` : ''}</td></tr>`;
+        return `<tr class="clickable" data-entry="${l.entry_id}" title="Ouvrir l'écriture"><td>${fmtDate(l.entry_date)}</td><td>${l.journal}</td><td class="small mono">${l.mvt ?? ''}</td><td class="small">${esc(l.piece_ref)}</td><td>${esc(l.label)}${l.third_party ? `<div class="small muted">${esc(l.third_party)}</div>` : ''}</td><td class="num">${d ? money(d) : ''}</td><td class="num">${cr ? money(cr) : ''}</td><td class="num">${money(l.running)}</td><td class="let-cell">${letCell(l)}</td><td>${l.document_id ? `<a data-piece="${l.document_id}" href="#/documents/${l.document_id}" class="small nowrap">Pièce ${l.document_id}</a>` : ''}</td></tr>`;
       }).join('');
       td += gd; tc += gc;
-      return `<tr class="entry-head"><td colspan="10"><a href="#/ledger/${esc(acc)}" class="mono">${esc(acc)}</a> — ${esc(accountLabelOf(acc) || ls[0].account_label)}</td></tr>${rows}
+      return `<tr class="entry-head"><td colspan="10"><a href="#/ledger/${esc(acc)}" class="mono">${esc(acc)}</a> — ${esc(party || ls[0].account_label || accountLabelOf(acc))}</td></tr>${rows}
         <tr class="subtotal"><td colspan="5">Total ${esc(acc)}</td><td class="num">${money(gd)}</td><td class="num">${money(gc)}</td><td class="num">${money(gd - gc)}</td><td></td><td></td></tr>`;
     }).join('');
     main().querySelector('#gl-body').innerHTML = html || '<tr><td colspan="10" class="muted">Aucun mouvement.</td></tr>';
     main().querySelector('#gl-foot').innerHTML = `<tr><td colspan="5">Total général (${list.length} lignes)</td><td class="num">${money(td)}</td><td class="num">${money(tc)}</td><td class="num">${money(td - tc)}</td><td></td><td></td></tr>`;
     main().querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('active', b.dataset.side === ledgerFilter.side));
     // Clic sur une ligne : ouvre l'écriture complète (modifiable), puis rafraîchit le grand livre.
+    main().querySelectorAll('#gl-body [data-piece]').forEach(a => a.onclick = () => {
+      ledgerReturn = { hash: location.hash, doc: Number(a.dataset.piece), company: c.id,
+        top: a.closest('.table-scroll').scrollTop, y: window.scrollY };
+    });
     main().querySelectorAll('#gl-body .let-pick').forEach((cb) => cb.addEventListener('change', () => {
       const l = lines.find((x) => x.line_id === Number(cb.dataset.line));
       if (cb.checked) picked.set(l.line_id, l); else picked.delete(l.line_id);
@@ -3759,7 +3863,7 @@ async function viewLedger(account = '') {
   };
   const title = account ? `${account} ${accountLabelOf(account)}` : 'tous les comptes';
   main().innerHTML = `
-    <div class="page-head"><a class="btn" href="#/balance">← Balance</a><h1>Grand livre — ${esc(title)}</h1><span class="spacer"></span>${canLetter ? '<button id="gl-autolet" title="Rapproche automatiquement factures et règlements des comptes de tiers">↻ Lettrage automatique</button>' : ''}<button id="gl-export">⬇ Exporter (Excel)</button></div>
+    <div class="page-head"><a class="btn" href="#/balance">← Balance</a><h1>Grand livre${aux ? ' auxiliaire' : ''} — ${esc(title)}</h1>${bookMode()}${aux && ledgerParty ? `<button id="clear-party" class="small" title="Voir tous les tiers">${esc(ledgerParty)} ×</button>` : ''}<span class="spacer"></span>${canLetter ? '<button id="gl-autolet" title="Rapproche automatiquement factures et règlements des comptes de tiers">↻ Lettrage automatique</button>' : ''}<button id="gl-pdf">↓ PDF</button><button id="gl-export">⬇ Exporter (Excel)</button></div>
     ${canLetter ? '<p class="small muted" style="margin:-6px 0 12px">Lettrage manuel : cochez des lignes d\'un même compte de tiers dont le débit égale le crédit, puis « Lettrer ». Cliquez sur une lettre pour défaire son lettrage.</p>' : ''}
     <div class="card" style="margin-bottom:14px">
       <div class="filters">${periodForm('bookJournal')}
@@ -3769,14 +3873,23 @@ async function viewLedger(account = '') {
       </div>
     </div>
     <div class="card"><div class="table-wrap table-scroll"><table>
-      <thead><tr><th>Date</th><th>Jnl</th><th>Mvt</th><th>Réf.</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th><th title="Lettrage : les lignes rapprochées portent la même lettre">Let.</th><th></th></tr>
-      ${columnFilters([['date', 'Date'], ['jnl', 'Journal'], ['mvt', 'Mvt'], ['ref', 'Réf.'], ['text', 'Libellé'], ['debit', 'Débit'], ['credit', 'Crédit'], ['net', 'Solde'], ['letter', 'Lettre'], ['', '']], ledgerFilter)}</thead>
+      <thead><tr><th>Date</th><th>Jnl</th><th>Mvt</th><th>Réf.</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th><th title="Lettrage : les lignes rapprochées portent la même lettre">Let.</th><th>Pièce</th></tr>
+      ${columnFilters([['date', 'Date'], ['jnl', 'Journal'], ['mvt', 'Mvt'], ['ref', 'Réf.'], ['text', 'Libellé'], ['debit', 'Débit'], ['credit', 'Crédit'], ['net', 'Solde'], ['letter', 'Lettre'], ['doc', 'Pièce']], ledgerFilter)}</thead>
       <tbody id="gl-body"></tbody><tfoot id="gl-foot"></tfoot>
     </table></div></div>
     <div class="let-bar" id="let-bar" hidden><span class="let-info"></span><span class="spacer"></span><button class="ghost small" id="let-clear">Annuler</button><button class="primary small" id="let-go">Lettrer</button></div>`;
   bindPeriod(() => viewLedger(account));
   render();
   bindColumnFilters(ledgerFilter, render);
+  bindMode(() => viewLedger(account));
+  main().querySelector('#clear-party')?.addEventListener('click', () => { ledgerParty = ''; viewLedger(account); });
+  const exportQuery = () => bookQuery({ account, aux, party: aux && ledgerParty, ...ledgerFilter });
+  main().querySelector('#gl-pdf').onclick = (e) => downloadReport(`/api/companies/${c.id}/ledger.pdf?${exportQuery()}`, e.currentTarget, 'Grand-livre.pdf');
+  if (ledgerReturn?.hash === location.hash && ledgerReturn.company === c.id) {
+    main().querySelector('#gl-body').closest('.table-scroll').scrollTop = ledgerReturn.top;
+    window.scrollTo(0, ledgerReturn.y);
+    ledgerReturn = null;
+  }
   main().querySelector('#let-clear').addEventListener('click', () => { picked.clear(); render(); letBar(); });
   main().querySelector('#let-go').addEventListener('click', async (ev) => {
     ev.currentTarget.disabled = true;
@@ -3798,12 +3911,12 @@ async function viewLedger(account = '') {
   autocomplete(acc, { source: () => accountItems(false) });
   await loadTiers();
   autocomplete(main().querySelector('#gl-q'), { source: tiersItems });
-  acc.addEventListener('change', () => { location.hash = acc.value.trim() ? `#/ledger/${encodeURIComponent(acc.value.trim())}` : '#/ledger'; });
+  acc.addEventListener('change', () => { ledgerParty = ''; location.hash = acc.value.trim() ? `#/ledger/${encodeURIComponent(acc.value.trim())}` : '#/ledger'; });
   main().querySelector('#gl-q').addEventListener('input', (ev) => { ledgerFilter.q = ev.target.value; render(); });
   main().querySelectorAll('[data-side]').forEach((b) => b.addEventListener('click', () => { ledgerFilter.side = b.dataset.side; render(); }));
   // Export au format Axeane (feuille à plat), avec les filtres affichés.
   main().querySelector('#gl-export').addEventListener('click', () => {
-    const qs = new URLSearchParams({ account, from: period.from, to: period.to, journal: period.bookJournal, ...ledgerFilter });
+    const qs = exportQuery();
     const a = document.createElement('a');
     a.href = `/api/companies/${c.id}/ledger.xlsx?${qs}`;
     a.download = '';
@@ -3859,7 +3972,12 @@ function previousMonth() {
   d.setMonth(d.getMonth() - 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
-let declMonth = previousMonth();
+let declMonth = '';
+const monthKey = year => `ec_dm_${state.user.id}_${state.companyId}_${year}`;
+function selectDeclMonth(month) {
+  declMonth = month;
+  store(monthKey(month.slice(0, 4)), month);
+}
 const fmtMonth = (m) => new Date(`${m}-01T00:00:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
 const prevMonthOf = (m) => { const [y, mo] = m.split('-').map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`; };
 let declAll = false;
@@ -3874,12 +3992,17 @@ const declOpen = new Set();
 
 async function viewDeclaration() {
   const c = company();
-  if (declMonth.slice(0, 4) !== String(state.year)) {
+  declMonth = store(monthKey(state.year)) || '';
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(declMonth) || declMonth.slice(0, 4) !== String(state.year)) {
     // Mois déclaré : dans l'exercice choisi (le dernier mois écoulé, ou décembre d'une année passée).
     const pm = previousMonth();
     declMonth = pm.startsWith(String(state.year)) ? pm : `${state.year}-${state.year < new Date().getFullYear() ? '12' : '01'}`;
   }
-  const d = await api(`/companies/${c.id}/declaration?month=${declMonth}`);
+  selectDeclMonth(declMonth);
+  emitTab('month', { month: declMonth });
+  const requested = declMonth;
+  const d = await api(`/companies/${c.id}/declaration?month=${requested}`);
+  if (declMonth !== requested || c.id !== state.companyId || pageKey(location.hash) !== 'declaration') return;
   const validated = d.status === 'validated';
   const editable = d.can_edit && !validated;
   const monthLabel = new Date(`${d.month}-01T00:00:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
@@ -3986,6 +4109,7 @@ async function viewDeclaration() {
           <div>
             <h2 style="margin-bottom:4px">Déclaration mensuelle — ${esc(monthLabel)}</h2>
             <div>${esc(d.company.name)}${d.company.matricule_fiscal ? ` — MF ${esc(d.company.matricule_fiscal)}` : ' — <span class="muted">matricule fiscal à renseigner dans Sociétés</span>'}</div>
+            ${d.company.address ? `<div class="small muted">${esc(d.company.address)}</div>` : ''}
           </div>
           <span class="spacer"></span>
           <div style="text-align:right">
@@ -4052,10 +4176,10 @@ async function viewDeclaration() {
 
   main().querySelectorAll('[data-goto-month]').forEach((a) => a.addEventListener('click', (e) => {
     e.preventDefault();
-    declMonth = a.dataset.gotoMonth;
+    selectDeclMonth(a.dataset.gotoMonth);
     if (Number(declMonth.slice(0, 4)) !== state.year) setYear(Number(declMonth.slice(0, 4))); else viewDeclaration();
   }));
-  q('#decl-month').addEventListener('change', (e) => { if (e.target.value) { declMonth = e.target.value; if (Number(declMonth.slice(0, 4)) !== state.year) setYear(Number(declMonth.slice(0, 4))); else viewDeclaration(); } });
+  q('#decl-month').addEventListener('change', (e) => { if (e.target.value) { selectDeclMonth(e.target.value); if (Number(declMonth.slice(0, 4)) !== state.year) setYear(Number(declMonth.slice(0, 4))); else viewDeclaration(); } });
   // Barre des rubriques : aller à la section, et suivre la section visible.
   const navBtns = [...main().querySelectorAll('[data-go]')];
   const setActive = (id) => navBtns.forEach((b) => {
@@ -5291,12 +5415,25 @@ async function viewEtats() {
         ${sec.rows.map((r) => `<tr class="etat-line"><td class="mono">${esc(r.account)}</td><td>${esc(r.label)}</td><td class="num">${etatAmount(r.amount)}</td>${two ? `<td class="num">${etatAmount(r.prev)}</td>` : ''}</tr>`).join('')}`).join('')}
       <tr class="etat-total"><td colspan="2">Total</td><td class="num">${etatAmount(nt.total)}</td>${two ? `<td class="num">${etatAmount(nt.prev)}</td>` : ''}</tr></tbody></table></div>`;
   };
+  // Le dernier rang est commun aux deux côtés, même si les libellés se replient.
+  const bilan = () => {
+    const sides = [d.bilan.actif, d.bilan.passif];
+    const count = Math.max(...sides.map(lines => lines.length));
+    const span = two ? 4 : 3;
+    const cells = (lines, i) => {
+      const l = i === count - 1 ? lines.at(-1) : i < lines.length - 1 ? lines[i] : null;
+      if (!l) return `<td colspan="${span}"></td>`;
+      const cls = `b-${l.kind} lvl${l.level}`;
+      if (l.kind === 'head') return `<td class="${cls}" colspan="${span}">${esc(l.label)}</td>`;
+      return `<td class="${cls}">${esc(l.label)}</td>${noteCell(l)}<td class="num ${cls}">${etatAmount(l.amount)}</td>${two ? `<td class="num ${cls}">${etatAmount(l.prev)}</td>` : ''}`;
+    };
+    return `<div class="table-wrap"><table class="etat bilan-pair"><thead><tr>
+      ${['Actifs', 'Capitaux propres et passifs'].map(label => `<th>${label}</th><th class="etat-note">Notes</th><th class="num">${N}</th>${two ? `<th class="num">${P}</th>` : ''}`).join('<th class="gutter"></th>')}
+      </tr></thead><tbody>${Array.from({length: count}, (_, i) => `<tr class="${i === count-1 ? 'etat-grand' : ''}">${sides.map(lines => cells(lines, i)).join('<td class="gutter"></td>')}</tr>`).join('')}</tbody></table></div>`;
+  };
   const sections = {
     bilan: `${title('Bilan', `Arrêté au 31/12/${N}`)}
-      <div class="grid-2 etat-grid">
-        <div>${table(d.bilan.actif, 'Actifs', true)}</div>
-        <div>${table(d.bilan.passif, 'Capitaux propres et passifs', true)}</div>
-      </div>${warn(d.bilan.ecart, 'le bilan')}`,
+      ${bilan()}${warn(d.bilan.ecart, 'le bilan')}`,
     resultat: `${title('État de résultat', `Période du 01/01/${N} au 31/12/${N} · modèle de référence`)}${table(d.resultat, 'Rubriques', true)}`,
     flux: `${title('État des flux de trésorerie — modèle de référence', `Exercice ${N} · méthode directe : encaissements et décaissements classés selon leur contrepartie`)}${table(d.flux.direct, 'Rubriques')}${warn(d.flux.direct_ecart, 'les flux')}${Number(d.flux.attente) ? `<p class="alert warn small no-print">⚠ ${money(Math.abs(Number(d.flux.attente)))} DT de mouvements bancaires sont encore en compte d'attente (46) : imputez-les au bon compte (client, fournisseur, salaires…) pour qu'ils soient classés dans la bonne rubrique. <a href="#/agent">Voir « À vérifier »</a></p>` : ''}${d.flux.imported ? `<p class="alert info small no-print">Les mouvements ${N} viennent de la balance de l'exercice importée (écriture BAL-${N}) : une seule écriture pour l'année, donc les encaissements et décaissements sont classés par catégorie de comptes. Le modèle autorisé (méthode indirecte) ci-dessous est exact.</p>` : ''}
       <div class="etat-second">${title('État des flux de trésorerie — modèle autorisé', `Exercice ${N} · méthode indirecte : à partir du résultat net`)}${table(d.flux.lines, 'Rubriques')}${warn(d.flux.ecart, 'les flux')}</div>`,
@@ -5711,6 +5848,7 @@ function openClientModal(c) {
       <div class="grid-2">
         <div class="field"><label for="cf-name">Raison sociale</label><input id="cf-name" name="name" value="${esc(c.name)}" required></div>
         <div class="field"><label for="cf-mf">Matricule fiscal</label><input id="cf-mf" name="matricule_fiscal" value="${esc(c.matricule_fiscal)}" placeholder="1234567/A/M/000"></div>
+        <div class="field" style="grid-column:1/-1"><label for="cf-address">Adresse fiscale</label><input id="cf-address" name="address" maxlength="120" value="${esc(c.address)}" placeholder="Rue, code postal, ville"></div>
         <div class="field"><label for="cf-act">Activité</label><input id="cf-act" name="activity" value="${esc(c.activity)}" placeholder="ex. pharmacie, commerce de détail…"></div>
         <div class="field"><label for="cf-sales">Ce que vend la société</label><select id="cf-sales" name="sales_type">${Object.entries(SALES_LABEL).map(([k, l]) => `<option value="${k}" ${c.sales_type === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       </div>

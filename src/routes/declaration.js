@@ -222,7 +222,7 @@ export async function computeMonth(company, monthArg, { checkFrom = true } = {})
   return {
     month,
     deadline: deadline(month),
-    company: { name: company.name, matricule_fiscal: company.matricule_fiscal, activity: company.activity },
+    company: { name: company.name, matricule_fiscal: company.matricule_fiscal, activity: company.activity, address: company.address },
     sections: SECTIONS,
     ...toDinars(form),
     overrides: overridesToDinars(overrides),

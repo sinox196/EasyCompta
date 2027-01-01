@@ -172,6 +172,11 @@ export function createDesk({ state, items, company, can, isClient, store, redraw
     const year = opts.year || state.year;
     if (id && !access(id)) return toast('Dossier indisponible', 'error');
     if (!/^#\/[\w-]+(\/[\w.-]*)?$/.test(hash)) hash = '#/' + home();
+    if (hash === '#/declaration' && !opts.month && !opts.duplicate) {
+      const saved = store(`ec_dm_${state.user.id}_${id}_${year}`);
+      const existing = tabs.find(t => t.hash === hash && (t.id === id || common(t)) && t.year === year && t.context === saved);
+      if (existing) return activate(existing);
+    }
     const found = tabs.find((t) => t.hash === hash && (t.id === id || common(t)) && t.year === year && t.context === (opts.month || ''));
     if (found && !opts.duplicate && !opts.action && !opts.status) return activate(found);
     const tab = { hash, id, year, context: opts.month || '', action: opts.action };
@@ -246,6 +251,10 @@ export function createDesk({ state, items, company, can, isClient, store, redraw
       if (active === tab && common(tab) && (moved || !access(state.companyId))) state.companyId = detail.id;
       if (active === tab) activate(tab);
     });
+    frame.addEventListener('ec-month', ({ detail }) => {
+      tab.context = detail.month;
+      drawTabs();
+    });
     frame.addEventListener('ec-open', ({detail}) => open(detail.hash, detail));
     frame.addEventListener('ec-search', () => palette());
     frame.addEventListener('ec-logout', logout);
@@ -284,6 +293,8 @@ export function createDesk({ state, items, company, can, isClient, store, redraw
       searchParams.set('company', active.id || '');
       searchParams.set('year', active.year);
       searchParams.delete('action');
+      if (active.context) searchParams.set('month', active.context);
+      else searchParams.delete('month');
     });
     active.retry(8000);
   };

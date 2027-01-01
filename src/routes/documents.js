@@ -51,6 +51,11 @@ documentsRouter.get('/companies', async (req, res) => {
       ORDER BY c.name`,
     [req.user.id]
   );
+  if (req.app.locals.sync && (await query("SELECT to_regclass('ec_folders') AS t")).rows[0].t) {
+    const rights = await query('SELECT company_id,permission FROM ec_folders');
+    const labels = new Map(rights.rows.map(f=>[f.company_id,f.permission]));
+    for (const row of rows) row.sync_permission = labels.get(row.id);
+  }
   res.json({ companies: rows });
 });
 
@@ -59,6 +64,7 @@ function companyFields(body) {
   return {
     name: String(body?.name || '').trim(),
     matricule_fiscal: String(body?.matricule_fiscal || '').trim(),
+    address: String(body?.address || '').trim().slice(0, 120),
     activity: String(body?.activity || '').trim(),
     sales_type: sales.includes(body?.sales_type) ? body.sales_type : 'services',
   };
@@ -74,9 +80,9 @@ documentsRouter.post('/companies', async (req, res) => {
     return res.status(403).json({ error: `Compte démo limité à ${max} dossiers clients : contactez l'éditeur pour passer à un pack, votre licence et vos données restent les mêmes.` });
   }
   const { rows } = await query(
-    `INSERT INTO companies (user_id, name, matricule_fiscal, activity, sales_type, cabinet_id)
-     VALUES ($1, $2, $3, $4, $5, (SELECT cabinet_id FROM users WHERE id = $1)) RETURNING *`,
-    [req.user.id, f.name, f.matricule_fiscal, f.activity, f.sales_type]
+    `INSERT INTO companies (user_id, name, matricule_fiscal, activity, sales_type, address, cabinet_id)
+     VALUES ($1, $2, $3, $4, $5, $6, (SELECT cabinet_id FROM users WHERE id = $1)) RETURNING *`,
+    [req.user.id, f.name, f.matricule_fiscal, f.activity, f.sales_type, f.address]
   );
   await ensurePlan(rows[0].id);
   res.json({ company: rows[0] });
@@ -86,8 +92,8 @@ documentsRouter.put('/companies/:companyId', loadCompany, async (req, res) => {
   const f = companyFields({ ...req.company, ...req.body });
   if (!f.name) return res.status(400).json({ error: 'Nom de la société obligatoire' });
   const { rows } = await query(
-    `UPDATE companies SET name = $2, matricule_fiscal = $3, activity = $4, sales_type = $5 WHERE id = $1 RETURNING *`,
-    [req.company.id, f.name, f.matricule_fiscal, f.activity, f.sales_type]
+    `UPDATE companies SET name = $2, matricule_fiscal = $3, activity = $4, sales_type = $5, address = $6 WHERE id = $1 RETURNING *`,
+    [req.company.id, f.name, f.matricule_fiscal, f.activity, f.sales_type, f.address]
   );
   res.json({ company: rows[0] });
 });

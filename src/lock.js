@@ -4,6 +4,7 @@
 // Windows : fichier « .verrou » ouvert sans partage ; Linux : socket abstraite. Le système
 // libère le verrou dès que le programme s'arrête, même brutalement : il ne reste jamais bloqué.
 import net from 'node:net';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -36,6 +37,20 @@ function lockLinux(dir) {
     const srv = net.createServer((s) => s.destroy());
     srv.once('error', (err) => {
       if (err.code === 'EADDRINUSE') return reject(busy(dir));
+      // Certains conteneurs interdisent les sockets abstraites. flock pose le
+      // verrou sur la description de fichier héritée, gardée ouverte par Node.
+      if (err.code === 'EPERM' || err.code === 'EACCES') {
+        try {
+          fd = fs.openSync(path.join(dir, '.verrou'), 'a+', 0o600);
+          const lock = spawnSync('flock', ['-n', '-E', '77', '3'], {
+            stdio: ['ignore', 'ignore', 'ignore', fd]
+          });
+          if (lock.status === 0) return resolve();
+          fs.closeSync(fd);
+          fd = null;
+          if (lock.status === 77) return reject(busy(dir));
+        } catch (cause) { unavailable(cause); }
+      }
       unavailable(err);
       resolve();
     });

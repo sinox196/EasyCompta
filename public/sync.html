@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Local Sync · EasyCompta</title>
+  <link rel="icon" href="/brand/favicon.png">
+  <link rel="stylesheet" href="/sync.css">
+</head>
+<body>
+  <header><div><img src="/brand/logo.png" width="138" alt="EasyCompta"><a href="/">← Retour au cabinet</a></div></header>
+  <main>
+    <div class="intro">
+      <div><div class="eyebrow"><span></span> Réseau du cabinet</div>
+      <h1>Local Sync <small>Bêta</small></h1>
+      <p>Partagez vos dossiers directement entre les postes du cabinet.</p></div>
+      <svg viewBox="0 0 230 108" width="220" aria-hidden="true">
+        <g stroke="#61c9bc" fill="none" stroke-width="2" stroke-dasharray="4 5"><path d="M32 74L115 26 198 74Z"/></g>
+        <g id="pc" fill="#f0fffa" stroke="#0a585d" stroke-width="3">
+          <rect x="9" y="57" width="46" height="30" rx="5"/><path d="M18 94h28M32 87v7"/>
+          <path d="M24 72l6 6 10-12" stroke="#069884" fill="none"/>
+        </g><use href="#pc" x="83" y="-46"/><use href="#pc" x="166"/>
+      </svg>
+    </div>
+    <div id="note" role="status" aria-live="polite"></div>
+    <div id="app">Chargement…</div>
+    <footer>Utilisez des postes de confiance sur le même réseau privé. Chaque poste conserve une copie locale. <a href="/#/sauvegardes">Gérer les sauvegardes</a></footer>
+  </main>
+  <script type="module" src="/sync.js"></script>
+</body>
+</html>
