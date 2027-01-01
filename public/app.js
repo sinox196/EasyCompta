@@ -1,3 +1,5 @@
+import { filterEntries, filterBalance, filterLedger } from './books.js';
+import { entryChanges, millimes } from './changes.js';
 import { amountText, bindGrid } from './grid.js';
 import { portfolioModes, portfolioToolbar, portfolioView, cardProgress } from './portfolio.js';
 import { createDesk, deskHeader, applyTheme } from './desk.js';
@@ -1104,7 +1106,7 @@ async function viewDashboard(seq = routeSeq) {
     }, { force: true });
   };
   main().querySelectorAll('[data-status]').forEach((link) => {
-    link.onclick = () => { docFilter = link.dataset.status; };
+    link.onclick = () => { docFilter = link.dataset.status; docType = ''; docJournal = ''; };
   });
   main().querySelectorAll('[data-progress]').forEach((link) => {
     link.onclick = () => {
@@ -1405,7 +1407,7 @@ function bindDocRows() {
   }));
 }
 
-let docFilter = '';
+let docFilter = '', docType = '', docJournal = '';
 
 // --- Pages IA : compteur et forfait ---------------------------------------------
 const plural = (n, word) => `${new Intl.NumberFormat('fr-FR').format(n)} ${word}${n > 1 ? 's' : ''}`;
@@ -1463,7 +1465,8 @@ function docCounters(counts) {
 
 async function viewDocuments(seq = routeSeq) {
   const c = company();
-  const { documents, counts = [], ai_pages: aiPages } = await api(`/companies/${c.id}/documents?limit=300${docFilter ? `&status=${docFilter}` : ''}`);
+  const asked = new URLSearchParams({ limit: 300, status: docFilter, type: docType, journal: docJournal }).toString();
+  const [{ documents, counts = [], scoped = counts, ai_pages: aiPages }] = await Promise.all([api(`/companies/${c.id}/documents?${asked}`), loadPlan()]);
   const isTodo = (x) => ['review', 'pending', 'processing', 'error'].includes(x.status);
   // [valeur, libellé, lignes comptées]
   const filters = [['', 'Tous', () => true], ['todo', 'Reste à faire', isTodo],
@@ -1474,6 +1477,8 @@ async function viewDocuments(seq = routeSeq) {
   // Arrivée depuis le tableau de bord avec « Comptabilisés » : les deux ensemble.
   if (docFilter === 'done' && !isClient()) filters.splice(2, 0, ['done', 'Tous les comptabilisés', (x) => x.status === 'done']);
   if (seq !== routeSeq) return;
+  // Filtre changé pendant le chargement : la demande suivante affichera la bonne liste.
+  if (asked !== new URLSearchParams({ limit: 300, status: docFilter, type: docType, journal: docJournal }).toString()) return;
   main().innerHTML = `
     <div class="page-head"><h1>Documents</h1><span class="spacer"></span>
       ${isClient() ? '' : '<button id="docs-rebuild" title="Recalcule les écritures des documents déjà lus avec les règles actuelles (libellé unique, retenues à la source, devises…), sans relancer l\'IA. Les écritures validées par le cabinet ne sont pas touchées.">↻ Appliquer les règles actuelles</button>'}
@@ -1483,13 +1488,20 @@ async function viewDocuments(seq = routeSeq) {
     ${aiPagesCard(aiPages)}
     ${uploadCard()}
     <div class="card" style="margin-top:16px">
+      <div class="filters doc-selects">
+        <div><label for="doc-type">Type de document</label><select id="doc-type"><option value="">Tous les types</option>${Object.entries(DOC_TYPE_LABELS).map(([k, l]) => `<option value="${k}" ${docType === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+        ${isClient() ? '' : `<div><label for="doc-journal">Journal</label><select id="doc-journal"><option value="">Tous les journaux</option>${journalOptions(docJournal)}</select></div>`}
+        ${docType || docJournal ? '<button class="ghost small" id="doc-clear">Effacer les filtres</button>' : ''}</div>
       <div class="row doc-filters" style="margin-bottom:10px" role="group" aria-label="Filtrer par statut">${filters.map(([v, l, match]) => {
-        const n = counts.filter(match).reduce((a, x) => a + x.n, 0);
+        const n = scoped.filter(match).reduce((a, x) => a + x.n, 0);
         return `<button class="${docFilter === v ? 'primary' : ''}" data-filter="${v}" aria-pressed="${docFilter === v}">${l} <span class="count-chip">${n}</span></button>`;
       }).join('')}
         ${!isClient() && documents.some((d) => d.status === 'error') ? '<span class="spacer"></span><button id="retry-errors">↻ Relancer les documents en erreur</button>' : ''}</div>
-      ${documentsTable(documents)}
+      ${!documents.length && (docType || docJournal || docFilter) ? '<p class="muted">Aucun document avec ces filtres.</p>' : documentsTable(documents)}
     </div>`;
+  main().querySelector('#doc-type').addEventListener('change', (e) => { docType = e.target.value; viewDocuments(); });
+  main().querySelector('#doc-journal')?.addEventListener('change', (e) => { docJournal = e.target.value; viewDocuments(); });
+  main().querySelector('#doc-clear')?.addEventListener('click', () => { docType = ''; docJournal = ''; viewDocuments(); });
   main().querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { docFilter = b.dataset.filter; viewDocuments(); }));
   bindUpload(() => viewDocuments().then(() => aiQuotaPopup(aiPages?.forfait, { force: true })));
   bindDocRows();
@@ -1734,7 +1746,7 @@ function bankTableHtml(entries) {
       </div>
     </div>
     <div class="card" style="padding:0"><div class="table-wrap"><table class="bank-table">
-      <thead><tr><th style="width:34px"></th><th>Date</th><th>Libellé</th><th class="num">Sortie</th><th class="num">Entrée</th><th style="min-width:230px">Compte de contrepartie</th><th></th></tr></thead>
+      <thead><tr><th style="width:34px"></th><th>Date</th><th>Libellé</th><th class="num">Sortie</th><th class="num">Entrée</th><th style="min-width:230px">Compte de contrepartie</th><th class="bt-end">Validation</th></tr></thead>
       <tbody>${rows.map((r) => `<tr data-id="${r.e.id}" class="${r.human ? 'human' : ''} ${r.todo ? 'todo' : ''}">
         <td><input type="checkbox" class="bt-sel" aria-label="Sélectionner"></td>
         <td class="nowrap">${fmtDate(r.e.entry_date)}</td>
@@ -1742,10 +1754,12 @@ function bankTableHtml(entries) {
         <td class="num"><input class="mono num bt-out" inputmode="decimal" value="${amountField(r.out)}" data-orig="${amountField(r.out)}" ${r.multi ? 'disabled title="Écriture à plusieurs lignes : montant modifiable dans la vue détaillée"' : ''} aria-label="Sortie"></td>
         <td class="num"><input class="mono num bt-in" inputmode="decimal" value="${amountField(r.in)}" data-orig="${amountField(r.in)}" ${r.multi ? 'disabled title="Écriture à plusieurs lignes : montant modifiable dans la vue détaillée"' : ''} aria-label="Entrée"></td>
         <td><input class="mono bt-acc" name="account" value="${esc(r.cp.account || '')}" data-orig="${esc(r.cp.account || '')}" aria-label="Compte de contrepartie">${accLabelInput(r.cp)}</td>
-        <td class="nowrap">${entryBadge(r.e)}</td>
+        <td class="nowrap bt-end">${bankEnd(r)}</td>
       </tr>`).join('')}</tbody>
     </table></div></div>`;
 }
+// Bout de ligne : le bouton pour valider ce mouvement seul, ou son état quand c'est fait.
+const bankEnd = (r) => (r.human ? entryBadge(r.e) : `<button type="button" class="small bt-validate" title="Valider ce mouvement">✓ Valider</button>${r.e.status === 'validated' ? `<div>${entryBadge(r.e)}</div>` : ''}`);
 
 function bindBankTable(doc, entries, reload) {
   const box = main().querySelector('#entries');
@@ -1883,9 +1897,32 @@ function bindBankTable(doc, entries, reload) {
     if (t.matches('.bt-acc') && !t.dataset.rv) { t.dataset.rv = '1'; bindAccountRevert(t, () => setAccLabel(t.closest('tr'))); }
     if (t.matches('.bt-acc')) autocomplete(t, { source: () => accountItems(true), onPick: () => t.closest('tr').querySelector('.acc-label')?.focus() });
   });
-  const send = async (validateTrs) => {
+  // Mouvement validé seul : la ligne change sur place, sans recharger le relevé (les
+  // modifications en cours sur les autres lignes et la position à l'écran sont gardées).
+  const settle = (tr) => {
+    const r = rows.get(tr.dataset.id);
+    Object.assign(r.e, { status: 'validated', validated_by: state.user.id, validated_by_name: state.user.name || state.user.email, validated_at: new Date().toISOString(), label: field(tr, '.bt-label').value.trim() });
+    r.human = true;
+    r.out = amountOf(field(tr, '.bt-out').value);
+    r.in = amountOf(field(tr, '.bt-in').value);
+    r.todo = accOf(tr).value.trim().startsWith('461');
+    for (const c of ['.bt-acc', '.bt-label', '.bt-out', '.bt-in']) field(tr, c).dataset.orig = field(tr, c).value.trim();
+    tr.classList.add('human');
+    tr.classList.toggle('todo', r.todo);
+    tr.querySelector('.bt-sel').checked = false;
+    tr.querySelector('.bt-end').innerHTML = bankEnd(r);
+    const all = [...rows.values()];
+    const n = { all: all.length, todo: all.filter((x) => x.todo).length, open: all.filter((x) => !x.human).length, done: all.filter((x) => x.human).length };
+    box.querySelectorAll('[data-bfilter]').forEach((b) => { b.querySelector('.count-chip').textContent = n[b.dataset.bfilter]; });
+    box.querySelector('#bt-validate-classified').disabled = !all.some((x) => !x.human && !x.todo);
+    setAccLabel(tr);
+    applyFilter();
+    return n.open;
+  };
+  // `only` : enregistre et valide cette seule ligne.
+  const send = async (validateTrs, only = null) => {
     const updates = [];
-    for (const tr of dirty()) {
+    for (const tr of only ? [only].filter(isDirty) : dirty()) {
       const code = accOf(tr).value.trim();
       const accLabel = tr.querySelector('.acc-label').value.trim();
       const label = field(tr, '.bt-label').value.trim();
@@ -1916,11 +1953,23 @@ function bindBankTable(doc, entries, reload) {
       toast([r.updated ? `${r.updated} mouvement(s) modifié(s)` : '', r.validated ? `${r.validated} mouvement(s) validé(s)` : ''].filter(Boolean).join(' · ') || 'Rien à enregistrer');
       await afterAccountsSync(r);
       refreshCompanyCounts();
+      if (only && settle(only)) return;
       const y = window.scrollY;
       await reload();
       window.scrollTo(0, y);
     } catch (err) { toast(err.message, 'error'); }
   };
+  box.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('.bt-validate');
+    if (!b) return;
+    const tr = b.closest('tr');
+    // Ligne suivante encore à valider : elle reçoit le curseur, Entrée valide à la suite.
+    const next = visible().slice(visible().indexOf(tr) + 1).find((x) => x.querySelector('.bt-validate'));
+    b.disabled = true;
+    await send([tr], tr);
+    if (b.isConnected) b.disabled = false;
+    else if (next?.isConnected) next.querySelector('.bt-validate')?.focus({ preventScroll: true });
+  });
   box.querySelector('#bt-save').addEventListener('click', () => send([]));
   box.querySelector('#bt-validate-sel').addEventListener('click', () => send(selected()));
   box.querySelector('#bt-validate-classified').addEventListener('click', () => {
@@ -2638,7 +2687,8 @@ function accountLabelOf(account) {
 // --- Écritures (journal) -------------------------------------------------------
 
 // Par défaut : toutes les dates (une facture de l'année précédente doit apparaître).
-const period = { from: '', to: '', journal: '', preset: 'all' };
+// `bookJournal` : journal choisi dans la balance et le grand livre (celui des écritures est à part).
+const period = { from: '', to: '', journal: '', bookJournal: '', preset: 'all' };
 
 function presetRange(preset) {
   const now = new Date();
@@ -2664,13 +2714,42 @@ const periodText = () => {
 };
 const periodSlug = () => (period.from || period.to ? `${period.from || 'debut'}-${period.to || 'fin'}` : 'toutes-dates');
 
-function periodForm(withJournal) {
+const journalOptions = (current) => Object.entries(state.plan.journals).map(([k, l]) => `<option value="${k}" ${current === k ? 'selected' : ''}>${k} — ${esc(l)}</option>`).join('');
+function periodForm(key) {
   return `<div class="row">
     <div><label for="p-preset">Période</label><select id="p-preset">${PRESETS.map(([k, l]) => `<option value="${k}" ${period.preset === k ? 'selected' : ''}>${k === 'year' ? `Exercice ${state.year}` : l}</option>`).join('')}</select></div>
     <div><label for="p-from">Du</label><input type="date" id="p-from" value="${period.from}"></div>
     <div><label for="p-to">Au</label><input type="date" id="p-to" value="${period.to}"></div>
-    ${withJournal ? `<div><label for="p-journal">Journal</label><select id="p-journal"><option value="">Tous</option><option value="saisie" ${period.journal === 'saisie' ? 'selected' : ''}>Saisie hors banque et à-nouveaux</option>${Object.entries(state.plan.journals).map(([k, l]) => `<option value="${k}" ${period.journal === k ? 'selected' : ''}>${k} — ${esc(l)}</option>`).join('')}</select></div>` : ''}
+    <div><label for="p-journal">Journal</label><select id="p-journal" data-key="${key}"><option value="">Tous</option><option value="saisie" ${period[key] === 'saisie' ? 'selected' : ''}>Saisie hors banque et à-nouveaux</option>${journalOptions(period[key])}</select></div>
   </div>`;
+}
+
+// --- Filtres par colonne (écritures, balance, grand livre) : une case sous chaque titre -------
+const AMOUNT_COLUMNS = ['debit', 'credit', 'sd', 'sc', 'net'];
+function columnFilters(fields, filters) {
+  return `<tr class="col-search no-print">${fields.map(([key, label]) => (key ? `<th><input type="search" data-column="${key}" aria-label="Filtrer : ${label}" value="${esc(filters[key] || '')}"
+    title="${AMOUNT_COLUMNS.includes(key) ? 'Montant exact, ou comparaison : >=100,500' : `Filtrer : ${label}`}" placeholder="${AMOUNT_COLUMNS.includes(key) ? '= > <' : 'Filtrer'}" autocomplete="off"></th>` : '<th></th>')).join('')}</tr>`;
+}
+const clearColumnsButton = '<button type="button" class="small ghost" id="clear-columns" hidden>Effacer les filtres de colonnes</button>';
+function bindColumnFilters(filters, refresh) {
+  const inputs = [...main().querySelectorAll('[data-column]')];
+  const clear = main().querySelector('#clear-columns');
+  const mark = () => { clear.hidden = !inputs.some((i) => i.value.trim()); };
+  let timer = null;
+  const read = () => {
+    clearTimeout(timer);
+    // Rien de nouveau (sortie de la case) : ne pas redessiner, le clic en cours sur une ligne serait perdu.
+    if (inputs.every((i) => (filters[i.dataset.column] || '') === i.value.trim())) return;
+    inputs.forEach((i) => { filters[i.dataset.column] = i.value.trim(); });
+    mark();
+    refresh();
+  };
+  inputs.forEach((i) => {
+    i.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { if (i.isConnected) read(); }, 200); });
+    i.addEventListener('change', read);
+  });
+  clear.addEventListener('click', () => { inputs.forEach((i) => { i.value = ''; }); read(); });
+  mark();
 }
 
 function bindPeriod(view) {
@@ -2680,7 +2759,7 @@ function bindPeriod(view) {
     view();
   });
   ['p-from', 'p-to', 'p-journal'].forEach((id) => main().querySelector(`#${id}`)?.addEventListener('change', (e) => {
-    period[{ 'p-from': 'from', 'p-to': 'to', 'p-journal': 'journal' }[id]] = e.target.value;
+    period[{ 'p-from': 'from', 'p-to': 'to', 'p-journal': e.target.dataset.key }[id]] = e.target.value;
     if (id !== 'p-journal') period.preset = period.from || period.to ? 'custom' : 'all';
     view();
   }));
@@ -2696,6 +2775,7 @@ function bindOtherPeriods(view) {
   main().querySelector('[data-all-dates]')?.addEventListener('click', () => {
     Object.assign(period, { from: '', to: '', preset: 'all', journal: '' });
     journalSearch = '';
+    for (const k of Object.keys(journalColumns)) delete journalColumns[k];
     view();
   });
 }
@@ -2705,15 +2785,18 @@ async function viewJournal() {
   const c = company();
   const qs = `from=${period.from}&to=${period.to}${period.journal ? `&journal=${period.journal}` : ''}`;
   const { entries, total_all: totalAll } = await api(`/companies/${c.id}/entries?${qs}`);
-  const q = (journalSearch || '').toLowerCase();
   const canBulk = !isClient();
   // Sélection pour la modification en masse : seulement les écritures encore affichées.
   const byId = new Map(entries.map((e) => [e.id, e]));
   for (const id of [...journalPick]) if (!byId.has(id)) journalPick.delete(id);
   const targetId = Number(location.hash.split('/')[2]);
-  const shown = q
-    ? entries.filter((e) => [e.label, e.piece_ref, ...e.lines.flatMap((l) => [l.account, l.label, l.third_party])].join(' ').toLowerCase().includes(q))
-    : entries;
+  let shown = [];
+  const draw = () => {
+  const filters = { ...journalColumns, q: journalSearch };
+  shown = filterEntries(entries, filters);
+  // Une écriture cachée par un filtre n'est plus choisie : la modification en masse ne la touche pas.
+  const visible = new Set(shown.map((e) => e.id));
+  for (const id of [...journalPick]) if (!visible.has(id)) journalPick.delete(id);
   let td = 0, tc = 0;
   const rows = shown.map((e) => {
     const lines = e.lines.map((l, index) => {
@@ -2723,66 +2806,81 @@ async function viewJournal() {
     return `<tr data-entry-id="${e.id}" class="entry-head ${targetId === e.id ? 'search-target' : ''} ${isHumanValidated(e) ? 'human' : ''}"><td>${canBulk ? `<input type="checkbox" class="j-pick" data-pick="${e.id}" aria-label="Choisir cette écriture"${journalPick.has(e.id) ? ' checked' : ''}> ` : ''}${fmtDate(e.entry_date)}</td><td>${e.journal}${e.mvt ? `<div class="small muted">Mvt ${e.mvt}</div>` : ''}</td><td>${esc(e.label)}${e.piece_ref ? ` <span class="muted small">· Réf. ${esc(e.piece_ref)}</span>` : ''} ${e.document_id ? `<a href="#/documents/${e.document_id}" class="small">pièce</a>` : '<span class="small muted">· saisie manuelle</span>'}</td>
       <td colspan="2" style="text-align:right">${entryBadge(e)} ${isClosedYear(String(e.entry_date).slice(0, 4)) ? '<span class="small muted" title="Exercice clôturé : écriture non modifiable">🔒</span>' : `<button class="ghost small" data-edit="${e.id}" title="Modifier">✎ Modifier</button>`}</td></tr>${lines}`;
   }).join('');
+    const filtered = Object.values(filters).some(Boolean);
+    main().querySelector('#j-body').innerHTML = rows || `<tr><td colspan="5" class="muted">Aucune écriture${filtered ? ' avec ces filtres' : ''} sur la période.</td></tr>`;
+    main().querySelector('#j-foot').innerHTML = `<tr><td colspan="3">Total (${shown.length} écritures)</td><td class="num">${money(td)}</td><td class="num">${money(tc)}</td></tr>`;
+    // L'export contient ce qui est affiché.
+    main().querySelector('#j-export').href = `/api/companies/${c.id}/export.xlsx?${qs}&${new URLSearchParams(Object.entries(filters).filter(([, v]) => v))}`;
+    bindRows();
+  };
   main().innerHTML = `
     <div class="page-head"><h1>Écritures comptables</h1><span class="spacer"></span>
       ${!isClient() ? '<button id="gl-undo" class="ghost" hidden></button><button id="gl-import" title="Reprise depuis un autre logiciel : grand livre Excel, CSV ou PDF, avec aperçu avant import">⬆ Importer un grand livre</button><input type="file" id="gl-file" accept=".xlsx,.xls,.xlsm,.csv,.txt,.pdf" hidden>' : ''}
       <button class="primary" id="new-entry" ${isClosedYear() ? 'disabled title="Exercice clôturé"' : ''}>＋ Nouvelle écriture</button>
-      <a class="btn" href="/api/companies/${c.id}/export.xlsx?${qs}" download>⬇ Exporter (Excel)</a></div>
+      <a class="btn" id="j-export" href="/api/companies/${c.id}/export.xlsx?${qs}" download>⬇ Exporter (Excel)</a></div>
     ${closedBanner()}
-    <div class="card" style="margin-bottom:14px"><div class="filters journal-filters">${periodForm(true)}
-      <div><label for="j-search">Rechercher</label><input type="search" id="j-search" placeholder="Libellé, compte, tiers, pièce…" value="${esc(journalSearch)}"></div></div></div>
-    ${otherPeriodsHint(totalAll, shown.length, viewJournal)}
+    <div class="card" style="margin-bottom:14px"><div class="filters journal-filters">${periodForm('journal')}
+      <div><label for="j-search">Rechercher</label><input type="search" id="j-search" placeholder="Libellé, compte, tiers, pièce…" value="${esc(journalSearch)}"></div>${clearColumnsButton}</div></div>
+    ${otherPeriodsHint(totalAll, entries.length, viewJournal)}
     <div class="card journal-card"><div class="journal-tip">${icon('edit')} Double-cliquez sur une ligne pour la modifier dans la grille.</div><div class="table-wrap table-scroll"><table>
-      <thead><tr><th>${canBulk ? '<input type="checkbox" id="j-all" aria-label="Tout choisir" title="Choisir toutes les écritures affichées"> ' : ''}Date</th><th>Compte</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="5" class="muted">Aucune écriture${journalSearch ? ` pour « ${esc(journalSearch)} »` : ''} sur la période.</td></tr>`}</tbody>
-      <tfoot><tr><td colspan="3">Total (${shown.length} écritures)</td><td class="num">${money(td)}</td><td class="num">${money(tc)}</td></tr></tfoot>
+      <thead><tr><th>${canBulk ? '<input type="checkbox" id="j-all" aria-label="Tout choisir" title="Choisir toutes les écritures affichées"> ' : ''}Date</th><th>Compte</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th></tr>
+      ${columnFilters([['date', 'Date'], ['code', 'Compte'], ['text', 'Libellé'], ['debit', 'Débit'], ['credit', 'Crédit']], journalColumns)}</thead>
+      <tbody id="j-body"></tbody><tfoot id="j-foot"></tfoot>
     </table></div></div>
     ${canBulk ? `<div class="let-bar" id="j-bar" hidden><span class="j-info"></span><span class="spacer"></span>
       <button class="small" id="j-replace">⇄ Remplacer un compte</button><button class="small" id="j-addline">＋ Ajouter une ligne</button><button class="ghost small" id="j-none">Désélectionner</button></div>` : ''}`;
+  const bulk = canBulk ? bindJournalBulk(c, entries, () => shown) : null;
+  function bindRows() {
+    main().querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
+      openEntryModal(byId.get(Number(b.dataset.edit)), viewJournal, {}, { row: 0, key: 'account' });
+    }));
+    main().querySelectorAll('tr[data-owner]').forEach((row) => {
+      const entry = byId.get(Number(row.dataset.owner));
+      if (isClosedYear(String(entry.entry_date).slice(0,4))) return;
+      row.classList.add('editable-line');
+      row.ondblclick = (event) => {
+        const key = ['account','account','label','debit','credit'][event.target.closest('td')?.cellIndex] || 'account';
+        openEntryModal(entry, viewJournal, {}, { row: Number(row.dataset.line), key });
+      };
+    });
+    bulk?.();
+  }
+  draw();
+  bindColumnFilters(journalColumns, draw);
   if (targetId) main().querySelector('.search-target')?.scrollIntoView({block:'center'});
   bindPeriod(viewJournal);
   bindOtherPeriods(viewJournal);
   const search = main().querySelector('#j-search');
   await loadTiers();
   autocomplete(search, { source: () => [...accountItems(false), ...tiersItems()] });
-  search.addEventListener('change', () => { journalSearch = search.value; viewJournal(); });
+  search.addEventListener('change', () => { journalSearch = search.value.trim(); draw(); });
   main().querySelector('#new-entry').addEventListener('click', () => openEntryModal(null, viewJournal));
   bindLedgerImport(c);
-  main().querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
-    openEntryModal(byId.get(Number(b.dataset.edit)), viewJournal, {}, { row: 0, key: 'account' });
-  }));
-  main().querySelectorAll('tr[data-owner]').forEach((row) => {
-    const entry = byId.get(Number(row.dataset.owner));
-    if (isClosedYear(String(entry.entry_date).slice(0,4))) return;
-    row.classList.add('editable-line');
-    row.ondblclick = (event) => {
-      const key = ['account','account','label','debit','credit'][event.target.closest('td')?.cellIndex] || 'account';
-      openEntryModal(entry, viewJournal, {}, { row: Number(row.dataset.line), key });
-    };
-  });
-  if (canBulk) bindJournalBulk(c, entries, shown);
 }
+const journalColumns = {};
 let journalSearch = '';
 const journalPick = new Set();
 
 // Modification en masse : les écritures cochées reçoivent le même changement.
-function bindJournalBulk(c, entries, shown) {
+// Rend la fonction à rappeler quand les lignes affichées changent (filtres).
+function bindJournalBulk(c, entries, getShown) {
   const bar = main().querySelector('#j-bar');
   const all = main().querySelector('#j-all');
   const refresh = () => {
     const n = journalPick.size;
     bar.hidden = !n;
     bar.querySelector('.j-info').innerHTML = `<b>${n}</b> écriture${n > 1 ? 's' : ''} choisie${n > 1 ? 's' : ''}`;
+    const shown = getShown();
     all.checked = shown.length > 0 && shown.every((e) => journalPick.has(e.id));
     all.indeterminate = !all.checked && shown.some((e) => journalPick.has(e.id));
   };
-  main().querySelectorAll('.j-pick').forEach((cb) => cb.addEventListener('change', () => {
+  const bindPicks = () => main().querySelectorAll('.j-pick').forEach((cb) => cb.addEventListener('change', () => {
     const id = Number(cb.dataset.pick);
     if (cb.checked) journalPick.add(id); else journalPick.delete(id);
     refresh();
   }));
   all.addEventListener('change', () => {
-    shown.forEach((e) => { if (all.checked) journalPick.add(e.id); else journalPick.delete(e.id); });
+    getShown().forEach((e) => { if (all.checked) journalPick.add(e.id); else journalPick.delete(e.id); });
     main().querySelectorAll('.j-pick').forEach((cb) => { cb.checked = journalPick.has(Number(cb.dataset.pick)); });
     refresh();
   });
@@ -2790,53 +2888,13 @@ function bindJournalBulk(c, entries, shown) {
   const picked = () => entries.filter((e) => journalPick.has(e.id));
   main().querySelector('#j-replace').addEventListener('click', () => openBulkModal(c, 'replace_account', picked()));
   main().querySelector('#j-addline').addEventListener('click', () => openBulkModal(c, 'add_line', picked()));
-  refresh();
+  return () => { bindPicks(); refresh(); };
 }
 
 // --- Même changement sur les écritures semblables --------------------------------
 // Après la correction d'une écriture (compte remplacé, ligne ajoutée comme le droit de
 // timbre), on propose de faire la même chose sur les autres écritures concernées :
 // celles du même tiers sont cochées d'office, les autres sont listées à part.
-
-const millimes = (v) => Math.round((Number(String(v ?? '').replace(',', '.')) || 0) * 1000);
-
-// Changements entre deux versions des lignes : remplacements de compte et lignes ajoutées.
-function entryChanges(before = [], after = []) {
-  const acc = (l) => String(l.account || '').trim();
-  const sums = (lines) => {
-    const m = new Map();
-    for (const l of lines) {
-      const a = acc(l);
-      if (!a) continue;
-      const t = m.get(a) || { d: 0, c: 0, label: '' };
-      t.d += millimes(l.debit); t.c += millimes(l.credit); t.label ||= l.account_label || '';
-      m.set(a, t);
-    }
-    return m;
-  };
-  const b = sums(before), a = sums(after);
-  const gone = [...b.keys()].filter((k) => !a.has(k));
-  const added = [...a.keys()].filter((k) => !b.has(k));
-  const out = [];
-  // Remplacement : un compte disparu et un compte apparu avec les mêmes montants.
-  for (const from of gone) {
-    const to = added.find((k) => a.get(k).d === b.get(from).d && a.get(k).c === b.get(from).c && !out.some((o) => o.account === k));
-    if (to) out.push({ action: 'replace_account', from, account: to, account_label: a.get(to).label });
-  }
-  // Ligne ajoutée : son montant est compensé par la hausse d'un compte déjà présent, côté opposé.
-  for (const k of added) {
-    if (out.some((o) => o.account === k)) continue;
-    const t = a.get(k);
-    if (!!t.d === !!t.c) continue;
-    const side = t.d ? 'D' : 'C';
-    const amount = t.d || t.c;
-    const bal = [...a.keys()].find((x) => b.has(x) && (side === 'D' ? a.get(x).c - b.get(x).c : a.get(x).d - b.get(x).d) === amount);
-    if (!bal) continue;
-    const prefix = /^[45]/.test(bal) ? bal.slice(0, 2) : bal;
-    out.push({ action: 'add_line', account: k, account_label: t.label, amount: amount / 1000, side, balance_prefix: prefix, balance_account: bal });
-  }
-  return out;
-}
 
 const tiersAccountOf = (lines = []) => (lines.find((l) => /^4[01]/.test(String(l.account || ''))) || {}).account || '';
 
@@ -2899,8 +2957,8 @@ function similarChangeModal(ch, entry, others) {
       <p style="margin-top:0">${what}</p>
       <p class="small muted">Seules les lignes cochées changent ; le reste de chaque écriture n'est pas touché.</p>
       ${near.length ? `<h3 style="margin:10px 0 6px">${tiers ? `Même tiers · ${esc(tiers)} ${esc(accountLabelOf(tiers))}` : 'Lignes semblables'} (${near.length})</h3>${table(near, true)}` : ''}
-      ${rest.length ? `<details ${near.length ? '' : 'open'} style="margin-top:10px"><summary><b>Autres lignes concernées (${rest.length}${restAll.length > rest.length ? ` sur ${restAll.length}` : ''})</b></summary>
-        <label class="small" style="display:block;margin:6px 0"><input type="checkbox" id="sim-rest-all"> Tout cocher</label>${table(rest, false)}</details>` : ''}
+      ${rest.length ? `<details open style="margin-top:10px"><summary><b>Autres lignes concernées (${rest.length}${restAll.length > rest.length ? ` sur ${restAll.length}` : ''})</b></summary>
+        <label class="small sim-all"><input type="checkbox" id="sim-rest-all"> Tout cocher</label>${table(rest, false)}</details>` : ''}
       <div class="row" style="margin-top:14px"><span class="small muted" id="sim-count"></span><span class="spacer"></span>
         <button class="ghost" data-close>Ne rien changer</button><button class="primary" id="sim-go">Appliquer</button></div></div>`, { width: 860 });
     const el = m.el;
@@ -3573,13 +3631,11 @@ const balanceFilter = { account: '', label: '', cls: '' };
 async function viewBalance() {
   await loadPlan();
   const c = company();
-  const { accounts } = await api(`/companies/${c.id}/balance?from=${period.from}&to=${period.to}`);
+  const { accounts } = await api(`/companies/${c.id}/balance?from=${period.from}&to=${period.to}&journal=${period.bookJournal}`);
   const all = accounts.map((a) => ({ ...a, label: accountLabelOf(a.account) || a.account_label || '' }));
   const render = () => {
     const f = balanceFilter;
-    const list = all.filter((a) => (!f.cls || a.account.startsWith(f.cls))
-      && (!f.account || a.account.startsWith(f.account.trim()))
-      && (!f.label || a.label.toLowerCase().includes(f.label.toLowerCase())));
+    const list = filterBalance(all, f);
     let td = 0, tc = 0, sd = 0, sc = 0;
     const rows = list.map((a) => {
       const d = Number(a.debit), cr = Number(a.credit);
@@ -3600,27 +3656,22 @@ async function viewBalance() {
     <div class="page-head"><h1>Balance générale</h1>${all.length ? `<span class="badge ${balanced ? 'done' : 'error'}">${balanced ? 'équilibrée' : 'déséquilibrée'}</span>` : ''}
       <span class="spacer"></span><a class="btn" href="#/ledger">Grand livre complet</a><button id="bal-export">⬇ Exporter (Excel)</button></div>
     <div class="card" style="margin-bottom:14px">
-      <div class="filters">${periodForm(false)}
-        <div><label for="f-acc">Compte</label><input id="f-acc" class="mono" placeholder="ex. 401" value="${esc(balanceFilter.account)}" inputmode="numeric"></div>
-        <div><label for="f-lab">Intitulé</label><input type="search" id="f-lab" placeholder="ex. fournisseurs" value="${esc(balanceFilter.label)}"></div>
-      </div>
+      <div class="filters">${periodForm('bookJournal')}${clearColumnsButton}</div>
       <div class="chip-filter" style="margin-top:12px">${classes.map(([k, l]) => `<button class="small" data-cls="${k}">${l}</button>`).join('')}</div>
       <p class="small muted" style="margin:10px 0 0">Cliquez sur un compte pour voir son grand livre, puis sur une ligne du grand livre pour ouvrir l'écriture.</p>
     </div>
     <div class="card"><div class="table-wrap table-scroll"><table>
-      <thead><tr><th>Compte</th><th>Intitulé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde débiteur</th><th class="num">Solde créditeur</th></tr></thead>
+      <thead><tr><th>Compte</th><th>Intitulé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde débiteur</th><th class="num">Solde créditeur</th></tr>
+      ${columnFilters([['account', 'Compte'], ['label', 'Intitulé'], ['debit', 'Débit'], ['credit', 'Crédit'], ['sd', 'Solde débiteur'], ['sc', 'Solde créditeur']], balanceFilter)}</thead>
       <tbody id="bal-body"></tbody><tfoot id="bal-foot"></tfoot>
     </table></div></div>`;
   bindPeriod(viewBalance);
   let shown = render();
-  main().querySelector('#f-acc').addEventListener('input', (ev) => { balanceFilter.account = ev.target.value; shown = render(); });
-  main().querySelector('#f-lab').addEventListener('input', (ev) => { balanceFilter.label = ev.target.value; shown = render(); });
-  autocomplete(main().querySelector('#f-acc'), { source: () => accountItems(false) });
-  autocomplete(main().querySelector('#f-lab'), { source: () => accountItems(false), fill: 'label' });
+  bindColumnFilters(balanceFilter, () => { shown = render(); });
   main().querySelectorAll('[data-cls]').forEach((b) => b.addEventListener('click', () => { balanceFilter.cls = b.dataset.cls; shown = render(); }));
   main().querySelector('#bal-export').addEventListener('click', (ev) => {
     downloadExcel(c.id, {
-      filename: `balance-${c.name}-${periodSlug()}`, title: 'Balance générale', subtitle: `${periodText()} · montants en dinars`,
+      filename: `balance-${c.name}-${periodSlug()}`, title: 'Balance générale', subtitle: `${periodText()}${period.bookJournal ? ` · journal ${period.bookJournal}` : ''} · montants en dinars`,
       columns: [{ header: 'Compte', type: 'code' }, { header: 'Intitulé', width: 40 }, { header: 'Débit', type: 'money' }, { header: 'Crédit', type: 'money' }, { header: 'Solde débiteur', type: 'money' }, { header: 'Solde créditeur', type: 'money' }],
       rows: shown.map((a) => { const so = Math.round((Number(a.debit) - Number(a.credit)) * 1000) / 1000; return [a.account, a.label, Number(a.debit), Number(a.credit), so > 0 ? so : null, so < 0 ? -so : null]; }),
       totals: `Total (${shown.length} comptes)`, zebra: 'row',
@@ -3632,7 +3683,7 @@ const ledgerFilter = { q: '', side: '' };
 async function viewLedger(account = '') {
   await loadPlan();
   const c = company();
-  const { lines } = await api(`/companies/${c.id}/ledger?account=${encodeURIComponent(account)}&from=${period.from}&to=${period.to}`);
+  const { lines } = await api(`/companies/${c.id}/ledger?account=${encodeURIComponent(account)}&from=${period.from}&to=${period.to}&journal=${period.bookJournal}`);
   // Lettrage manuel : lignes de tiers cochées (même compte, débit = crédit).
   const canLetter = !isClient();
   const tiersLine = (l) => /^4[01]/.test(l.account);
@@ -3658,19 +3709,21 @@ async function viewLedger(account = '') {
     bar.querySelector('#let-go').disabled = Boolean(why);
   };
   const render = () => {
-    const q = ledgerFilter.q.toLowerCase();
-    const list = lines.filter((l) => (!q || [l.label, l.third_party, l.piece_ref, l.account].join(' ').toLowerCase().includes(q))
-      && (!ledgerFilter.side || (ledgerFilter.side === 'd' ? Number(l.debit) > 0 : Number(l.credit) > 0)));
+    const list = filterLedger(lines, ledgerFilter);
+    // Une ligne cachée par un filtre n'est plus cochée pour le lettrage.
+    const visible = new Set(list.map((l) => l.line_id));
+    for (const id of [...picked.keys()]) if (!visible.has(id)) picked.delete(id);
+    letBar();
     // Regroupement par compte, avec solde progressif et sous-total.
     const groups = new Map();
     for (const l of list) (groups.get(l.account) || groups.set(l.account, []).get(l.account)).push(l);
     let td = 0, tc = 0;
     const html = [...groups.entries()].map(([acc, ls]) => {
-      let solde = 0, gd = 0, gc = 0;
+      let gd = 0, gc = 0;
       const rows = ls.map((l) => {
         const d = Number(l.debit), cr = Number(l.credit);
-        solde += d - cr; gd += d; gc += cr;
-        return `<tr class="clickable" data-entry="${l.entry_id}" title="Ouvrir l'écriture"><td>${fmtDate(l.entry_date)}</td><td>${l.journal}</td><td class="small mono">${l.mvt ?? ''}</td><td class="small">${esc(l.piece_ref)}</td><td>${esc(l.label)}${l.third_party ? `<div class="small muted">${esc(l.third_party)}</div>` : ''}</td><td class="num">${d ? money(d) : ''}</td><td class="num">${cr ? money(cr) : ''}</td><td class="num">${money(solde)}</td><td class="let-cell">${letCell(l)}</td><td>${l.document_id ? `<a href="#/documents/${l.document_id}" class="small">pièce</a>` : ''}</td></tr>`;
+        gd += d; gc += cr;
+        return `<tr class="clickable" data-entry="${l.entry_id}" title="Ouvrir l'écriture"><td>${fmtDate(l.entry_date)}</td><td>${l.journal}</td><td class="small mono">${l.mvt ?? ''}</td><td class="small">${esc(l.piece_ref)}</td><td>${esc(l.label)}${l.third_party ? `<div class="small muted">${esc(l.third_party)}</div>` : ''}</td><td class="num">${d ? money(d) : ''}</td><td class="num">${cr ? money(cr) : ''}</td><td class="num">${money(l.running)}</td><td class="let-cell">${letCell(l)}</td><td>${l.document_id ? `<a href="#/documents/${l.document_id}" class="small">pièce</a>` : ''}</td></tr>`;
       }).join('');
       td += gd; tc += gc;
       return `<tr class="entry-head"><td colspan="10"><a href="#/ledger/${esc(acc)}" class="mono">${esc(acc)}</a> — ${esc(accountLabelOf(acc) || ls[0].account_label)}</td></tr>${rows}
@@ -3709,19 +3762,21 @@ async function viewLedger(account = '') {
     <div class="page-head"><a class="btn" href="#/balance">← Balance</a><h1>Grand livre — ${esc(title)}</h1><span class="spacer"></span>${canLetter ? '<button id="gl-autolet" title="Rapproche automatiquement factures et règlements des comptes de tiers">↻ Lettrage automatique</button>' : ''}<button id="gl-export">⬇ Exporter (Excel)</button></div>
     ${canLetter ? '<p class="small muted" style="margin:-6px 0 12px">Lettrage manuel : cochez des lignes d\'un même compte de tiers dont le débit égale le crédit, puis « Lettrer ». Cliquez sur une lettre pour défaire son lettrage.</p>' : ''}
     <div class="card" style="margin-bottom:14px">
-      <div class="filters">${periodForm(false)}
+      <div class="filters">${periodForm('bookJournal')}
         <div><label for="gl-acc">Compte (ou début de compte)</label><input id="gl-acc" class="mono" placeholder="ex. 401, 6…" value="${esc(account)}"></div>
         <div><label for="gl-q">Rechercher</label><input type="search" id="gl-q" placeholder="Libellé, tiers, pièce…" value="${esc(ledgerFilter.q)}"></div>
-        <div class="chip-filter">${[['', 'Tous'], ['d', 'Débits'], ['c', 'Crédits']].map(([k, l]) => `<button class="small" data-side="${k}">${l}</button>`).join('')}</div>
+        <div class="chip-filter">${[['', 'Tous'], ['d', 'Débits'], ['c', 'Crédits']].map(([k, l]) => `<button class="small" data-side="${k}">${l}</button>`).join('')}</div>${clearColumnsButton}
       </div>
     </div>
     <div class="card"><div class="table-wrap table-scroll"><table>
-      <thead><tr><th>Date</th><th>Jnl</th><th>Mvt</th><th>Réf.</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th><th title="Lettrage : les lignes rapprochées portent la même lettre">Let.</th><th></th></tr></thead>
+      <thead><tr><th>Date</th><th>Jnl</th><th>Mvt</th><th>Réf.</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th><th title="Lettrage : les lignes rapprochées portent la même lettre">Let.</th><th></th></tr>
+      ${columnFilters([['date', 'Date'], ['jnl', 'Journal'], ['mvt', 'Mvt'], ['ref', 'Réf.'], ['text', 'Libellé'], ['debit', 'Débit'], ['credit', 'Crédit'], ['net', 'Solde'], ['letter', 'Lettre'], ['', '']], ledgerFilter)}</thead>
       <tbody id="gl-body"></tbody><tfoot id="gl-foot"></tfoot>
     </table></div></div>
     <div class="let-bar" id="let-bar" hidden><span class="let-info"></span><span class="spacer"></span><button class="ghost small" id="let-clear">Annuler</button><button class="primary small" id="let-go">Lettrer</button></div>`;
   bindPeriod(() => viewLedger(account));
   render();
+  bindColumnFilters(ledgerFilter, render);
   main().querySelector('#let-clear').addEventListener('click', () => { picked.clear(); render(); letBar(); });
   main().querySelector('#let-go').addEventListener('click', async (ev) => {
     ev.currentTarget.disabled = true;
@@ -3748,7 +3803,7 @@ async function viewLedger(account = '') {
   main().querySelectorAll('[data-side]').forEach((b) => b.addEventListener('click', () => { ledgerFilter.side = b.dataset.side; render(); }));
   // Export au format Axeane (feuille à plat), avec les filtres affichés.
   main().querySelector('#gl-export').addEventListener('click', () => {
-    const qs = new URLSearchParams({ account, from: period.from, to: period.to, q: ledgerFilter.q, side: ledgerFilter.side });
+    const qs = new URLSearchParams({ account, from: period.from, to: period.to, journal: period.bookJournal, ...ledgerFilter });
     const a = document.createElement('a');
     a.href = `/api/companies/${c.id}/ledger.xlsx?${qs}`;
     a.download = '';

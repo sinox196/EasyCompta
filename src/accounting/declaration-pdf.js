@@ -77,6 +77,22 @@ function latin(s) {
 }
 
 /**
+ * TFP : l'imprimé a une ligne à 1 % et une ligne à 2 %. Chaque rubrique va sur la ligne de son
+ * taux (celui choisi en Configuration DM), pas sur celle de son activité d'origine.
+ */
+export function tfpByRate(byId) {
+  const lines = { 1: { y: 314.5, base: 0, amount: 0 }, 2: { y: 330.8, base: 0, amount: 0 } };
+  for (const [id, own] of [['tfp1', 1], ['tfp2', 2]]) {
+    const x = byId[id];
+    if (!x || !n(x.amount)) continue;
+    const line = lines[Number(x.rate)] || lines[own];
+    line.base += n(x.base);
+    line.amount += n(x.amount);
+  }
+  return lines;
+}
+
+/**
  * @param {object} d  déclaration (sortie de declarationOf : montants en dinars)
  * @returns {Promise<Uint8Array>}
  */
@@ -158,11 +174,11 @@ export async function declarationPdf(d) {
 
   // --- TFP / FOPROLOS (page 4) -----------------------------------------------------------
   const tfpCols = { base: [239.0, 302.2], due: [119.3, 182.5] };
-  for (const [id, y] of [['tfp1', 314.5], ['tfp2', 330.8]]) {
-    const x = byId[id];
-    if (!x || !n(x.amount)) continue;
-    amount(3, x.base, tfpCols.base, y);
-    amount(3, x.amount, tfpCols.due, y);
+  const tfpLines = tfpByRate(byId);
+  for (const line of Object.values(tfpLines)) {
+    if (!line.amount) continue;
+    amount(3, line.base, tfpCols.base, line.y);
+    amount(3, line.amount, tfpCols.due, line.y);
   }
   if (sum.tfp) {
     amount(3, sum.tfp, tfpCols.due, 426.5);

@@ -164,3 +164,16 @@ test('formulaire : base lue dans le sens du compte (charge au débit) — RS loy
   assert.equal(f.byId.rs4a.amount, 100000);
   assert.equal(f.byId.rs4a.booked, 100000);
 });
+
+test('TFP : imprimée sur la ligne du taux choisi (1 % ou 2 %)', async () => {
+  const { tfpByRate } = await import('../src/accounting/declaration-pdf.js');
+  const f = computeForm({ balances: [bal('64000000', 2000000, 0), bal('66110000', 20000, 0)], custom: { tfp2: { rate: 1 } } });
+  assert.equal(Number(f.byId.tfp2.rate), 1);
+  const one = tfpByRate({ tfp2: { rate: f.byId.tfp2.rate, base: '2000.000', amount: '20.000' } });
+  assert.deepEqual([one[1].base, one[1].amount, one[2].amount], [2000, 20, 0]);
+  const two = tfpByRate({ tfp2: { rate: 2, base: '2000.000', amount: '40.000' } });
+  assert.deepEqual([two[1].amount, two[2].base, two[2].amount], [0, 2000, 40]);
+  // Les deux rubriques au même taux : additionnées sur la même ligne.
+  const both = tfpByRate({ tfp1: { rate: 1, base: 1000, amount: 10 }, tfp2: { rate: 1, base: 2000, amount: 20 } });
+  assert.deepEqual([both[1].base, both[1].amount, both[2].amount], [3000, 30, 0]);
+});

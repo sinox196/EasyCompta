@@ -207,6 +207,15 @@ const STATUS_FILTERS = {
 documentsRouter.get('/companies/:companyId/documents', loadCompany, async (req, res) => {
   const params = [req.company.id];
   let where = 'company_id = $1';
+  if (req.query.journal) {
+    params.push(String(req.query.journal));
+    where += ` AND EXISTS (SELECT 1 FROM entries e WHERE e.document_id = documents.id AND e.journal = $${params.length})`;
+  }
+  if (req.query.type) {
+    params.push(String(req.query.type));
+    where += ` AND doc_type = $${params.length}`;
+  }
+  const scope = { where, params: [...params] }; // journal et type choisis, tous statuts
   if (Object.hasOwn(STATUS_FILTERS, String(req.query.status || ''))) where += ` AND ${STATUS_FILTERS[req.query.status]}`;
   else if (req.query.status) {
     params.push(String(req.query.status));
@@ -221,13 +230,16 @@ documentsRouter.get('/companies/:companyId/documents', loadCompany, async (req, 
     params
   );
   // Compteurs de tous les documents importés du dossier (indépendants du filtre).
-  const { rows: counts } = await query(
+  const countDocs = async (cond, values) => (await query(
     `SELECT status, ${DONE_BY} AS done_by, coalesce(doc_type, '') AS doc_type, count(*)::int AS n, coalesce(sum(page_count), 0)::int AS pages,
             count(*) FILTER (WHERE created_at >= date_trunc('month', now()))::int AS month
-       FROM documents WHERE company_id = $1 GROUP BY 1, 2, 3`,
-    [req.company.id]
-  );
-  res.json({ documents: rows, counts, ai_ready: aiConfigured(), ai_pages: req.role === 'client' ? null : await aiPages(req.company) });
+       FROM documents WHERE ${cond} GROUP BY 1, 2, 3`,
+    values
+  )).rows;
+  const counts = await countDocs('company_id = $1', [req.company.id]);
+  // Nombres affichés sur les boutons de statut : dans le journal et le type choisis.
+  const scoped = scope.params.length > 1 ? await countDocs(scope.where, scope.params) : counts;
+  res.json({ documents: rows, counts, scoped, ai_ready: aiConfigured(), ai_pages: req.role === 'client' ? null : await aiPages(req.company) });
 });
 
 // Relance d'un coup tous les documents en erreur d'une société.
@@ -437,7 +449,7 @@ documentsRouter.post('/documents/:id/bank-lines', loadDocument, async (req, res)
         [e.id]
       );
       await client.query(
-        `UPDATE entry_lines SET account = $2, account_label = $3 WHERE entry_id = $1 AND account NOT LIKE '532%'`,
+        `UPDATE entry_lines SET account = $2, account_label = $3 WHERE entry_id = $1 AND account !~ '^53[2-9]'`,
         [e.id, acc.code, acc.label]
       );
       if (label !== undefined) {
@@ -445,10 +457,10 @@ documentsRouter.post('/documents/:id/bank-lines', loadDocument, async (req, res)
         await client.query('UPDATE entry_lines SET label = $2 WHERE entry_id = $1', [e.id, label]);
       }
       if (inM !== undefined) {
-        // Ligne banque (532) : débit = entrée, crédit = sortie ; contrepartie à l'inverse.
+        // Ligne banque (532 à 539) : débit = entrée, crédit = sortie ; contrepartie à l'inverse.
         await client.query(
-          `UPDATE entry_lines SET debit = CASE WHEN account LIKE '532%' THEN $2::numeric ELSE $3::numeric END,
-                                  credit = CASE WHEN account LIKE '532%' THEN $3::numeric ELSE $2::numeric END
+          `UPDATE entry_lines SET debit = CASE WHEN account ~ '^53[2-9]' THEN $2::numeric ELSE $3::numeric END,
+                                  credit = CASE WHEN account ~ '^53[2-9]' THEN $3::numeric ELSE $2::numeric END
            WHERE entry_id = $1`,
           [e.id, fromMillimes(inM), fromMillimes(outM)]
         );

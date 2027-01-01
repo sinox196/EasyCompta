@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { filterEntries, filterLedger } from '../../public/books.js';
 import { query, withTransaction } from '../db.js';
 import { requireAuth, loadCompany, accessSql } from '../auth.js';
 import { sendWorkbook, axeaneLedgerWorkbook, safeFilename } from '../xlsx-export.js';
@@ -43,8 +44,8 @@ function periodFilter(req, params, alias = 'e', { opening = false } = {}) {
   return sql;
 }
 
-function journalFilter(req, params) {
-  const where = 'e.company_id = $1' + periodFilter(req, params);
+function journalFilter(req, params, opts) {
+  const where = 'e.company_id = $1' + periodFilter(req, params, 'e', opts);
   const journal = req.query.journal;
   if (journal === 'saisie') return where + " AND e.journal NOT IN ('BQ','AN') AND e.opening IS NULL";
   if (!Object.hasOwn(JOURNALS, journal)) return where;
@@ -451,11 +452,11 @@ entriesRouter.get('/companies/:companyId/stats', loadCompany, async (req, res) =
 
 async function balanceRows(req) {
   const params = [req.company.id];
-  const where = periodFilter(req, params, 'e', { opening: true });
+  const where = journalFilter(req, params, { opening: true });
   const { rows } = await query(
     `SELECT l.account, max(l.account_label) AS account_label, sum(l.debit) AS debit, sum(l.credit) AS credit
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
-      WHERE e.company_id = $1 ${where}
+      WHERE ${where}
       GROUP BY l.account ORDER BY l.account`,
     params
   );
@@ -469,12 +470,12 @@ entriesRouter.get('/companies/:companyId/balance', loadCompany, async (req, res)
 async function ledgerLines(req) {
   const account = String(req.query.account || '');
   const params = [req.company.id, `${account}%`];
-  const where = periodFilter(req, params, 'e', { opening: true });
+  const where = journalFilter(req, params, { opening: true });
   const { rows } = await query(
     `SELECT e.id AS entry_id, to_char(e.entry_date, 'YYYY-MM-DD') AS entry_date, e.journal, e.mvt, e.piece_ref, e.document_id,
             l.id AS line_id, l.line_no, l.account, l.account_label, COALESCE(NULLIF(l.label, ''), e.label) AS label, l.third_party, l.debit, l.credit, l.lettrage
        FROM entries e JOIN entry_lines l ON l.entry_id = e.id
-      WHERE e.company_id = $1 AND l.account LIKE $2 ${where}
+      WHERE ${where} AND l.account LIKE $2
       ORDER BY l.account, e.entry_date, e.mvt NULLS LAST, e.id, l.line_no`,
     params
   );
@@ -516,10 +517,7 @@ async function titled(company, lines) {
 // Grand livre en Excel, au format d'export d'Axeane (feuille à plat).
 entriesRouter.get('/companies/:companyId/ledger.xlsx', loadCompany, async (req, res) => {
   if (req.query.account && !/^\d{1,10}$/.test(req.query.account)) return res.status(400).json({ error: 'Compte invalide' });
-  const q = String(req.query.q || '').toLowerCase();
-  const side = req.query.side;
-  const lines = (await ledgerLines(req)).filter((l) => (!q || [l.label, l.third_party, l.piece_ref, l.account].join(' ').toLowerCase().includes(q))
-    && (!side || (side === 'd' ? Number(l.debit) > 0 : Number(l.credit) > 0)));
+  const lines = filterLedger(await ledgerLines(req), req.query);
   const year = (isDate(req.query.from) ? req.query.from : isDate(req.query.to) ? req.query.to : new Date().toISOString()).slice(0, 4);
   const buffer = await axeaneLedgerWorkbook(await titled(req.company, lines), `Grand_Livre_${year}`);
   const company = String(req.company.name || '').trim().replace(/\s+/g, '_');
@@ -565,7 +563,7 @@ export function companyHeader(company) {
 async function journalSpec(req) {
   const params = [req.company.id];
   const where = journalFilter(req, params);
-  const entries = await entriesWithLines(where, params);
+  const entries = filterEntries(await entriesWithLines(where, params), req.query);
   const rows = [];
   let lines = 0;
   for (const e of entries) {
