@@ -38,7 +38,7 @@ test('nom de fichier Excel sans accents ni caractères spéciaux', () => {
   assert.equal(safeFilename('Balance Société / 2026'), 'Balance-Societe-2026.xlsx');
 });
 
-test('grand livre au format Axeane : à plat, trié par compte / date / Mvt, intitulé, Réf., solde de la ligne', async () => {
+test('grand livre au format Axeane : à plat, trié par compte / date / Mvt, intitulé, Réf., solde cumulé par compte', async () => {
   const { axeaneLedgerRows, axeaneLedgerWorkbook, AXEANE_LEDGER_COLUMNS } = await import('../src/xlsx-export.js');
   const lines = [
     { entry_id: 2, entry_date: '2026-01-31', mvt: 17, account: '60100000', label: 'FACT FOURNISSEUR B', journal: 'AC', piece_ref: '1-17', debit: '150.5', credit: '0', lettrage: null },
@@ -48,7 +48,11 @@ test('grand livre au format Axeane : à plat, trié par compte / date / Mvt, int
   ];
   const rows = axeaneLedgerRows(lines);
   assert.deepEqual(rows.map((r) => [r[0], r[1], r[2]]), [['01/01/2026', '1', 40110001], ['01/01/2026', '2', 40110001], ['28/02/2026', '3', 40110001], ['31/01/2026', '17', 60100000]]);
-  assert.deepEqual(rows[1].slice(3), ['Fournisseur A', 'RAN', 'AN', '2', 0, 1000.125, -1000.125, 'A']);
+  assert.deepEqual(rows[1].slice(3), ['Fournisseur A', 'RAN', 'AN', '2', 0, 1000.125, -1250.875, 'A']);
+  // Cumul par compte, remis à zéro au compte suivant ; en auxiliaire, par tiers.
+  assert.deepEqual(rows.map((r) => r[9]), [-250.75, -1250.875, -1000.125, 150.5]);
+  const aux = axeaneLedgerRows(lines.filter((l) => l.account === '40110001').map((l) => ({ ...l, party: l.entry_id === 1 ? 'Alpha' : 'Beta' })));
+  assert.deepEqual(aux.map((r) => r[9]), [-1000.125, -250.75, 0]);
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(await axeaneLedgerWorkbook(lines, 'Grand_Livre_2026'));
