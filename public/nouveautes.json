@@ -1,0 +1,17 @@
+[
+  {
+    "version": "1.0.45",
+    "notes": [
+      "Le numéro de version d'EasyCompta est affiché en bas du menu.",
+      "Après chaque mise à jour, les nouveautés de la version installée s'affichent une fois."
+    ]
+  },
+  {
+    "version": "1.0.44",
+    "notes": [
+      "Caisse et banque : tout mouvement entre les deux passe par le compte 58 « Virements internes ».",
+      "Mon cabinet : l'administrateur affecte les dossiers à chaque collaborateur, en lecture et modification, en lecture seule ou non visible.",
+      "Compte d'un collaborateur : après sa création, un lien de connexion à copier et à lui envoyer."
+    ]
+  }
+]

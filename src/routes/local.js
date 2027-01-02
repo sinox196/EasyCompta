@@ -18,7 +18,7 @@ export const localRouter = Router();
 
 // Lu par le site au démarrage : mode (cloud ou installé au cabinet) et état de la licence.
 localRouter.get('/config', async (req, res) => {
-  if (!LOCAL) return res.json({ mode: 'cloud' });
+  if (!LOCAL) return res.json({ mode: 'cloud', version: VERSION });
   // Nouvelle version annoncée par l'éditeur : installée depuis EasyCompta (Windows), sinon
   // lien de téléchargement de l'installateur.
   const update = newer(latestVersion(), VERSION) ? { version: latestVersion(), url: `${CLOUD_URL}/telecharger`, install: canInstall(), auto: canInstallAlone() } : null;

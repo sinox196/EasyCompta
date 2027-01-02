@@ -13,6 +13,8 @@ const state = { user: null, companies: [], companyId: null, plan: null, year: ne
 // dossier (?embed=1&company=ID). Pas de barre latérale, le dossier est imposé.
 const embedParams = new URLSearchParams(location.search);
 state.embed = embedParams.get('embed') === '1';
+// EasyCompta déjà ouvert sur ce navigateur avant cette page (voir showNews).
+const usedBefore = (() => { try { return Object.keys(localStorage).some((k) => k.startsWith('ec_')); } catch { return false; } })();
 let pollTimer = null;
 let desk;
 const tabFrame = window.frameElement?.classList.contains('desk-frame') ? window.frameElement : null;
@@ -846,6 +848,7 @@ function renderShell() {
       ${isLocal() && state.user.kind !== 'client' ? `<a class="small cabinet-link" href="#/licence" title="Licence de la version installée au cabinet">🔑 Licence${localLicense().ok ? '' : ' <span class="count">!</span>'}</a>` : ''}
       ${isLocal() && state.config.backups && isCabinetAdmin() ? '<a class="small cabinet-link" href="/sync" title="Partager des dossiers entre les PC du cabinet">⇄ Local Sync</a>' : ''}
       ${isLocal() && state.config.backups && state.user.kind !== 'client' ? '<a class="small cabinet-link" href="#/sauvegardes" title="Sauvegardes de la comptabilité">💾 Sauvegardes</a>' : ''}
+      ${state.config?.version ? `<div class="small app-version" title="Version d'EasyCompta">Version ${esc(state.config.version)}</div>` : ''}
     </aside>
     <div class="desk">${deskHeader(state.user)}</div>
   </div>
@@ -4519,12 +4522,36 @@ async function followUpdate() {
   }
 }
 
-function updateDone(version, { reload = true } = {}) {
+// Nouveautés de chaque version : public/nouveautes.json, à compléter avant chaque release.
+// Lues sur le serveur : la page encore ouverte pendant la mise à jour est celle d'avant.
+// Ce navigateur retient la dernière version présentée ; avant la 1.0.45, rien n'était retenu.
+async function newsHtml(version) {
+  const from = store('ec_news_seen') || '1.0.43';
+  store('ec_news_seen', version);
+  const num = (v) => String(v).split('.').reduce((a, n) => a * 1000 + (Number(n) || 0), 0);
+  const list = await fetch('/nouveautes.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])).catch(() => []);
+  return list.filter((n) => num(n.version) > num(from) && num(n.version) <= num(version)).map((n, i, all) => `
+    <h3>${all.length > 1 ? `Nouveautés de la version ${esc(n.version)}` : 'Nouveautés'}</h3><ul>${n.notes.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`).join('');
+}
+// Version installée autrement qu'avec le bouton (installateur, autre poste) : nouveautés au
+// premier passage. Rien sur un navigateur qui n'avait jamais ouvert EasyCompta.
+async function showNews() {
+  const version = state.config.version;
+  if (!version || state.user.kind === 'client' || store('ec_news_seen') === version) return;
+  if (!store('ec_news_seen') && !usedBefore) return store('ec_news_seen', version);
+  const news = await newsHtml(version);
+  if (news) openModal(`EasyCompta ${version}`, `<div class="modal-pad news">${news}
+    <div class="row"><span class="spacer"></span><button class="primary" data-close>OK</button></div></div>`, { width: 520 }).el.querySelector('.primary').focus();
+}
+
+async function updateDone(version, { reload = true } = {}) {
   store('ec_update_running', '');
+  const news = await newsHtml(version);
   const m = openModal('Mise à jour terminée', `<div class="modal-pad">
     <p><b>EasyCompta ${esc(version)}</b> est installé. Vos données, la licence et les comptes sont gardés.</p>
+    ${news ? `<div class="news">${news}</div>` : ''}
     ${reload ? '<p class="small muted">La page se recharge pour utiliser la nouvelle version. Une saisie en cours ? Fermez ce message (✕), enregistrez-la, puis actualisez la page.</p>' : ''}
-    <div class="row"><span class="spacer"></span><button class="primary" id="update-ok" data-close>OK</button></div></div>`, { width: 460 });
+    <div class="row"><span class="spacer"></span><button class="primary" id="update-ok" data-close>OK</button></div></div>`, { width: news ? 520 : 460 });
   const ok = m.el.querySelector('#update-ok');
   ok.focus();
   if (reload) ok.addEventListener('click', () => location.reload());
@@ -4533,7 +4560,8 @@ function updateDone(version, { reload = true } = {}) {
 // Page rechargée ou rouverte pendant une mise à jour : le suivi (ou le message de fin) revient.
 function resumeUpdate() {
   const from = store('ec_update_running');
-  if (!from || window.top !== window || !isLocal()) return;
+  if (window.top !== window || !isLocal()) return;
+  if (!from) return void showNews();
   if (from !== state.config.version) updateDone(state.config.version, { reload: false });
   else followUpdate();
 }

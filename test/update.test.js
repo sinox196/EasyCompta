@@ -96,3 +96,10 @@ test('Mise à jour en arrière-plan : la tâche Windows ne prépare que le fichi
     delete process.env.LICENSE_PRIVATE_KEY;
   }
 });
+
+test('nouveautés : la version publiée a ses notes, affichées aux clients après la mise à jour', () => {
+  const read = (f) => JSON.parse(fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'));
+  const { version } = read('package.json');
+  const notes = read('public/nouveautes.json');
+  assert.ok(notes.find((n) => n.version === version)?.notes.length, `Ajoutez les nouveautés de la version ${version} dans public/nouveautes.json`);
+});

@@ -971,3 +971,9 @@ b.lettre { color: var(--primary); letter-spacing: .03em; }
   #cfg-save, #cfg-newacc, #cfg-copy, .c-reset, .cfg-new, #cl-reopen, #cl-close, #an-delete, #an-prev, #an-manual, #ex-delete, label:has(#ex-file), #ex-template,
   #dotations, label:has(#plan-file), .card:has(> #plan-add), #aq-accept, #aq-validate, .aq-ok, [data-sug], #main [data-edit], #main [data-del]) { display: none !important; }
 .read-only #main :is(.bank-table, .entry-card) :is(input, select), .read-only :is([data-unlet], [data-rate], .aq-acc, .aq-lab) { pointer-events: none; }
+
+/* Numéro de version : toujours visible, tout en bas du menu */
+.app-version { position: sticky; bottom: -14px; margin: 0 -14px -14px; padding: 8px 10px; font-size: 0.75rem; text-align: center; background: var(--sidebar-bg); }
+.news h3 { margin: 12px 0 6px; }
+.news ul { margin: 0 0 14px; padding-left: 20px; }
+.news li { margin-bottom: 6px; }
