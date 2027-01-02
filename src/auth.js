@@ -56,23 +56,35 @@ export async function requireAuth(req, res, next) {
 }
 
 // Accès d'un utilisateur (paramètre SQL `u`) à un dossier (alias SQL `c`) :
-//  - les dossiers de son cabinet : tous les utilisateurs du cabinet y ont accès ;
+//  - les dossiers de son cabinet : tous pour un administrateur ; pour un collaborateur,
+//    seulement ceux que l'administrateur lui a affectés (table company_access) ;
 //  - un dossier sans cabinet qu'il a créé (ancien compte) ;
 //  - une invitation sur ce dossier (client, ou collaborateur d'un autre cabinet).
 // Rôle : owner (créateur ou administrateur du cabinet), staff (collaborateur), client.
+// level : 'write' (lecture et modification) ou 'read' (lecture seule).
 export function accessSql(c, u) {
   const cab = `(SELECT cabinet_id FROM users WHERE id = ${u} AND kind <> 'client')`;
-  const mine = `((${c}.cabinet_id IS NOT NULL AND ${c}.cabinet_id = ${cab}) OR (${c}.cabinet_id IS NULL AND ${c}.user_id = ${u}))`;
+  const same = `COALESCE(${c}.cabinet_id = ${cab}, false)`;
+  const admin = `COALESCE((SELECT cabinet_role FROM users WHERE id = ${u}) = 'admin', false)`;
+  const given = `(SELECT ca.level FROM company_access ca WHERE ca.company_id = ${c}.id AND ca.user_id = ${u})`;
+  const old = `(${c}.cabinet_id IS NULL AND ${c}.user_id = ${u})`;
   return {
-    where: `(${mine} OR EXISTS (SELECT 1 FROM company_members am WHERE am.company_id = ${c}.id AND am.user_id = ${u}))`,
-    role: `CASE WHEN ${mine} THEN (CASE WHEN ${c}.user_id = ${u} OR (SELECT cabinet_role FROM users WHERE id = ${u}) = 'admin' THEN 'owner' ELSE 'staff' END)
+    where: `(CASE WHEN ${same} THEN ${admin} OR COALESCE(${given} IN ('read', 'write'), false)
+                  ELSE ${old} OR EXISTS (SELECT 1 FROM company_members am WHERE am.company_id = ${c}.id AND am.user_id = ${u}) END)`,
+    role: `CASE WHEN ${same} OR ${old} THEN (CASE WHEN ${c}.user_id = ${u} OR ${admin} THEN 'owner' ELSE 'staff' END)
                 ELSE (SELECT am.role FROM company_members am WHERE am.company_id = ${c}.id AND am.user_id = ${u}) END`,
+    level: `CASE WHEN ${same} AND NOT ${admin} THEN COALESCE(${given}, 'none') ELSE 'write' END`,
   };
 }
 
+// Dossier en lecture seule : on consulte et on exporte, rien d'autre.
+export const READ_ONLY = 'Dossier en lecture seule : demandez à l\'administrateur du cabinet le droit de le modifier.';
+export const canWrite = (level, method, url = '') => level !== 'read' || method === 'GET' || method === 'HEAD'
+  || (method === 'POST' && /^\/api\/companies\/\d+\/export\/xlsx(\?|$)/.test(url));
+
 export async function companyRole(userId, companyId) {
   const a = accessSql('c', '$2');
-  const { rows } = await query(`SELECT c.*, ${a.role} AS role FROM companies c WHERE c.id = $1 AND ${a.where}`, [companyId, userId]);
+  const { rows } = await query(`SELECT c.*, ${a.role} AS role, ${a.level} AS access FROM companies c WHERE c.id = $1 AND ${a.where}`, [companyId, userId]);
   return rows[0] || null;
 }
 
@@ -96,6 +108,7 @@ export async function loadCompany(req, res, next) {
   if (company.role === 'client' && !clientAllowed(req.method, req.originalUrl)) {
     return res.status(403).json({ error: 'Réservé au cabinet comptable' });
   }
+  if (!canWrite(company.access, req.method, req.originalUrl)) return res.status(403).json({ error: READ_ONLY });
   req.role = company.role;
   req.company = company;
   next();
@@ -103,7 +116,7 @@ export async function loadCompany(req, res, next) {
 
 // Droits d'un collaborateur du cabinet, donnés par l'administrateur (qui a tous les droits).
 //  cabinet : page « Mon cabinet » — 'none', 'read' (équipe et activité) ou 'write'
-//            (renommer, réglages de l'agent, créer des comptes et invitations de collaborateurs) ;
+//            (renommer, réglages de l'agent, créer des comptes de collaborateurs) ;
 //  clients_create / clients_delete : créer / supprimer des dossiers clients ;
 //  closure : clôturer et rouvrir les exercices.
 export const PERMISSIONS = {

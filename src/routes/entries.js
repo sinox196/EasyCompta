@@ -2,15 +2,15 @@ import { Router } from 'express';
 import { balanceAmounts, filterBalance, filterEntries, filterLedger, ledgerGroups } from '../../public/books.js';
 import { booksPdf } from '../accounting/books-pdf.js';
 import { query, withTransaction } from '../db.js';
-import { requireAuth, loadCompany, accessSql } from '../auth.js';
+import { requireAuth, loadCompany, accessSql, canWrite, READ_ONLY } from '../auth.js';
 import { sendWorkbook, axeaneLedgerWorkbook, safeFilename } from '../xlsx-export.js';
 import { entriesWithLines } from './documents.js';
 import { DECLARABLE, TAX_LINE, SETTLEMENT } from './declaration.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
 import { partnerKey } from '../accounting/entries.js';
 import { afterChange } from '../worker.js';
-import { loadPlan } from '../accounting/plan.js';
-import { isAuxiliary, isBankAccountCode } from '../accounting/plan-resolve.js';
+import { loadPlan, transferAccount } from '../accounting/plan.js';
+import { isAuxiliary, isBankAccountCode, isCashAccountCode, throughTransfer, withoutTransfer } from '../accounting/plan-resolve.js';
 import { openingFilter } from '../accounting/opening.js';
 import { lettrageLetters } from '../accounting/automation.js';
 import { ACCOUNTS, JOURNALS, DOC_TYPES, EXPENSE_CATEGORIES, BANK_CATEGORIES, accountLabel } from '../accounting/plan-comptable.js';
@@ -124,6 +124,16 @@ function validateLines(rawLines, plan) {
   return { lines };
 }
 
+// Mouvement entre la caisse et la banque : toujours par le compte 58 (sauf à-nouveaux).
+async function viaTransfer(companyId, plan, lines, journal) {
+  if (journal === 'AN' || !lines.some((l) => isCashAccountCode(l.account)) || !lines.some((l) => isBankAccountCode(l.account))) return lines;
+  // Montant modifié : les deux lignes 58 déjà là suivent (même compte 58, s'il a été choisi).
+  const old = lines.find((l) => l.account.startsWith('58'));
+  const next = throughTransfer(withoutTransfer(lines), old ? { code: old.account, label: old.account_label } : await transferAccount(companyId, plan));
+  const sum58 = (list) => list.reduce((a, l) => a + (l.account.startsWith('58') ? l.debit : 0), 0);
+  return sum58(next) === sum58(lines) ? lines : next;
+}
+
 async function writeLines(client, entryId, lines) {
   await client.query('DELETE FROM entry_lines WHERE entry_id = $1', [entryId]);
   let n = 0;
@@ -140,18 +150,19 @@ async function writeLines(client, entryId, lines) {
 function mainLine(scope, lines) {
   if (scope === 'achat') return lines.find((l) => l.debit > 0 && /^[26]/.test(l.account)) || lines.find((l) => l.credit > 0 && /^[26]/.test(l.account));
   if (scope === 'vente') return lines.find((l) => l.credit > 0 && l.account.startsWith('7')) || lines.find((l) => l.debit > 0 && l.account.startsWith('7'));
-  if (scope === 'banque') return lines.find((l) => !isBankAccountCode(l.account));
+  if (scope === 'banque') return withoutTransfer(lines).find((l) => !isBankAccountCode(l.account));
   return null;
 }
 
 async function loadEntry(req, res, next) {
   const access = accessSql('c', '$2');
   const { rows } = await query(
-    `SELECT e.* FROM entries e JOIN companies c ON c.id = e.company_id
+    `SELECT e.*, ${access.level} AS access_level FROM entries e JOIN companies c ON c.id = e.company_id
       WHERE e.id = $1 AND ${access.where} AND ${access.role} <> 'client'`,
     [Number(req.params.id), req.user.id]
   );
   if (!rows[0]) return res.status(404).json({ error: 'Écriture introuvable' });
+  if (!canWrite(rows[0].access_level, req.method)) return res.status(403).json({ error: READ_ONLY });
   req.entry = rows[0];
   next();
 }
@@ -173,11 +184,12 @@ entriesRouter.get('/entries/:id', loadEntry, async (req, res) => {
 entriesRouter.put('/entries/:id', loadEntry, async (req, res) => {
   const plan = await loadPlan(req.entry.company_id);
   const accounts = await syncAccounts(req.entry.company_id, req.body?.lines, plan);
-  const { lines, error } = validateLines(req.body?.lines, plan);
+  const { lines: typed, error } = validateLines(req.body?.lines, plan);
   if (error) return res.status(400).json({ error, accounts });
   if (req.body?.entry_date && !isDate(req.body.entry_date)) return res.status(400).json({ error: 'Date invalide : vérifiez le jour et le mois.' });
   const date = isDate(req.body?.entry_date) ? req.body.entry_date : null;
   const journal = JOURNALS[req.body?.journal] ? req.body.journal : req.entry.journal;
+  const lines = await viaTransfer(req.entry.company_id, plan, typed, journal);
   const status = req.body?.validate ? 'validated' : req.entry.status;
   const human = Boolean(req.body?.validate);
 
@@ -267,7 +279,8 @@ entriesRouter.post('/companies/:companyId/entries/bulk', loadCompany, async (req
   const changes = [];
   const skipped = [];
   for (const e of entries) {
-    const lines = e.lines.map((l) => ({ id: l.id, account: l.account, account_label: l.account_label, label: l.label, third_party: l.third_party, debit: toMillimes(l.debit), credit: toMillimes(l.credit) }));
+    const stored = e.lines.map((l) => ({ id: l.id, account: l.account, account_label: l.account_label, label: l.label, third_party: l.third_party, debit: toMillimes(l.debit), credit: toMillimes(l.credit) }));
+    const lines = from.startsWith('58') ? stored : withoutTransfer(stored);
     if (b.action === 'replace_account') {
       const hit = lines.filter((l) => l.account === from && (!lineSet || lineSet.has(l.id)));
       if (!hit.length) { skipped.push({ id: e.id, reason: `pas de compte ${from}` }); continue; }
@@ -284,10 +297,11 @@ entriesRouter.post('/companies/:companyId/entries/bulk', loadCompany, async (req
       lines.forEach((l, i) => { if (side === 'D' ? l.debit > 0 : l.credit > 0) at = i; });
       lines.splice(at + 1, 0, line);
     }
-    changes.push({ id: e.id, lines });
+    changes.push({ id: e.id, lines, journal: e.journal });
   }
 
   if (!b.preview && changes.length) {
+    for (const ch of changes) ch.lines = await viaTransfer(companyId, plan, ch.lines, ch.journal);
     await withTransaction(async (client) => {
       for (const ch of changes) {
         const { lines, error } = validateLines(ch.lines.map(({ id, ...l }) => ({ ...l, debit: fromMillimes(l.debit), credit: fromMillimes(l.credit) })), plan);
@@ -309,11 +323,12 @@ entriesRouter.post('/companies/:companyId/entries/bulk', loadCompany, async (req
 entriesRouter.post('/companies/:companyId/entries', loadCompany, async (req, res) => {
   const plan = await loadPlan(req.company.id);
   const accounts = await syncAccounts(req.company.id, req.body?.lines, plan);
-  const { lines, error } = validateLines(req.body?.lines, plan);
+  const { lines: typed, error } = validateLines(req.body?.lines, plan);
   if (error) return res.status(400).json({ error, accounts });
   if (req.body?.entry_date && !isDate(req.body.entry_date)) return res.status(400).json({ error: 'Date invalide : vérifiez le jour et le mois.' });
   const date = isDate(req.body?.entry_date) ? req.body.entry_date : new Date().toISOString().slice(0, 10);
   const journal = JOURNALS[req.body?.journal] ? req.body.journal : 'OD';
+  const lines = await viaTransfer(req.company.id, plan, typed, journal);
   // Saisie à la main depuis la page d'un document (l'IA n'a pas su le lire ou le
   // comprendre) : l'écriture est rattachée au document, qui passe en « traité ».
   let docId = null;

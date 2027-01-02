@@ -5,7 +5,7 @@ import { attachFx } from './accounting/fx.js';
 import { fromMillimes, toMillimes } from './accounting/money.js';
 import { importedCodes } from './accounting/lettrage.js';
 import { runLettrage, syncImmobilisations, findDuplicate } from './accounting/automation.js';
-import { ensurePlan, mapEntriesToPlan, loadPlan } from './accounting/plan.js';
+import { ensurePlan, mapEntriesToPlan, loadPlan, passByTransfer } from './accounting/plan.js';
 import { guessBankAccount } from './accounting/plan-resolve.js';
 import { syncOpenings } from './accounting/opening.js';
 import { runAgent } from './agent.js';
@@ -189,6 +189,7 @@ async function saveExtraction(doc, company, extracted, rules, splitNote) {
   await mapEntriesToPlan(company.id, entries, { createAuxiliaries: extracted.doc_type !== 'releve_bancaire' });
   // L'agent décide écriture par écriture : validée seule ou « À vérifier » avec sa question.
   const agent = await runAgent(company.id, company, built, { ai: true, documentId: doc.id });
+  await passByTransfer(company.id, entries);
   const docStatus = agent.drafts || !entries.length ? 'review' : 'done';
 
   await withTransaction(async (client) => {
@@ -217,6 +218,7 @@ export async function rebuildDocument(doc, extracted, { review = true, after = t
     documentId: doc.id,
     forceReason: review ? 'Écritures recalculées après modification du taux de change : vérifiez-les.' : '',
   });
+  await passByTransfer(doc.company_id, built.entries);
   const toReview = agent.drafts > 0 || !built.entries.length;
   await withTransaction(async (client) => {
     await saveEntries(client, doc, built.entries, 'draft');

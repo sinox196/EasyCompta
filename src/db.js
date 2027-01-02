@@ -301,9 +301,9 @@ MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS immobilisations (
    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
  )`);
 
-// Cabinets : chaque cabinet comptable est un espace séparé. Tous ses utilisateurs
-// voient tous ses dossiers et le travail des autres ; un cabinet ne voit jamais
-// les dossiers d'un autre cabinet. Les clients (kind = 'client') n'ont pas de cabinet.
+// Cabinets : chaque cabinet comptable est un espace séparé. Ses administrateurs voient tous
+// ses dossiers, un collaborateur ceux qui lui sont affectés (company_access) ; un cabinet ne
+// voit jamais les dossiers d'un autre cabinet. Les clients (kind = 'client') n'ont pas de cabinet.
 MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS cabinets (
    id         SERIAL PRIMARY KEY,
    name       TEXT NOT NULL DEFAULT '',
@@ -493,6 +493,22 @@ MIGRATIONS.push(`CREATE TRIGGER entry_lines_closed_year BEFORE INSERT OR DELETE 
   ON entry_lines FOR EACH ROW EXECUTE FUNCTION ec_guard_line()`);
 // Droits de chaque collaborateur, donnés par l'administrateur (voir PERMISSIONS dans auth.js).
 MIGRATIONS.push(`ALTER TABLE users ADD COLUMN IF NOT EXISTS cabinet_perms JSONB NOT NULL DEFAULT '{}'::jsonb`);
+// Affectation des dossiers aux collaborateurs, par l'administrateur : 'write' (lecture et
+// modification), 'read' (lecture seule) ou 'none'. Sans ligne : le dossier est invisible.
+MIGRATIONS.push(`CREATE TABLE IF NOT EXISTS company_access (
+   company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+   user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+   level      TEXT NOT NULL DEFAULT 'none',
+   updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+   PRIMARY KEY (company_id, user_id)
+ )`);
+MIGRATIONS.push(`CREATE INDEX IF NOT EXISTS company_access_user_idx ON company_access(user_id)`);
+// Une seule fois : les collaborateurs déjà en place gardent les dossiers qu'ils voyaient.
+MIGRATIONS.push(`INSERT INTO company_access (company_id, user_id, level)
+  SELECT c.id, u.id, 'write' FROM companies c JOIN users u ON u.cabinet_id = c.cabinet_id AND u.kind <> 'client' AND u.cabinet_role <> 'admin'
+   WHERE NOT EXISTS (SELECT 1 FROM app_flags WHERE name = 'company_access') ON CONFLICT DO NOTHING`);
+MIGRATIONS.push(`INSERT INTO app_flags (name) VALUES ('company_access') ON CONFLICT DO NOTHING`);
 // À-nouveaux automatiques seulement après la clôture de l'exercice précédent.
 MIGRATIONS.push(`DELETE FROM entries e WHERE e.journal = 'AN' AND e.opening = 'auto'
   AND NOT EXISTS (SELECT 1 FROM closed_years cy WHERE cy.company_id = e.company_id

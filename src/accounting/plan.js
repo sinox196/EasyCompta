@@ -4,7 +4,8 @@
 import ExcelJS from 'exceljs';
 import { query, withTransaction } from '../db.js';
 import { DEFAULT_PLAN, LEGACY_ROOTS } from './plan-comptable.js';
-import { resolveAccount, findAuxiliary, nextAuxiliaryCode, isAuxiliary, AUX_BASE, normalizeName } from './plan-resolve.js';
+import { toMillimes, fromMillimes } from './money.js';
+import { resolveAccount, findAuxiliary, nextAuxiliaryCode, isAuxiliary, AUX_BASE, normalizeName, TRANSFER_ROOT, isCashAccountCode, throughTransfer, withoutTransfer } from './plan-resolve.js';
 
 export const PLAN_VERSION = 1;
 
@@ -85,6 +86,43 @@ export async function accountFor(companyId, plan, root, thirdParty, { createAuxi
     plan.set(code, { code, label, nature: 'C', sens: '', auxiliary: false });
   }
   return plan.get(code);
+}
+
+// Compte de virement interne du dossier (58000000), créé s'il manque.
+export const transferAccount = (companyId, plan) => accountFor(companyId, plan, TRANSFER_ROOT, '', { labelHint: 'Virements internes' });
+
+// Écritures préparées (montants en millimes) : caisse ↔ banque par le compte 58.
+export async function passByTransfer(companyId, entries) {
+  const todo = entries.filter((e) => e.lines.some((l) => isCashAccountCode(l.account)));
+  if (!todo.length) return;
+  const acc = await transferAccount(companyId, await loadPlan(companyId));
+  for (const e of todo) e.lines = throughTransfer(e.lines, acc);
+}
+
+// Écriture enregistrée dont on change le compte ou le montant : on retire ses deux lignes 58,
+// on la modifie, puis on les remet si c'est toujours un mouvement caisse ↔ banque.
+const storedLines = async (client, entryId) => (await client.query(
+  'SELECT id, line_no, account, label, debit, credit FROM entry_lines WHERE entry_id = $1 ORDER BY line_no, id', [entryId]
+)).rows.map((l) => ({ ...l, debit: toMillimes(l.debit), credit: toMillimes(l.credit) }));
+export async function removeTransfer(client, entryId) {
+  const lines = await storedLines(client, entryId);
+  const kept = new Set(withoutTransfer(lines));
+  const ids = lines.filter((l) => !kept.has(l)).map((l) => l.id);
+  if (ids.length) await client.query('DELETE FROM entry_lines WHERE id = ANY($1::int[])', [ids]);
+}
+export async function addTransfer(client, entryId, acc) {
+  const lines = await storedLines(client, entryId);
+  const next = throughTransfer(lines, acc);
+  if (next === lines) return;
+  for (const [n, l] of next.entries()) {
+    if (l.id) await client.query('UPDATE entry_lines SET line_no = $2 WHERE id = $1', [l.id, n]);
+    else {
+      await client.query(
+        `INSERT INTO entry_lines (entry_id, line_no, account, account_label, label, debit, credit) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [entryId, n, l.account, l.account_label, l.label, fromMillimes(l.debit), fromMillimes(l.credit)]
+      );
+    }
+  }
 }
 
 // Traduit les écritures produites par entries.js en comptes du plan de la société.

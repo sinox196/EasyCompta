@@ -3,17 +3,17 @@ import multer from 'multer';
 import crypto from 'node:crypto';
 import { sheetMimeOf, isSheet, sheetToHtml } from '../ai/sheet.js';
 import { query, withTransaction } from '../db.js';
-import { requireAuth, loadCompany, accessSql } from '../auth.js';
+import { requireAuth, loadCompany, accessSql, canWrite, READ_ONLY } from '../auth.js';
 import { kickWorker, afterChange, rebuildDocument, rebuildCompanyDocuments } from '../worker.js';
 import { isForeignCurrency, partnerKey, bankLabelKey } from '../accounting/entries.js';
 import { loadPlan } from '../accounting/plan.js';
 import { syncAccounts } from './entries.js';
 import { toMillimes, fromMillimes } from '../accounting/money.js';
-import { ensurePlan } from '../accounting/plan.js';
+import { ensurePlan, transferAccount, removeTransfer, addTransfer } from '../accounting/plan.js';
 import { aiConfigured } from '../ai/extract.js';
 import { LOCAL, aiPagesInfo, companyLimit } from '../local.js';
 import { refreshAiPages } from '../relay-client.js';
-import { bankAccountsOf } from '../accounting/plan-resolve.js';
+import { bankAccountsOf, isCashAccountCode, withoutTransfer } from '../accounting/plan-resolve.js';
 
 export const documentsRouter = Router();
 documentsRouter.use(requireAuth);
@@ -31,12 +31,11 @@ const upload = multer({
 
 // --- Sociétés (dossiers) ----------------------------------------------------
 
-// Dossiers accessibles : ceux du cabinet (créés par l'utilisateur) et ceux où il a
-// été invité (collaborateur ou client), avec un résumé pour la vue « Mes clients ».
+// Dossiers accessibles (voir accessSql), avec un résumé pour la vue « Mes clients ».
 documentsRouter.get('/companies', async (req, res) => {
   const access = accessSql('c', '$1');
   const { rows } = await query(
-    `SELECT c.*, ${access.role} AS role,
+    `SELECT c.*, ${access.role} AS role, ${access.level} AS access,
             (SELECT count(*) FROM documents d WHERE d.company_id = c.id)::int AS documents,
             (SELECT count(*) FROM documents d WHERE d.company_id = c.id AND d.status = 'review')::int AS to_review,
             (SELECT count(*) FROM entries e WHERE e.company_id = c.id AND e.status = 'draft' AND e.opening IS NULL)::int AS to_check,
@@ -84,6 +83,10 @@ documentsRouter.post('/companies', async (req, res) => {
      VALUES ($1, $2, $3, $4, $5, $6, (SELECT cabinet_id FROM users WHERE id = $1)) RETURNING *`,
     [req.user.id, f.name, f.matricule_fiscal, f.activity, f.sales_type, f.address]
   );
+  // Un collaborateur garde l'accès au dossier qu'il crée (l'administrateur peut le changer).
+  if (req.user.cabinet_id && req.user.cabinet_role !== 'admin') {
+    await query(`INSERT INTO company_access (company_id, user_id, level, updated_by) VALUES ($1, $2, 'write', $2) ON CONFLICT DO NOTHING`, [rows[0].id, req.user.id]);
+  }
   await ensurePlan(rows[0].id);
   res.json({ company: rows[0] });
 });
@@ -264,13 +267,14 @@ documentsRouter.post('/companies/:companyId/documents/retry-errors', loadCompany
 async function loadDocument(req, res, next) {
   const access = accessSql('c', '$2');
   const { rows } = await query(
-    `SELECT d.*, ${access.role} AS access_role
+    `SELECT d.*, ${access.role} AS access_role, ${access.level} AS access_level
        FROM documents d JOIN companies c ON c.id = d.company_id
       WHERE d.id = $1 AND ${access.where}`,
     [Number(req.params.id), req.user.id]
   );
   if (!rows[0]) return res.status(404).json({ error: 'Document introuvable' });
   if (rows[0].access_role === 'client' && req.method !== 'GET') return res.status(403).json({ error: 'Réservé au cabinet comptable' });
+  if (!canWrite(rows[0].access_level, req.method)) return res.status(403).json({ error: READ_ONLY });
   req.role = rows[0].access_role;
   req.doc = rows[0];
   next();
@@ -408,7 +412,7 @@ documentsRouter.post('/documents/:id/bank-lines', loadDocument, async (req, res)
   const plan = await loadPlan(req.doc.company_id);
   const { rows: entries } = await query('SELECT id, label, partner FROM entries WHERE document_id = $1', [req.doc.id]);
   const { rows: lines } = await query(
-    'SELECT l.id, l.entry_id, l.account FROM entry_lines l JOIN entries e ON e.id = l.entry_id WHERE e.document_id = $1',
+    'SELECT l.id, l.entry_id, l.account, l.debit, l.credit FROM entry_lines l JOIN entries e ON e.id = l.entry_id WHERE e.document_id = $1',
     [req.doc.id]
   );
   const byId = new Map(entries.map((e) => [e.id, { ...e, lines: [] }]));
@@ -440,15 +444,17 @@ documentsRouter.post('/documents/:id/bank-lines', loadDocument, async (req, res)
       if (raw.some((v) => v && !AMOUNT_RE.test(v))) return res.status(400).json({ error: `Montant invalide pour « ${e.label} »` });
       const [inM, outM] = raw.map(toMillimes);
       if ((inM > 0) === (outM > 0)) return res.status(400).json({ error: `« ${e.label} » : saisissez soit une sortie, soit une entrée` });
-      if (e.lines.length !== 2) return res.status(400).json({ error: `« ${e.label} » a plusieurs lignes : modifiez son montant dans la vue détaillée` });
+      if (withoutTransfer(e.lines).length !== 2) return res.status(400).json({ error: `« ${e.label} » a plusieurs lignes : modifiez son montant dans la vue détaillée` });
       step.inM = inM;
       step.outM = outM;
     }
     plans.push(step);
   }
 
+  const transfer = plans.some((p) => isCashAccountCode(p.acc.code)) ? await transferAccount(req.doc.company_id, plan) : null;
   await withTransaction(async (client) => {
     for (const { e, acc, label, inM, outM } of plans) {
+      await removeTransfer(client, e.id);
       await client.query(
         `UPDATE entry_lines SET lettrage = NULL WHERE lettrage IN
            (SELECT lettrage FROM entry_lines WHERE entry_id = $1 AND lettrage IS NOT NULL)`,
@@ -471,6 +477,7 @@ documentsRouter.post('/documents/:id/bank-lines', loadDocument, async (req, res)
           [e.id, fromMillimes(inM), fromMillimes(outM)]
         );
       }
+      if (isCashAccountCode(acc.code)) await addTransfer(client, e.id, transfer);
       // Apprentissage sur le libellé lu sur le relevé (celui des prochains relevés).
       const key = e.partner ? partnerKey('banque', e.partner) : bankLabelKey(e.label);
       if (key) {

@@ -300,7 +300,7 @@ async function salesVatByRate(companyId, month) {
 declarationRouter.get('/companies/:companyId/declaration', loadCompany, async (req, res) => {
   const d = await declarationOf(req.company, req.query.month);
   const [withholding, salesVat] = await Promise.all([withholdingDocs(req.company.id, d.month), salesVatByRate(req.company.id, d.month)]);
-  res.json({ ...d, withholding_detected: withholding, sales_vat_by_rate: salesVat, can_edit: req.role !== 'client' });
+  res.json({ ...d, withholding_detected: withholding, sales_vat_by_rate: salesVat, can_edit: req.role !== 'client' && req.company.access !== 'read' });
 });
 
 // Mois déjà déclarés (validés) : la saisie propose alors le mois suivant non déclaré.
@@ -409,7 +409,7 @@ declarationRouter.post('/companies/:companyId/declaration-config/copy', loadComp
   if (!ids.length) return res.status(400).json({ error: 'Choisissez au moins un client.' });
   for (const id of ids) {
     const role = await companyRole(req.user.id, id);
-    if (!role || role.role === 'client') return res.status(403).json({ error: `Société ${id} : accès refusé.` });
+    if (!role || role.role === 'client' || role.access === 'read') return res.status(403).json({ error: `Société ${id} : accès refusé.` });
   }
   const { rows: source } = await query('SELECT rubrique, config FROM declaration_mappings WHERE company_id = $1', [req.company.id]);
   await withTransaction(async (client) => {

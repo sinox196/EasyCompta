@@ -32,7 +32,7 @@ L'installation ajoute :
 Il n'y a pas d'inscription libre. L'administrateur crée les comptes dans **🏢 Mon cabinet** (dernière ligne du menu, visible par les administrateurs seulement) :
 
 - **Créer le compte d'un collaborateur** : nom, email et mot de passe, à lui transmettre ;
-- ou **Inviter un collaborateur** : il choisit lui-même son mot de passe avec le lien.
+- **Affectation des dossiers** : pour chaque collaborateur et chaque dossier, lecture et modification, lecture seule ou non visible. Un nouveau collaborateur ne voit aucun dossier tant que l'administrateur ne lui en affecte pas.
 
 Le nombre de comptes est limité par la licence (administrateur compris). Pour en ajouter, contactez l'éditeur : la nouvelle limite arrive toute seule dans EasyCompta, en moins de 10 minutes si internet est disponible.
 

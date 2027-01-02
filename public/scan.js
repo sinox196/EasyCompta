@@ -127,9 +127,9 @@ async function boot() {
     return renderLogin();
   }
   const { companies } = await api('/companies');
-  state.companies = companies;
+  state.companies = companies.filter((c) => c.access !== 'read'); // lecture seule : pas d'envoi
   const saved = Number(store('ec_scan_company'));
-  state.companyId = companies.find((c) => c.id === saved)?.id || companies[0]?.id || null;
+  state.companyId = state.companies.find((c) => c.id === saved)?.id || state.companies[0]?.id || null;
   render();
 }
 

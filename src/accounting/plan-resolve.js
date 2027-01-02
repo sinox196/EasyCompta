@@ -77,6 +77,42 @@ export function nextAuxiliaryCode(plan, root) {
 // Les 531 (valeurs à l'encaissement) n'ont pas de relevé.
 export const isBankAccountCode = (code) => /^53[2-9]/.test(String(code || ''));
 
+// Caisse ↔ banque : jamais en direct, toujours par le compte 58 « Virements internes ».
+// L'écriture garde ses deux comptes, avec deux lignes 58 au milieu : banque → 58 → caisse.
+export const TRANSFER_ROOT = '58';
+export const isCashAccountCode = (code) => /^54/.test(String(code || ''));
+const isTransferLine = (l) => String(l.account).startsWith(TRANSFER_ROOT);
+const betweenCashAndBank = (lines) => lines.some((l) => isCashAccountCode(l.account)) && lines.some((l) => isBankAccountCode(l.account));
+
+/**
+ * Écriture qui passe directement de la banque à la caisse ou l'inverse : ajoute les deux
+ * lignes du compte 58, au montant qui n'y passe pas déjà.
+ * @param {{account:string, debit:number, credit:number}[]} lines  montants en millimes
+ * @param {{code:string, label:string}} transfer  compte 58 du dossier
+ */
+export function throughTransfer(lines, transfer) {
+  if (!betweenCashAndBank(lines)) return lines;
+  const sum = (list, k) => list.reduce((a, l) => a + l[k], 0);
+  const net = (is) => { const list = lines.filter((l) => is(l.account)); return sum(list, 'debit') - sum(list, 'credit'); };
+  const bank = net(isBankAccountCode);
+  const cash = net(isCashAccountCode);
+  if (bank * cash >= 0) return lines;
+  const via = lines.filter(isTransferLine);
+  const missing = Math.min(Math.abs(bank), Math.abs(cash)) - Math.min(sum(via, 'debit'), sum(via, 'credit'));
+  if (missing <= 0) return lines;
+  const at = lines.findIndex((l) => isBankAccountCode(l.account) || isCashAccountCode(l.account));
+  const row = (debit) => ({ account: transfer.code, account_label: transfer.label, label: lines[at].label || '', third_party: '', debit: debit ? missing : 0, credit: debit ? 0 : missing });
+  const pair = lines[at].debit > 0 ? [row(false), row(true)] : [row(true), row(false)];
+  return [...lines.slice(0, at + 1), ...pair, ...lines.slice(at + 1)];
+}
+
+// Le même mouvement sans ses deux lignes 58 : la banque et sa vraie contrepartie (la caisse).
+export function withoutTransfer(lines) {
+  const via = lines.filter(isTransferLine);
+  const same = via.length === 2 && Number(via[0].debit) === Number(via[1].credit) && Number(via[0].credit) === Number(via[1].debit);
+  return same && betweenCashAndBank(lines) ? lines.filter((l) => !isTransferLine(l)) : lines;
+}
+
 export function bankAccountsOf(plan) {
   return [...plan.values()].filter((a) => a.nature !== 'R' && isBankAccountCode(a.code)).sort((a, b) => a.code.localeCompare(b.code));
 }

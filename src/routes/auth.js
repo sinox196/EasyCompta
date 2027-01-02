@@ -5,7 +5,7 @@ import bcrypt from 'bcryptjs';
 import QRCode from 'qrcode';
 import { query, withTransaction } from '../db.js';
 import { createCabinetFor } from './cabinet.js';
-import { setSession, clearSession, requireAuth, companyRole } from '../auth.js';
+import { setSession, clearSession, requireAuth, companyRole, READ_ONLY } from '../auth.js';
 import { sendMail, mailConfigured } from '../mail.js';
 
 export const authRouter = Router();
@@ -65,7 +65,9 @@ authRouter.get('/auth/me', requireAuth, (req, res) => {
 authRouter.post('/pairing', requireAuth, async (req, res) => {
   const companyId = req.body?.company_id ? Number(req.body.company_id) : null;
   if (companyId) {
-    if (!(await companyRole(req.user.id, companyId))) return res.status(404).json({ error: 'Société introuvable' });
+    const c = await companyRole(req.user.id, companyId);
+    if (!c) return res.status(404).json({ error: 'Société introuvable' });
+    if (c.access === 'read') return res.status(403).json({ error: READ_ONLY });
   }
   const token = crypto.randomBytes(24).toString('base64url');
   const expires = new Date(Date.now() + 10 * 60 * 1000);

@@ -145,6 +145,8 @@ export async function runAgent(companyId, company, built, { ai = false, forceRea
          FROM entries e JOIN entry_lines l ON l.entry_id = e.id
         WHERE e.company_id = $1 AND e.journal = 'BQ' AND e.status = 'validated' AND e.document_id IS DISTINCT FROM $2::int
           AND l.account NOT LIKE '532%' AND l.account NOT LIKE '461%'
+          -- Caisse ↔ banque : la contrepartie est la caisse, pas le passage par le 58.
+          AND NOT (l.account LIKE '58%' AND EXISTS (SELECT 1 FROM entry_lines k WHERE k.entry_id = e.id AND k.account LIKE '54%'))
         ORDER BY e.entry_date DESC LIMIT 3000`,
       [companyId, documentId]
     );

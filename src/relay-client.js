@@ -36,13 +36,13 @@ export async function cloud(path, { method = 'GET', body, timeoutMs = 20000, raw
 }
 
 // Dossiers proposés sur les téléphones : nom, comptes bancaires et utilisateurs qui y ont
-// accès (un téléphone ne voit que les dossiers de la personne qui l'a connecté).
+// accès (un téléphone ne voit que les dossiers que la personne qui l'a connecté peut modifier).
 export async function directory() {
   const { rows: users } = await query('SELECT id FROM users');
   const access = new Map();
   for (const u of users) {
     const a = accessSql('c', '$1');
-    const { rows } = await query(`SELECT c.id FROM companies c WHERE ${a.where}`, [u.id]);
+    const { rows } = await query(`SELECT c.id FROM companies c WHERE ${a.where} AND ${a.level} = 'write'`, [u.id]);
     for (const r of rows) access.set(r.id, [...(access.get(r.id) || []), u.id]);
   }
   const { rows: companies } = await query('SELECT id, name FROM companies ORDER BY name');

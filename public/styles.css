@@ -963,3 +963,11 @@ b.lettre { color: var(--primary); letter-spacing: .03em; }
 .bank-table .bt-validate:hover, .bank-table .bt-validate:focus-visible { background: var(--primary); color: var(--on-primary); }
 .sim-all { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
 .sim-all input { width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; accent-color: var(--primary); }
+
+/* Dossier affecté en lecture seule : les actions de modification disparaissent (le serveur les refuse aussi) */
+.read-only :is(#dash-scan, #dash-add, .card:has(> #dropzone), #docs-rebuild, #retry-errors, .validate-all-row, #doc-manual, #not-duplicate, #delete-doc,
+  #doc-bank-apply, #fx-apply, .bank-actions, .bt-validate, [data-unlock], [data-save], [data-del-entry], [data-add], #new-entry, #gl-undo, #gl-import,
+  .journal-tip, #gl-autolet, #auto-lettrage, #let-bar, [data-unletter], .o-save, .o-clear, .m-reset, #decl-reopen, #decl-reopen2, #decl-validate,
+  #cfg-save, #cfg-newacc, #cfg-copy, .c-reset, .cfg-new, #cl-reopen, #cl-close, #an-delete, #an-prev, #an-manual, #ex-delete, label:has(#ex-file), #ex-template,
+  #dotations, label:has(#plan-file), .card:has(> #plan-add), #aq-accept, #aq-validate, .aq-ok, [data-sug], #main [data-edit], #main [data-del]) { display: none !important; }
+.read-only #main :is(.bank-table, .entry-card) :is(input, select), .read-only :is([data-unlet], [data-rate], .aq-acc, .aq-lab) { pointer-events: none; }

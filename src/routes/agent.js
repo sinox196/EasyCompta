@@ -2,8 +2,8 @@ import { Router } from 'express';
 import { query, withTransaction } from '../db.js';
 import { requireAuth, loadCompany, requireCabinet, accessSql } from '../auth.js';
 import { partnerKey, bankLabelKey } from '../accounting/entries.js';
-import { loadPlan } from '../accounting/plan.js';
-import { isBankAccountCode } from '../accounting/plan-resolve.js';
+import { loadPlan, transferAccount, removeTransfer, addTransfer } from '../accounting/plan.js';
+import { isBankAccountCode, isCashAccountCode, withoutTransfer } from '../accounting/plan-resolve.js';
 import { afterChange } from '../worker.js';
 import { syncAccounts } from './entries.js';
 import { AGENT_LEVELS } from '../agent.js';
@@ -17,7 +17,10 @@ agentRouter.get('/agent/levels', requireAuth, (req, res) => res.json({ levels: A
 // Ligne principale d'une écriture, celle dont on choisit le compte : contrepartie de la
 // banque, charge d'une facture d'achat, produit d'une facture de vente.
 export function mainLine(e, lines) {
-  if (e.journal === 'BQ') return lines.length === 2 ? lines.find((l) => !isBankAccountCode(l.account)) : null;
+  if (e.journal === 'BQ') {
+    const two = withoutTransfer(lines);
+    return two.length === 2 ? two.find((l) => !isBankAccountCode(l.account)) : null;
+  }
   if (e.partner_scope === 'achat') return lines.find((l) => /^[26]/.test(l.account));
   if (e.partner_scope === 'vente') return lines.find((l) => l.account.startsWith('7'));
   return null;
@@ -137,6 +140,7 @@ export async function resolveEntries(companyId, userId, raw, { validate = true }
     steps.push(step);
   }
 
+  const transfer = steps.some((s) => isCashAccountCode(s.acc?.code)) ? await transferAccount(companyId, plan) : null;
   const docs = new Set();
   await withTransaction(async (client) => {
     for (const { e, main, acc, third_party: tp, learn } of steps) {
@@ -146,8 +150,10 @@ export async function resolveEntries(companyId, userId, raw, { validate = true }
           `UPDATE entry_lines SET lettrage = NULL WHERE lettrage IN (SELECT lettrage FROM entry_lines WHERE entry_id = $1 AND lettrage IS NOT NULL)`,
           [e.id]
         );
+        await removeTransfer(client, e.id);
         await client.query('UPDATE entry_lines SET account = $2, account_label = $3, third_party = COALESCE($4, third_party) WHERE id = $1', [main.id, acc.code, acc.label, tp ?? null]);
       }
+      if (isCashAccountCode(acc?.code)) await addTransfer(client, e.id, transfer);
       if (acc && learn) {
         // L'agent apprend : même tiers ou même libellé de relevé -> ce compte la prochaine fois.
         const key = e.journal === 'BQ' ? (e.partner ? partnerKey('banque', e.partner) : bankLabelKey(e.label)) : partnerKey(e.partner_scope, e.partner);
