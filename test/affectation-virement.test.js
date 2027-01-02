@@ -78,6 +78,7 @@ before(async () => {
   for (const who of ['sami', 'rim']) {
     const r = await as('admin', 'POST', '/cabinet/members', { name: who, email: `${who}@exemple.tn`, password: 'motdepasse', role: 'member' });
     assert.equal(r.s, 200);
+    assert.ok(r.b.url.endsWith(`/connexion?email=${who}%40exemple.tn`), r.b.url);
     ids[who] = r.b.user.id;
     await login(who, `${who}@exemple.tn`);
   }

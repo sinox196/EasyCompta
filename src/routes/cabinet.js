@@ -6,6 +6,7 @@ import bcrypt from 'bcryptjs';
 import { AGENT_LEVELS } from '../agent.js';
 import { sendWorkbook } from '../xlsx-export.js';
 import { checkIn } from '../relay-client.js';
+import { publicBaseUrl } from '../local.js';
 
 // Espace du cabinet : chaque cabinet est séparé des autres. Ses utilisateurs
 // travaillent sur ses dossiers : tous pour un administrateur, ceux qui lui sont affectés
@@ -147,7 +148,9 @@ cabinetRouter.post('/cabinet/members', requireWrite, async (req, res) => {
     `INSERT INTO users (email, name, password_hash, cabinet_id, cabinet_role) VALUES ($1, $2, $3, $4, $5) RETURNING id, email, name`,
     [email, name, hash, req.user.cabinet_id, role]
   );
-  res.json({ user: rows[0] });
+  // Lien à envoyer au collaborateur : page de connexion avec son email. Version installée :
+  // au nom de l'ordinateur d'EasyCompta, jamais « localhost ».
+  res.json({ user: rows[0], url: `${publicBaseUrl(req)}/connexion?email=${encodeURIComponent(email)}` });
 });
 
 cabinetRouter.put('/cabinet/members/:userId', requireAdmin, async (req, res) => {

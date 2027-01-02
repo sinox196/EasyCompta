@@ -276,6 +276,12 @@ function renderAuth() {
       </div>
     </main>
   </div>`;
+  // Lien envoyé à un collaborateur (/connexion?email=…) : il ne reste que son mot de passe.
+  const linkEmail = new URLSearchParams(location.search).get('email') || '';
+  if (linkEmail) {
+    root.querySelector('#f-email').value = linkEmail;
+    root.querySelector('#f-pass').focus();
+  }
   root.querySelector('#show-pass').addEventListener('click', (event) => {
     const input = root.querySelector('#f-pass');
     const show = input.type === 'password';
@@ -290,6 +296,7 @@ function renderAuth() {
     const errBox = root.querySelector('#auth-error');
     try {
       await api('/auth/login', { method: 'POST', body });
+      if (linkEmail) history.replaceState(null, '', '/');
       boot();
     } catch (err) {
       errBox.textContent = err.message;
@@ -6394,11 +6401,16 @@ async function viewCabinet() {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target));
     try {
-      const { user } = await api('/cabinet/members', { method: 'POST', body });
-      toast(`Compte créé pour ${user.name || user.email} : transmettez-lui son email et son mot de passe`);
+      const { user, url } = await api('/cabinet/members', { method: 'POST', body });
       accessUser = user.id;
       await viewCabinet();
       main().querySelector('#cab-access')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const { el } = openModal(`Compte créé : ${user.name || user.email}`, `<div style="padding:18px 20px">
+        <p style="margin-top:0">Envoyez ce lien à <b>${esc(user.name || user.email)}</b> pour se connecter à EasyCompta.</p>
+        <input readonly value="${esc(url)}" aria-label="Lien de connexion">
+        <div class="row" style="margin-top:8px"><button class="small primary" id="nu-copy">📋 Copier le lien</button></div>
+        <p class="small muted" style="margin:10px 0 0">Son email est déjà rempli : donnez-lui aussi le mot de passe que vous avez choisi.${isLocal() ? ' Le lien marche sur les ordinateurs du même réseau que ce serveur.' : ''}</p></div>`, { width: 560 });
+      el.querySelector('#nu-copy').addEventListener('click', () => copyText(url));
     } catch (err) { toast(err.message, 'error'); }
   });
   main().querySelectorAll('[data-reset]').forEach((b) => b.addEventListener('click', async () => {
